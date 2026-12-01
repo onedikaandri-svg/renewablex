@@ -191,6 +191,8 @@ class HybridBiomassInput(HybridStrictModel):
     chp_enabled: bool | None = None
     heat_to_power_ratio: float | None = None
     thermal_efficiency_fraction: float | None = None
+    auxiliary_consumption_fraction: float | None = None
+    plant_heat_rate_kj_per_kwh: float | None = None
 
 
 class HybridDieselInput(HybridStrictModel):

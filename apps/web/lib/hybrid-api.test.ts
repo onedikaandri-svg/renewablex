@@ -55,6 +55,9 @@ describe("hybrid-api", () => {
     cfg.components.biomass.fuel_price_per_ton = 400000;
     cfg.components.biomass.logistics_cost_per_ton = 125000;
     cfg.components.biomass.moisture_fraction = 0.38;
+    cfg.components.biomass.auxiliary_consumption_fraction = 0.10;
+    cfg.components.biomass.plant_heat_rate_kj_per_kwh = 17991.2;
+    cfg.components.biomass.lhv_mj_per_kg = 7.493544;
     cfg.finance.tax_model = "after_tax";
     cfg.finance.corporate_tax_rate = 0.22;
     cfg.finance.tax_credit_fraction = 0.1;
@@ -77,6 +80,9 @@ describe("hybrid-api", () => {
     expect(comps.biomass.fuel_price_per_ton).toBe(400000);
     expect(comps.biomass.logistics_cost_per_ton).toBe(125000);
     expect(comps.biomass.moisture_fraction).toBe(0.38);
+    expect(comps.biomass.auxiliary_consumption_fraction).toBe(0.10);
+    expect(comps.biomass.plant_heat_rate_kj_per_kwh).toBe(17991.2);
+    expect(comps.biomass.lhv_mj_per_kg).toBe(7.493544);
 
     const finPayload = payload.finance as Record<string, unknown>;
     expect(finPayload.tax_model).toBe("after_tax");

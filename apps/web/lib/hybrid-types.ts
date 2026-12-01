@@ -270,6 +270,12 @@ export interface HybridProjectConfig {
       fuel_price_per_ton: number | null;
       logistics_cost_per_ton: number | null;
       moisture_fraction: number | null;
+      /** Pemakaian sendiri sebagai fraksi kapasitas gross (0 sampai 0,4). */
+      auxiliary_consumption_fraction: number;
+      /** Heat rate pembangkit neto (kJ/kWh). Null: ikuti kurva sampel pembangkit. */
+      plant_heat_rate_kj_per_kwh: number | null;
+      /** LHV kondisi terima (MJ/kg). Null: ikuti preset bahan bakar. */
+      lhv_mj_per_kg: number | null;
       fixed_om_per_kw_year: number;
       variable_om_per_kwh: number;
       overhaul_interval_operating_hours: number;
