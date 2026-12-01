@@ -53,6 +53,10 @@ export interface HybridEmsValidationResponse {
   fallback_mode_dispatcher?: boolean;
 }
 
+export type FinanceMode = "simple" | "project_finance";
+export type HybridCurrencyCode = "IDR" | "USD" | "JPY";
+export type IrrStatus = "ok" | "no_sign_change" | "ambiguous" | "not_found";
+
 export type MultiYearMode = "scaled_year_1" | "full_hourly";
 export type BiomassPresetId = "efb" | "wood_pellet" | "pks" | "woodchip" | "rice_husk";
 export type BiomassPlantSampleId = "sample_gasifier_250kw" | "sample_steam_turbine_1000kw";
@@ -163,7 +167,7 @@ export interface HybridCustomWeatherData {
 
 export interface HybridProjectConfig {
   id: string;
-  schemaVersion: "0.5" | "0.6" | "0.7";
+  schemaVersion: "0.5" | "0.6" | "0.7" | "0.8";
   updatedAt: string;
   topology?: HybridSystemTopology;
   project: {
@@ -287,6 +291,7 @@ export interface HybridProjectConfig {
     tax_model: "pre_tax" | "after_tax";
     revenue_mode: "avoided_cost" | "ppa_generation";
     discount_rate: number;
+    general_inflation_rate: number;
     tariff_escalation_rate: number;
     om_escalation_rate: number;
     fuel_escalation_rate: number;
@@ -294,16 +299,24 @@ export interface HybridProjectConfig {
     electricity_tariff_per_kwh: number;
     grid_import_tariff_per_kwh: number;
     grid_export_tariff_per_kwh: number;
+    unmet_load_penalty_per_kwh?: number;
+    pv_capex?: number | null;
     pv_capex_per_kwp: number;
+    bess_capex?: number | null;
     bess_capex_per_kwh: number;
+    biomass_capex?: number | null;
     biomass_capex_per_kw: number;
+    diesel_capex?: number | null;
     diesel_capex_per_kw: number;
     bos_and_other_capex: number;
     pv_om_fraction_of_capex: number;
     bess_fixed_om_per_kwh_year: number;
     capital_grant_amount: number;
+    capital_grant_fraction?: number;
     tax_credit_fraction: number;
     corporate_tax_rate: number;
+    depreciation_years?: number | null;
+    residual_salvage_fraction_of_capex?: number;
     inverter_replacement_year: number | null;
     inverter_replacement_cost: number;
     bess_design_life_years: number;
@@ -311,6 +324,37 @@ export interface HybridProjectConfig {
     biomass_overhaul_life_years: number;
     diesel_overhaul_life_years: number;
     grid_emission_factor_kg_co2e_per_kwh: number;
+    // Field Tahap 9 (kontrak v0.8). Proyek lama tanpa field ini diisi nilai bawaan aman saat dimuat.
+    finance_mode: FinanceMode;
+    currency_code: HybridCurrencyCode | null;
+    fx_idr_per_usd: number;
+    fx_jpy_per_usd: number;
+    construction_years: number;
+    operation_years: number | null;
+    year_1_ramp_up_fraction: number;
+    land_and_site_capex: number;
+    development_and_consultancy_capex: number;
+    contingency_fraction_of_epc: number;
+    vat_rate: number;
+    capex_vat_creditable_fraction: number;
+    working_capital_months_of_yr1_opex: number;
+    jcm_grant_ratio: number;
+    equity_ratio: number;
+    debt_ratio: number | null;
+    debt_interest_rate: number;
+    loan_tenor_years: number;
+    grace_period_years: number | null;
+    cost_of_equity: number | null;
+    wacc_override: number | null;
+    fuel_escalation_step_years: number;
+    insurance_fraction_of_capex_incl_idc: number;
+    om_vat_creditable_fraction: number;
+    main_equipment_capex_share: number;
+    main_equipment_useful_life_years: number;
+    other_assets_useful_life_years: number;
+    tax_exempt_years: number;
+    reduced_tax_years: number;
+    reduced_tax_rate: number;
   };
   weatherPreview?: HybridWeatherPreviewResponse | null;
   loadPreview?: HybridLoadPreviewResponse | null;
@@ -452,6 +496,122 @@ export interface HybridCashFlowRow {
   discounted_cash_flow: number;
   cumulative_cash_flow: number;
   cumulative_discounted_cash_flow: number;
+}
+
+export interface ProjectFinanceCapexBreakdown {
+  pv: number;
+  bess: number;
+  biomass: number;
+  diesel: number;
+  land_and_site: number;
+  development_and_consultancy: number;
+  bos_and_other: number;
+  contingency: number;
+  non_recoverable_vat: number;
+  idc: number;
+}
+
+export interface ProjectFinanceSummary {
+  finance_mode: FinanceMode;
+  currency_code: string;
+  construction_years: number;
+  operation_years: number;
+  total_project_years: number;
+  total_capex_excl_idc: number;
+  total_idc: number;
+  total_capex_incl_idc: number;
+  working_capital_amount: number;
+  jcm_grant_amount: number;
+  debt_amount: number;
+  equity_capex_amount: number;
+  total_equity_commitment: number;
+  wacc_nominal: number;
+  wacc_real: number;
+  cost_of_equity_nominal: number;
+  cost_of_equity_real: number;
+  project_irr: number | null;
+  project_irr_status: IrrStatus;
+  project_npv_at_wacc: number;
+  project_payback_years: number | null;
+  equity_irr: number | null;
+  equity_irr_status: IrrStatus;
+  equity_npv_at_coe: number;
+  equity_payback_years: number | null;
+  average_roe_operation_years: number;
+  min_dscr: number | null;
+  avg_dscr: number | null;
+  lcoe_project_finance: number;
+  capex_breakdown: ProjectFinanceCapexBreakdown;
+}
+
+export interface IncomeStatementRow {
+  year: number;
+  period_type: "construction" | "operation";
+  operation_year: number | null;
+  net_generation_kwh: number;
+  revenue: number;
+  fuel_expense: number;
+  fixed_om_expense: number;
+  variable_om_expense: number;
+  insurance_expense: number;
+  non_recoverable_om_vat: number;
+  total_opex: number;
+  ebitda: number;
+  depreciation_main: number;
+  depreciation_other: number;
+  total_depreciation: number;
+  ebit: number;
+  interest_expense: number;
+  ebt: number;
+  effective_tax_rate: number;
+  income_tax: number;
+  net_income_eat: number;
+  roe: number;
+}
+
+export interface DebtScheduleRow {
+  year: number;
+  period_type: "construction" | "operation";
+  operation_year: number | null;
+  drawdown: number;
+  opening_balance: number;
+  idc: number;
+  interest_expense: number;
+  principal_repayment: number;
+  closing_balance: number;
+  debt_service: number;
+  dscr: number | null;
+}
+
+export interface EquityCashflowRow {
+  year: number;
+  period_type: "construction" | "operation";
+  operation_year: number | null;
+  capex_excl_idc_outflow: number;
+  nopat: number;
+  depreciation_addback: number;
+  working_capital_outflow: number;
+  fcff: number;
+  cumulative_fcff: number;
+  equity_capex_and_idc: number;
+  net_income_eat: number;
+  principal_repayment: number;
+  fcfe: number;
+  cumulative_fcfe: number;
+}
+
+export interface SubsidySensitivityScenario {
+  label: string;
+  subsidy_ratio: number;
+  debt_ratio: number;
+  equity_ratio: number;
+  project_irr: number | null;
+  project_npv_at_wacc: number;
+  equity_irr: number | null;
+  equity_npv_at_coe: number;
+  min_dscr: number | null;
+  avg_dscr: number | null;
+  equity_payback_years: number | null;
 }
 
 export interface HybridSimulateResponse {
@@ -597,6 +757,11 @@ export interface HybridSimulateResponse {
     avoided_emissions_tons_co2e: number;
   } | null;
   cashflow_schedule: HybridCashFlowRow[];
+  project_finance_summary?: ProjectFinanceSummary | null;
+  income_statement_schedule?: IncomeStatementRow[] | null;
+  debt_schedule?: DebtScheduleRow[] | null;
+  equity_cashflow_schedule?: EquityCashflowRow[] | null;
+  subsidy_sensitivity?: SubsidySensitivityScenario[] | null;
   hourly_year_1?: {
     steps_count: number;
     step_minutes: number;

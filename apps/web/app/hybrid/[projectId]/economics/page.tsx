@@ -1,14 +1,36 @@
 "use client";
 
-import { use } from "react";
+import { use, useRef, useState } from "react";
 import HybridShell from "@/components/hybrid/HybridShell";
+import {
+  computeActiveCapexBreakdown,
+  computeCapexPreIdcPreview,
+  deriveDebtRatio,
+  fundingRatioError,
+  resolveFinanceCurrency,
+  resolveOperationYears,
+} from "@/lib/economics-helpers";
+import { formatCompactCurrency, formatPercent } from "@/lib/format";
+import type { HybridCurrencyCode, HybridProjectConfig } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
+
+type EconomicsTab = "general" | "capex" | "financing" | "tariffs" | "tax";
+
+const ECONOMICS_TABS: EconomicsTab[] = ["general", "capex", "financing", "tariffs", "tax"];
+
+type Finance = HybridProjectConfig["finance"];
+
+function pctInputValue(fraction: number): number {
+  return Number((fraction * 100).toFixed(2));
+}
 
 export default function HybridEconomicsPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
   const { project, result, ready, updateProject } = useHybridProject(projectId);
   const { lang } = usePreferences();
+  const [activeTab, setActiveTab] = useState<EconomicsTab>("general");
+  const tabRefs = useRef<Partial<Record<EconomicsTab, HTMLButtonElement | null>>>({});
 
   if (!ready) {
     return (
@@ -20,11 +42,124 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
   if (!project) return <MissingProjectState />;
 
   const fin = project.finance;
-  const sim = project.simulation;
+  const curr = resolveFinanceCurrency(project);
+  const capex = computeActiveCapexBreakdown(project);
+  const totalCapexPreIdc = computeCapexPreIdcPreview(project);
+  const debtRatio = deriveDebtRatio(fin);
+  const fundingError = fundingRatioError(fin);
+  const operationYears = resolveOperationYears(project);
+  const effectiveCoe = fin.cost_of_equity ?? fin.discount_rate;
+  const effectiveWacc = fin.wacc_override ?? fin.discount_rate;
 
-  function patchFinance(patch: Partial<typeof fin>) {
+  function patchFinance(patch: Partial<Finance>) {
     updateProject((p) => ({ ...p, finance: { ...p.finance, ...patch } }));
   }
+
+  function handleTabKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, current: EconomicsTab) {
+    const idx = ECONOMICS_TABS.indexOf(current);
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % ECONOMICS_TABS.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + ECONOMICS_TABS.length) % ECONOMICS_TABS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = ECONOMICS_TABS.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const target = ECONOMICS_TABS[nextIdx];
+      setActiveTab(target);
+      tabRefs.current[target]?.focus();
+    }
+  }
+
+  function numField(
+    id: string,
+    label: string,
+    value: number,
+    onValue: (v: number) => void,
+    opts: { min?: number; max?: number; step?: number } = {},
+  ) {
+    return (
+      <div className="fld" key={id}>
+        <label htmlFor={id}>{label}</label>
+        <input
+          id={id}
+          type="number"
+          min={opts.min}
+          max={opts.max}
+          step={opts.step}
+          value={value}
+          onChange={(e) => {
+            const v = Number(e.target.value);
+            if (Number.isFinite(v)) onValue(v);
+          }}
+        />
+      </div>
+    );
+  }
+
+  function pctField(id: string, label: string, fraction: number, onFraction: (v: number) => void) {
+    return numField(id, label, pctInputValue(fraction), (v) => onFraction(v / 100), { step: 0.1 });
+  }
+
+  function nullableNumField(
+    id: string,
+    label: string,
+    value: number | null,
+    onValue: (v: number | null) => void,
+    placeholder: string,
+    opts: { min?: number; max?: number; step?: number } = {},
+  ) {
+    return (
+      <div className="fld" key={id}>
+        <label htmlFor={id}>{label}</label>
+        <input
+          id={id}
+          type="number"
+          min={opts.min}
+          max={opts.max}
+          step={opts.step}
+          value={value ?? ""}
+          placeholder={placeholder}
+          onChange={(e) => {
+            if (e.target.value === "") {
+              onValue(null);
+              return;
+            }
+            const v = Number(e.target.value);
+            if (Number.isFinite(v)) onValue(v);
+          }}
+        />
+      </div>
+    );
+  }
+
+  function tabButton(id: EconomicsTab, label: string) {
+    return (
+      <button
+        ref={(el) => {
+          tabRefs.current[id] = el;
+        }}
+        type="button"
+        role="tab"
+        id={`econ-tab-${id}`}
+        tabIndex={activeTab === id ? 0 : -1}
+        aria-selected={activeTab === id}
+        aria-controls={`econ-panel-${id}`}
+        className="tab-btn"
+        onClick={() => setActiveTab(id)}
+        onKeyDown={(e) => handleTabKeyDown(e, id)}
+      >
+        {label}
+      </button>
+    );
+  }
+
+  const tabLabels: Record<EconomicsTab, string> = {
+    general: tr(lang, "General & Timeline", "Umum & Timeline", "一般・タイムライン"),
+    capex: tr(lang, "CAPEX & VAT", "CAPEX & PPN", "CAPEX・VAT"),
+    financing: tr(lang, "Financing & Debt", "Pembiayaan & Utang", "資金調達・債務"),
+    tariffs: tr(lang, "Tariffs, O&M & Insurance", "Tarif, O&M & Asuransi", "料金・O&M・保険"),
+    tax: tr(lang, "Depreciation & Tax", "Depresiasi & Pajak", "減価償却・税金"),
+  };
 
   return (
     <HybridShell
@@ -38,474 +173,327 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
       )}
       subtitle={tr(
         lang,
-        "All financial metrics (NPV, IRR, LCOE, Payback, salvage value, and emissions) are computed directly by the backend engine.",
-        "Semua metrik keuangan (NPV, IRR, LCOE, Payback, nilai sisa, dan emisi) dihitung langsung dengan presisi penuh di mesin backend.",
-        "すべての財務指標（NPV、IRR、LCOE、回収期間、残存価値、CO2排出量）はバックエンド計算エンジンで厳密に算出されます。",
+        "All financial metrics (NPV, IRR, LCOE, DSCR, IDC, tax, FCFF, and FCFE) are computed by the backend engine. This page only previews the funding mix and the sum of active component CAPEX.",
+        "Semua metrik keuangan (NPV, IRR, LCOE, DSCR, IDC, pajak, FCFF, dan FCFE) dihitung di mesin backend. Halaman ini hanya menampilkan pratinjau campuran pendanaan dan penjumlahan CAPEX komponen aktif.",
+        "すべての財務指標（NPV、IRR、LCOE、DSCR、IDC、税金、FCFF、FCFE）はバックエンド計算エンジンで算出されます。本ページでは資金構成と有効コンポーネントCAPEX合計のプレビューのみを表示します。",
       )}
       result={result}
     >
-      <div className="grid-2">
-        <section className="card" aria-labelledby="h-econ-1">
-          <div className="card-header">
-            <h2 id="h-econ-1">
+      <div className="system-summary-strip" aria-label={tr(lang, "Economics summary", "Ringkasan ekonomi", "経済サマリー")}>
+        <div className="summary-metric-item">
+          <span>{tr(lang, "Finance Mode", "Mode Keuangan", "財務モード")}</span>
+          <div className="actions-inline" role="group" aria-label={tr(lang, "Finance mode", "Mode keuangan", "財務モード")}>
+            <button
+              type="button"
+              className="btn ghost"
+              aria-pressed={fin.finance_mode === "simple"}
+              onClick={() => patchFinance({ finance_mode: "simple" })}
+            >
+              {tr(lang, "Simple Mode", "Mode Ringkas", "シンプルモード")}
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              aria-pressed={fin.finance_mode === "project_finance"}
+              onClick={() => patchFinance({ finance_mode: "project_finance" })}
+            >
+              Mode Project Finance
+            </button>
+          </div>
+          <span>
+            {fin.finance_mode === "project_finance"
+              ? tr(lang, "Debt schedule, IDC, and equity returns on the results page.", "Jadwal utang, IDC, dan return ekuitas tampil di halaman hasil.", "債務スケジュール、IDC、資本リターンは結果ページに表示されます。")
+              : tr(lang, "Quick screening without a debt schedule.", "Screening cepat tanpa jadwal utang.", "債務スケジュールなしの簡易評価です。")}
+          </span>
+        </div>
+        <div className="summary-metric-item">
+          <span>{tr(lang, "Total CAPEX (Pre-IDC)", "Total CAPEX (Pre-IDC)", "総CAPEX（IDC前）")}</span>
+          <b>{formatCompactCurrency(totalCapexPreIdc, curr, lang)}</b>
+          <span>
+            PV {formatCompactCurrency(capex.pv, curr, lang)}, BESS {formatCompactCurrency(capex.bess, curr, lang)}, Biomass{" "}
+            {formatCompactCurrency(capex.biomass, curr, lang)}, Diesel {formatCompactCurrency(capex.diesel, curr, lang)}
+          </span>
+        </div>
+        <div className="summary-metric-item">
+          <span>{tr(lang, "Funding Structure", "Struktur Pendanaan", "資金構成")}</span>
+          <b>
+            {fin.finance_mode === "project_finance"
+              ? `JCM ${formatPercent(fin.jcm_grant_ratio, lang, 1)} / ${tr(lang, "Debt", "Utang", "債務")} ${formatPercent(debtRatio, lang, 1)} / ${tr(lang, "Equity", "Ekuitas", "資本")} ${formatPercent(fin.equity_ratio, lang, 1)}`
+              : `100% ${tr(lang, "Equity", "Ekuitas", "資本")}`}
+          </b>
+          <span>{tr(lang, "Preview only, the backend validates the final mix.", "Pratinjau saja, backend memvalidasi campuran final.", "プレビューのみ、最終構成はバックエンドが検証します。")}</span>
+        </div>
+        <div className="summary-metric-item">
+          <span>{tr(lang, "Timeline & WACC/CoE", "Timeline & WACC/CoE", "タイムライン・WACC/CoE")}</span>
+          <b>
+            {fin.construction_years} + {operationYears} {tr(lang, "years", "tahun", "年")}
+          </b>
+          <span>
+            WACC {formatPercent(effectiveWacc, lang, 2)}, CoE {formatPercent(effectiveCoe, lang, 2)}
+          </span>
+        </div>
+      </div>
+
+      {fundingError && (
+        <div className="state bad" role="alert" style={{ marginBottom: "1rem" }}>
+          <p>{fundingError}</p>
+        </div>
+      )}
+
+      <div className="tabs" role="tablist" aria-label={tr(lang, "Economics sections", "Bagian ekonomi", "経済セクション")}>
+        {ECONOMICS_TABS.map((id) => tabButton(id, tabLabels[id]))}
+      </div>
+
+      {activeTab === "general" && (
+        <div id="econ-panel-general" role="tabpanel" aria-labelledby="econ-tab-general">
+          <section className="card" aria-labelledby="h-econ-general">
+            <div className="card-header">
+              <h2 id="h-econ-general">{tabLabels.general}</h2>
+            </div>
+            <div className="grid-2">
+              <div className="fld">
+                <label htmlFor="econ-curr">{tr(lang, "Simulation Currency", "Mata Uang Simulasi", "計算通貨")}</label>
+                <select
+                  id="econ-curr"
+                  value={curr}
+                  onChange={(e) => {
+                    const next = e.target.value as HybridCurrencyCode;
+                    patchFinance({ currency_code: next });
+                    if (next === "IDR" || next === "USD") {
+                      updateProject((p) => ({
+                        ...p,
+                        project: { ...p.project, currency_code: next },
+                        finance: { ...p.finance, currency_code: next },
+                      }));
+                    }
+                  }}
+                >
+                  <option value="IDR">IDR (Rupiah)</option>
+                  <option value="USD">USD (Dolar AS)</option>
+                  <option value="JPY">JPY (Yen Jepang)</option>
+                </select>
+              </div>
+              {numField("econ-life", tr(lang, "Project Lifetime (years, 1 to 40)", "Umur Proyek (tahun, 1 sampai 40)", "事業期間（年、1から40）"), project.simulation.project_lifetime_years, (v) => {
+                const yrs = Math.max(1, Math.min(40, Math.trunc(v || 25)));
+                updateProject((p) => ({
+                  ...p,
+                  simulation: { ...p.simulation, project_lifetime_years: yrs },
+                  finance: {
+                    ...p.finance,
+                    inverter_replacement_year:
+                      p.finance.inverter_replacement_year !== null && p.finance.inverter_replacement_year > yrs
+                        ? null
+                        : p.finance.inverter_replacement_year,
+                  },
+                }));
+              }, { min: 1, max: 40 })}
+            </div>
+            <div className="grid-2">
+              {numField("econ-fx-idr", "Kurs IDR per 1 USD", fin.fx_idr_per_usd, (v) => patchFinance({ fx_idr_per_usd: v }), { min: 0 })}
+              {numField("econ-fx-jpy", "Kurs JPY per 1 USD", fin.fx_jpy_per_usd, (v) => patchFinance({ fx_jpy_per_usd: v }), { min: 0 })}
+            </div>
+            <div className="grid-2">
+              {pctField("econ-inflation", tr(lang, "Reference Inflation (%/yr)", "Inflasi Acuan (%/thn)", "基準インフレ率（%/年）"), fin.general_inflation_rate, (v) => patchFinance({ general_inflation_rate: v }))}
+              {pctField("econ-discount", tr(lang, "Discount Rate, Simple Mode (%/yr)", "Tingkat Diskonto Mode Ringkas (%/thn)", "割引率、シンプルモード（%/年）"), fin.discount_rate, (v) => patchFinance({ discount_rate: v }))}
+            </div>
+            <div className="grid-2">
+              {numField("econ-construction", tr(lang, "Construction Period (years, 0 to 10)", "Masa Konstruksi (tahun, 0 sampai 10)", "建設期間（年、0から10）"), fin.construction_years, (v) => patchFinance({ construction_years: Math.max(0, Math.min(10, Math.trunc(v))) }), { min: 0, max: 10 })}
+              {nullableNumField("econ-operation", tr(lang, "Operation Period (years, blank follows project lifetime)", "Masa Operasi (tahun, kosongkan untuk mengikuti umur proyek)", "運転期間（年、空欄は事業期間に従う）"), fin.operation_years, (v) => patchFinance({ operation_years: v === null ? null : Math.trunc(v) }), tr(lang, "Follow project lifetime", "Ikuti umur proyek", "事業期間に従う"), { min: 1, max: 40 })}
+            </div>
+            <div className="grid-2">
+              {pctField("econ-ramp", tr(lang, "Year 1 Ramp-Up Factor (%)", "Faktor Ramp-Up Tahun 1 (%)", "初年度ランプアップ係数（%）"), fin.year_1_ramp_up_fraction, (v) => patchFinance({ year_1_ramp_up_fraction: v }))}
+            </div>
+            <p className="note">
               {tr(
                 lang,
-                "Project Assumptions, Discount Rate & Tariffs",
-                "Asumsi Proyek, Diskonto & Tarif",
-                "事業前提・割引率・電力単価",
+                "Total construction plus operation years must stay within 40 years. The backend checks this again when the simulation runs.",
+                "Total masa konstruksi ditambah masa operasi harus tetap dalam 40 tahun. Backend memeriksa ulang batas ini saat simulasi dijalankan.",
+                "建設期間と運転期間の合計は40年以内にしてください。バックエンドが計算時に再確認します。",
               )}
-            </h2>
-          </div>
+            </p>
+          </section>
+        </div>
+      )}
 
+      {activeTab === "capex" && (
+        <div id="econ-panel-capex" role="tabpanel" aria-labelledby="econ-tab-capex">
           <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-curr">
-                {tr(lang, "Project Currency", "Mata Uang Proyek", "プロジェクト通貨")}
-              </label>
-              <select
-                id="econ-curr"
-                value={project.project.currency_code}
-                onChange={(e) => {
-                  const nextCurr = e.target.value as "IDR" | "USD";
-                  updateProject((p) => ({
-                    ...p,
-                    project: { ...p.project, currency_code: nextCurr },
-                  }));
-                }}
-              >
-                <option value="IDR">IDR (Rupiah)</option>
-                <option value="USD">USD (Dolar AS)</option>
-              </select>
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-life">Umur Proyek (Tahun, 1..40)</label>
-              <input
-                id="econ-life"
-                type="number"
-                min={1}
-                max={40}
-                value={sim.project_lifetime_years}
-                onChange={(e) => {
-                  const yrs = Math.max(1, Math.min(40, Math.trunc(Number(e.target.value) || 25)));
-                  updateProject((p) => ({
-                    ...p,
-                    simulation: { ...p.simulation, project_lifetime_years: yrs },
-                    finance: {
-                      ...p.finance,
-                      inverter_replacement_year:
-                        p.finance.inverter_replacement_year !== null && p.finance.inverter_replacement_year > yrs
-                          ? null
-                          : p.finance.inverter_replacement_year,
-                    },
-                  }));
-                }}
-              />
-            </div>
+            {project.components.pv.enabled && (
+              <section className="card" aria-labelledby="h-econ-capex-pv">
+                <div className="card-header"><h2 id="h-econ-capex-pv">CAPEX PV</h2></div>
+                {numField("econ-pv-capex", `CAPEX PV (${curr}/kWp)`, fin.pv_capex_per_kwp, (v) => patchFinance({ pv_capex_per_kwp: v }), { min: 0 })}
+                <p className="note">Total pratinjau PV: {formatCompactCurrency(capex.pv, curr, lang)} ({formatPercent(capex.epc > 0 ? capex.pv / capex.epc : 0, lang, 1)} dari EPC)</p>
+              </section>
+            )}
+            {project.components.bess.enabled && (
+              <section className="card" aria-labelledby="h-econ-capex-bess">
+                <div className="card-header"><h2 id="h-econ-capex-bess">CAPEX BESS</h2></div>
+                {numField("econ-bess-capex", `CAPEX BESS (${curr}/kWh)`, fin.bess_capex_per_kwh, (v) => patchFinance({ bess_capex_per_kwh: v }), { min: 0 })}
+                <p className="note">Total pratinjau BESS: {formatCompactCurrency(capex.bess, curr, lang)}</p>
+              </section>
+            )}
+            {project.components.biomass.enabled && (
+              <section className="card" aria-labelledby="h-econ-capex-biomass">
+                <div className="card-header"><h2 id="h-econ-capex-biomass">CAPEX Biomass</h2></div>
+                {numField("econ-bio-capex", `CAPEX Biomass (${curr}/kW)`, fin.biomass_capex_per_kw, (v) => patchFinance({ biomass_capex_per_kw: v }), { min: 0 })}
+                <p className="note">Total pratinjau Biomass: {formatCompactCurrency(capex.biomass, curr, lang)}</p>
+              </section>
+            )}
+            {project.components.diesel.enabled && (
+              <section className="card" aria-labelledby="h-econ-capex-diesel">
+                <div className="card-header"><h2 id="h-econ-capex-diesel">CAPEX Diesel</h2></div>
+                {numField("econ-diesel-capex", `CAPEX Diesel (${curr}/kW)`, fin.diesel_capex_per_kw, (v) => patchFinance({ diesel_capex_per_kw: v }), { min: 0 })}
+                <p className="note">Total pratinjau Diesel: {formatCompactCurrency(capex.diesel, curr, lang)}</p>
+              </section>
+            )}
           </div>
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-tax">Model Pajak</label>
-              <select
-                id="econ-tax"
-                value={fin.tax_model}
-                onChange={(e) => patchFinance({ tax_model: e.target.value as "pre_tax" | "after_tax" })}
-              >
-                <option value="pre_tax">Sebelum Pajak (Pre-Tax)</option>
-                <option value="after_tax">Setelah Pajak (After-Tax)</option>
-              </select>
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-rev">Mode Pendapatan</label>
-              <select
-                id="econ-rev"
-                value={fin.revenue_mode}
-                onChange={(e) => patchFinance({ revenue_mode: e.target.value as "avoided_cost" | "ppa_generation" })}
-              >
-                <option value="avoided_cost">Penghematan Biaya Listrik (Avoided Cost)</option>
-                <option value="ppa_generation">Penjualan Listrik PPA</option>
-              </select>
-            </div>
-          </div>
-
-          {fin.tax_model === "after_tax" && (
-            <div className="grid-2">
-              <div className="fld">
-                <label htmlFor="econ-corp-tax">Tarif PPh Badan (%) [REAL DATA]</label>
-                <input
-                  id="econ-corp-tax"
-                  type="number"
-                  step="0.5"
-                  min={0}
-                  max={60}
-                  value={Number((fin.corporate_tax_rate * 100).toFixed(2))}
-                  onChange={(e) => {
-                    const v = Number(e.target.value) / 100;
-                    if (Number.isFinite(v)) patchFinance({ corporate_tax_rate: v });
-                  }}
-                />
-              </div>
-              <div className="fld">
-                <label htmlFor="econ-tax-credit">Kredit Pajak Investasi (%)</label>
-                <input
-                  id="econ-tax-credit"
-                  type="number"
-                  step="0.5"
-                  min={0}
-                  max={100}
-                  value={Number((fin.tax_credit_fraction * 100).toFixed(2))}
-                  onChange={(e) => {
-                    const v = Number(e.target.value) / 100;
-                    if (Number.isFinite(v)) patchFinance({ tax_credit_fraction: v });
-                  }}
-                />
-              </div>
+          {capex.epc === 0 && (
+            <div className="state" role="status" style={{ marginTop: "1rem" }}>
+              <p>{tr(lang, "No active generation component yet. Enable PV, BESS, Biomass, or Diesel on the system design page.", "Belum ada komponen pembangkit aktif. Aktifkan PV, BESS, Biomass, atau Diesel di halaman desain sistem.", "有効な発電コンポーネントがありません。システム設計ページで有効化してください。")}</p>
             </div>
           )}
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-wacc">Tingkat Diskonto / WACC (%)</label>
-              <input
-                id="econ-wacc"
-                type="number"
-                step="0.1"
-                value={Number((fin.discount_rate * 100).toFixed(2))}
-                onChange={(e) => {
-                  const v = Number(e.target.value) / 100;
-                  if (Number.isFinite(v)) patchFinance({ discount_rate: v });
-                }}
-              />
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-tariff">Tarif Listrik Acuan ({project.project.currency_code}/kWh)</label>
-              <input
-                id="econ-tariff"
-                type="number"
-                min={0}
-                value={fin.electricity_tariff_per_kwh}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ electricity_tariff_per_kwh: v });
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-grid-imp">Tarif Impor Grid ({project.project.currency_code}/kWh) [REAL DATA]</label>
-              <input
-                id="econ-grid-imp"
-                type="number"
-                min={0}
-                value={fin.grid_import_tariff_per_kwh}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ grid_import_tariff_per_kwh: v });
-                }}
-              />
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-grid-exp">Tarif Ekspor Grid ({project.project.currency_code}/kWh)</label>
-              <input
-                id="econ-grid-exp"
-                type="number"
-                min={0}
-                value={fin.grid_export_tariff_per_kwh}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ grid_export_tariff_per_kwh: v });
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-esc-tar">Eskalasi Tarif (%/thn)</label>
-              <input
-                id="econ-esc-tar"
-                type="number"
-                step="0.1"
-                value={Number((fin.tariff_escalation_rate * 100).toFixed(2))}
-                onChange={(e) => {
-                  const v = Number(e.target.value) / 100;
-                  if (Number.isFinite(v)) patchFinance({ tariff_escalation_rate: v });
-                }}
-              />
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-esc-om">Inflasi O&amp;M (%/thn)</label>
-              <input
-                id="econ-esc-om"
-                type="number"
-                step="0.1"
-                value={Number((fin.om_escalation_rate * 100).toFixed(2))}
-                onChange={(e) => {
-                  const v = Number(e.target.value) / 100;
-                  if (Number.isFinite(v)) patchFinance({ om_escalation_rate: v });
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-esc-fuel">Eskalasi Harga Bahan Bakar (%/thn) [REAL DATA]</label>
-              <input
-                id="econ-esc-fuel"
-                type="number"
-                step="0.1"
-                value={Number((fin.fuel_escalation_rate * 100).toFixed(2))}
-                onChange={(e) => {
-                  const v = Number(e.target.value) / 100;
-                  if (Number.isFinite(v)) patchFinance({ fuel_escalation_rate: v });
-                }}
-              />
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-em">Faktor Emisi Grid (kg CO2e/kWh)</label>
-              <input
-                id="econ-em"
-                type="number"
-                step="0.01"
-                min={0}
-                value={fin.grid_emission_factor_kg_co2e_per_kwh}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ grid_emission_factor_kg_co2e_per_kwh: v });
-                }}
-              />
-            </div>
-          </div>
-        </section>
-
-        <section className="card" aria-labelledby="h-econ-2">
-          <div className="card-header">
-            <h2 id="h-econ-2">CAPEX, O&amp;M, Penggantian &amp; Insentif [REAL DATA]</h2>
-          </div>
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-pv-capex">CAPEX PV ({project.project.currency_code}/kWp)</label>
-              <input
-                id="econ-pv-capex"
-                type="number"
-                min={0}
-                value={fin.pv_capex_per_kwp}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ pv_capex_per_kwp: v });
-                }}
-              />
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-pv-om">O&amp;M PV (% dari CAPEX/thn)</label>
-              <input
-                id="econ-pv-om"
-                type="number"
-                step="0.1"
-                min={0}
-                value={Number((fin.pv_om_fraction_of_capex * 100).toFixed(2))}
-                onChange={(e) => {
-                  const v = Number(e.target.value) / 100;
-                  if (Number.isFinite(v)) patchFinance({ pv_om_fraction_of_capex: v });
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-bess-capex">CAPEX BESS ({project.project.currency_code}/kWh)</label>
-              <input
-                id="econ-bess-capex"
-                type="number"
-                min={0}
-                value={fin.bess_capex_per_kwh}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ bess_capex_per_kwh: v });
-                }}
-              />
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-bess-om">O&amp;M BESS ({project.project.currency_code}/kWh/thn)</label>
-              <input
-                id="econ-bess-om"
-                type="number"
-                min={0}
-                value={fin.bess_fixed_om_per_kwh_year}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ bess_fixed_om_per_kwh_year: v });
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-bio-capex">CAPEX Biomass ({project.project.currency_code}/kW)</label>
-              <input
-                id="econ-bio-capex"
-                type="number"
-                min={0}
-                value={fin.biomass_capex_per_kw}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ biomass_capex_per_kw: v });
-                }}
-              />
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-diesel-capex">CAPEX Diesel Generator ({project.project.currency_code}/kW)</label>
-              <input
-                id="econ-diesel-capex"
-                type="number"
-                min={0}
-                value={fin.diesel_capex_per_kw}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ diesel_capex_per_kw: v });
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-bos-capex">Biaya BOS &amp; Lainnya Tahun 0 ({project.project.currency_code})</label>
-              <input
-                id="econ-bos-capex"
-                type="number"
-                min={0}
-                value={fin.bos_and_other_capex}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ bos_and_other_capex: v });
-                }}
-              />
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-grant">Hibah Modal / Grant Tahun 0 ({project.project.currency_code})</label>
-              <input
-                id="econ-grant"
-                type="number"
-                min={0}
-                value={fin.capital_grant_amount}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ capital_grant_amount: v });
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="grid-2">
-            <div className="fld">
-              <label htmlFor="econ-inv-yr">Tahun Penggantian Inverter (kosongkan jika tidak ada)</label>
-              <input
-                id="econ-inv-yr"
-                type="number"
-                min={1}
-                max={sim.project_lifetime_years}
-                value={fin.inverter_replacement_year ?? ""}
-                onChange={(e) => {
-                  if (e.target.value === "") {
-                    patchFinance({ inverter_replacement_year: null });
-                    return;
-                  }
-                  const v = Math.trunc(Number(e.target.value));
-                  if (Number.isFinite(v)) patchFinance({ inverter_replacement_year: v });
-                }}
-              />
-            </div>
-            <div className="fld">
-              <label htmlFor="econ-inv-cost">Biaya Penggantian Inverter ({project.project.currency_code})</label>
-              <input
-                id="econ-inv-cost"
-                type="number"
-                min={0}
-                value={fin.inverter_replacement_cost}
-                onChange={(e) => {
-                  const v = Number(e.target.value);
-                  if (Number.isFinite(v)) patchFinance({ inverter_replacement_cost: v });
-                }}
-              />
-            </div>
-          </div>
-
-          <fieldset style={{ marginTop: "1rem" }}>
-            <legend>Umur Desain Acuan Nilai Sisa (Salvage Value) [REAL DATA]</legend>
+          <section className="card" aria-labelledby="h-econ-capex-extra" style={{ marginTop: "1rem" }}>
+            <div className="card-header"><h2 id="h-econ-capex-extra">{tr(lang, "Development, Land, VAT & Working Capital", "Pengembangan, Lahan, PPN & Modal Kerja", "開発・土地・VAT・運転資金")}</h2></div>
             <div className="grid-2">
-              <div className="fld">
-                <label htmlFor="econ-bess-design-life">Umur Desain BESS (Tahun)</label>
-                <input
-                  id="econ-bess-design-life"
-                  type="number"
-                  min={0.5}
-                  max={30}
-                  step={0.5}
-                  value={fin.bess_design_life_years}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v)) patchFinance({ bess_design_life_years: v });
-                  }}
-                />
-              </div>
-              <div className="fld">
-                <label htmlFor="econ-inv-design-life">Umur Desain Inverter PV (Tahun)</label>
-                <input
-                  id="econ-inv-design-life"
-                  type="number"
-                  min={0.5}
-                  max={30}
-                  step={0.5}
-                  value={fin.inverter_design_life_years}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v)) patchFinance({ inverter_design_life_years: v });
-                  }}
-                />
-              </div>
+              {numField("econ-land", `${tr(lang, "Land & Site", "Lahan & Tapak", "土地・敷地")} (${curr})`, fin.land_and_site_capex, (v) => patchFinance({ land_and_site_capex: v }), { min: 0 })}
+              {numField("econ-dev", `${tr(lang, "Development & Consultancy", "Pengembangan & Konsultasi", "開発・コンサル費用")} (${curr})`, fin.development_and_consultancy_capex, (v) => patchFinance({ development_and_consultancy_capex: v }), { min: 0 })}
+            </div>
+            <div className="grid-2">
+              {numField("econ-bos", `${tr(lang, "BOS & Other Costs", "Biaya BOS & Lainnya", "BOS・その他費用")} (${curr})`, fin.bos_and_other_capex, (v) => patchFinance({ bos_and_other_capex: v }), { min: 0 })}
+              {pctField("econ-contingency", tr(lang, "Contingency (% of EPC)", "Contingency (% dari EPC)", "予備費（EPCの%）"), fin.contingency_fraction_of_epc, (v) => patchFinance({ contingency_fraction_of_epc: v }))}
+            </div>
+            <div className="grid-2">
+              {pctField("econ-vat", tr(lang, "CAPEX VAT Rate (%)", "Tarif PPN CAPEX (%)", "CAPEX VAT率（%）"), fin.vat_rate, (v) => patchFinance({ vat_rate: v }))}
+              {pctField("econ-vat-credit", tr(lang, "Creditable CAPEX VAT (%)", "PPN CAPEX Dapat Dikreditkan (%)", "仕入税額控除可能なCAPEX VAT（%）"), fin.capex_vat_creditable_fraction, (v) => patchFinance({ capex_vat_creditable_fraction: v }))}
+            </div>
+            <div className="grid-2">
+              {numField("econ-wc", tr(lang, "Working Capital (months of Year 1 OPEX)", "Modal Kerja (bulan OPEX Tahun 1)", "運転資金（初年度OPEXの月数）"), fin.working_capital_months_of_yr1_opex, (v) => patchFinance({ working_capital_months_of_yr1_opex: v }), { min: 0, step: 0.5 })}
+            </div>
+            <p className="note">{tr(lang, "Component CAPEX stays separate per active component. IDC and non-recoverable VAT are calculated by the backend.", "CAPEX tiap komponen aktif tetap terpisah. IDC dan PPN yang tidak dapat dikreditkan dihitung backend.", "有効コンポーネントごとのCAPEXは分離したままです。IDCと控除できないVATはバックエンドが計算します。")}</p>
+          </section>
+        </div>
+      )}
+
+      {activeTab === "financing" && (
+        <div id="econ-panel-financing" role="tabpanel" aria-labelledby="econ-tab-financing">
+          <section className="card" aria-labelledby="h-econ-financing">
+            <div className="card-header"><h2 id="h-econ-financing">{tabLabels.financing}</h2></div>
+            <div className="grid-2">
+              {pctField("econ-jcm", tr(lang, "Grant / JCM Ratio (%)", "Rasio Hibah / JCM (%)", "補助金・JCM比率（%）"), fin.jcm_grant_ratio, (v) => patchFinance({ jcm_grant_ratio: v }))}
+              {pctField("econ-equity", tr(lang, "Equity Ratio (%)", "Rasio Ekuitas (%)", "資本比率（%）"), fin.equity_ratio, (v) => patchFinance({ equity_ratio: v }))}
             </div>
             <div className="grid-2">
               <div className="fld">
-                <label htmlFor="econ-bio-overhaul-life">Umur Overhaul Biomass (Tahun)</label>
-                <input
-                  id="econ-bio-overhaul-life"
-                  type="number"
-                  min={0.5}
-                  max={30}
-                  step={0.5}
-                  value={fin.biomass_overhaul_life_years}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v)) patchFinance({ biomass_overhaul_life_years: v });
-                  }}
-                />
+                <label htmlFor="econ-debt-derived">{tr(lang, "Debt Ratio, automatic (%)", "Rasio Utang Otomatis (%)", "債務比率、自動（%）")}</label>
+                <input id="econ-debt-derived" type="text" readOnly value={formatPercent(debtRatio, lang, 2)} aria-describedby="econ-debt-note" />
+                <p className="note" id="econ-debt-note">100% dikurangi JCM dan ekuitas. {fundingError ?? tr(lang, "The mix is valid for preview.", "Campuran valid untuk pratinjau.", "構成はプレビュー可能です。")}</p>
               </div>
-              <div className="fld">
-                <label htmlFor="econ-diesel-overhaul-life">Umur Overhaul Diesel (Tahun)</label>
-                <input
-                  id="econ-diesel-overhaul-life"
-                  type="number"
-                  min={0.5}
-                  max={30}
-                  step={0.5}
-                  value={fin.diesel_overhaul_life_years}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    if (Number.isFinite(v)) patchFinance({ diesel_overhaul_life_years: v });
-                  }}
-                />
-              </div>
+              {numField("econ-grant-simple", `${tr(lang, "Capital Grant, Simple Mode", "Hibah Modal Mode Ringkas", "資本補助金、シンプルモード")} (${curr})`, fin.capital_grant_amount, (v) => patchFinance({ capital_grant_amount: v }), { min: 0 })}
             </div>
-          </fieldset>
-        </section>
-      </div>
+            <div className="grid-2">
+              {pctField("econ-debt-rate", tr(lang, "Debt Interest Rate (%/yr)", "Suku Bunga Utang (%/thn)", "借入金利（%/年）"), fin.debt_interest_rate, (v) => patchFinance({ debt_interest_rate: v }))}
+              {numField("econ-tenor", tr(lang, "Loan Tenor (years)", "Tenor Utang (tahun)", "借入期間（年）"), fin.loan_tenor_years, (v) => patchFinance({ loan_tenor_years: Math.trunc(v) }), { min: 0, max: 40 })}
+            </div>
+            <div className="grid-2">
+              {nullableNumField("econ-grace", tr(lang, "Grace Period (years, blank follows construction)", "Masa Tenggang (tahun, kosongkan untuk mengikuti konstruksi)", "据置期間（年、空欄は建設期間に従う）"), fin.grace_period_years, (v) => patchFinance({ grace_period_years: v === null ? null : Math.trunc(v) }), tr(lang, "Follow construction", "Ikuti konstruksi", "建設期間に従う"), { min: 0, max: 10 })}
+              {nullableNumField("econ-coe", tr(lang, "Cost of Equity (%, blank follows discount rate)", "Cost of Equity (%, kosongkan untuk mengikuti diskonto)", "資本コスト（%、空欄は割引率に従う）"), fin.cost_of_equity === null ? null : pctInputValue(fin.cost_of_equity), (v) => patchFinance({ cost_of_equity: v === null ? null : v / 100 }), tr(lang, "Follow discount rate", "Ikuti diskonto", "割引率に従う"), { step: 0.1 })}
+            </div>
+            <div className="grid-2">
+              {nullableNumField("econ-wacc-override", "WACC Override (%, kosongkan untuk otomatis)", fin.wacc_override === null ? null : pctInputValue(fin.wacc_override), (v) => patchFinance({ wacc_override: v === null ? null : v / 100 }), "Otomatis dari backend", { step: 0.1 })}
+            </div>
+            <p className="note">{tr(lang, "WACC, IDC, debt schedule, and DSCR are calculated by the backend. This page does not recalculate them.", "WACC, IDC, jadwal utang, dan DSCR dihitung backend. Halaman ini tidak menghitung ulang angka tersebut.", "WACC、IDC、債務スケジュール、DSCRはバックエンドが計算します。")}</p>
+          </section>
+        </div>
+      )}
+
+      {activeTab === "tariffs" && (
+        <div id="econ-panel-tariffs" role="tabpanel" aria-labelledby="econ-tab-tariffs">
+          <section className="card" aria-labelledby="h-econ-tariffs">
+            <div className="card-header"><h2 id="h-econ-tariffs">{tabLabels.tariffs}</h2></div>
+            <div className="grid-2">
+              <div className="fld">
+                <label htmlFor="econ-rev">{tr(lang, "Revenue Mode", "Mode Pendapatan", "収益モード")}</label>
+                <select id="econ-rev" value={fin.revenue_mode} onChange={(e) => patchFinance({ revenue_mode: e.target.value as Finance["revenue_mode"] })}>
+                  <option value="avoided_cost">Penghematan Biaya Listrik (Avoided Cost)</option>
+                  <option value="ppa_generation">Penjualan Listrik PPA</option>
+                </select>
+              </div>
+              {numField("econ-tariff", `${tr(lang, "Reference / PPA Tariff", "Tarif Acuan / PPA", "基準・PPA料金")} (${curr}/kWh)`, fin.electricity_tariff_per_kwh, (v) => patchFinance({ electricity_tariff_per_kwh: v }), { min: 0 })}
+            </div>
+            <div className="grid-2">
+              {numField("econ-grid-imp", `${tr(lang, "Grid Import Tariff", "Tarif Impor Grid", "系統輸入料金")} (${curr}/kWh)`, fin.grid_import_tariff_per_kwh, (v) => patchFinance({ grid_import_tariff_per_kwh: v }), { min: 0 })}
+              {numField("econ-grid-exp", `${tr(lang, "Grid Export Tariff", "Tarif Ekspor Grid", "系統輸出料金")} (${curr}/kWh)`, fin.grid_export_tariff_per_kwh, (v) => patchFinance({ grid_export_tariff_per_kwh: v }), { min: 0 })}
+            </div>
+            <div className="grid-2">
+              {pctField("econ-esc-tar", tr(lang, "Tariff Escalation (%/yr)", "Eskalasi Tarif (%/thn)", "料金上昇率（%/年）"), fin.tariff_escalation_rate, (v) => patchFinance({ tariff_escalation_rate: v }))}
+              {pctField("econ-esc-om", tr(lang, "O&M Inflation (%/yr)", "Inflasi O&M (%/thn)", "O&M上昇率（%/年）"), fin.om_escalation_rate, (v) => patchFinance({ om_escalation_rate: v }))}
+            </div>
+            <div className="grid-2">
+              {pctField("econ-esc-fuel", tr(lang, "Fuel Escalation (%/yr)", "Eskalasi Harga Bahan Bakar (%/thn)", "燃料価格上昇率（%/年）"), fin.fuel_escalation_rate, (v) => patchFinance({ fuel_escalation_rate: v }))}
+              {numField("econ-fuel-step", tr(lang, "Fuel Escalation Step (years)", "Interval Kenaikan Bahan Bakar (tahun)", "燃料価格上昇間隔（年）"), fin.fuel_escalation_step_years, (v) => patchFinance({ fuel_escalation_step_years: Math.max(1, Math.trunc(v || 1)) }), { min: 1, max: 40 })}
+            </div>
+            <div className="grid-2">
+              {pctField("econ-pv-om", "O&M PV (% dari CAPEX/thn)", fin.pv_om_fraction_of_capex, (v) => patchFinance({ pv_om_fraction_of_capex: v }))}
+              {numField("econ-bess-om", `O&M BESS (${curr}/kWh/thn)`, fin.bess_fixed_om_per_kwh_year, (v) => patchFinance({ bess_fixed_om_per_kwh_year: v }), { min: 0 })}
+            </div>
+            <div className="grid-2">
+              {pctField("econ-insurance", tr(lang, "Annual Insurance (% of CAPEX incl. IDC)", "Asuransi Tahunan (% dari CAPEX termasuk IDC)", "年間保険料（IDC含むCAPEXの%）"), fin.insurance_fraction_of_capex_incl_idc, (v) => patchFinance({ insurance_fraction_of_capex_incl_idc: v }))}
+              {pctField("econ-om-vat", tr(lang, "Creditable O&M VAT (%)", "PPN O&M Dapat Dikreditkan (%)", "控除可能なO&M VAT（%）"), fin.om_vat_creditable_fraction, (v) => patchFinance({ om_vat_creditable_fraction: v }))}
+            </div>
+            <div className="grid-2">
+              {nullableNumField("econ-inv-yr", tr(lang, "Inverter Replacement Year (blank if none)", "Tahun Penggantian Inverter (kosongkan jika tidak ada)", "インバータ交換年（なしは空欄）"), fin.inverter_replacement_year, (v) => patchFinance({ inverter_replacement_year: v === null ? null : Math.trunc(v) }), tr(lang, "No replacement", "Tidak ada penggantian", "交換なし"), { min: 1, max: project.simulation.project_lifetime_years })}
+              {numField("econ-inv-cost", `${tr(lang, "Inverter Replacement Cost", "Biaya Penggantian Inverter", "インバータ交換費用")} (${curr})`, fin.inverter_replacement_cost, (v) => patchFinance({ inverter_replacement_cost: v }), { min: 0 })}
+            </div>
+            <div className="grid-2">
+              {numField("econ-bess-life", tr(lang, "BESS Design Life (years)", "Umur Desain BESS (tahun)", "BESS設計寿命（年）"), fin.bess_design_life_years, (v) => patchFinance({ bess_design_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
+              {numField("econ-inv-life", tr(lang, "PV Inverter Design Life (years)", "Umur Desain Inverter PV (tahun)", "PVインバータ設計寿命（年）"), fin.inverter_design_life_years, (v) => patchFinance({ inverter_design_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
+            </div>
+            <div className="grid-2">
+              {numField("econ-bio-life", tr(lang, "Biomass Overhaul Life (years)", "Umur Overhaul Biomass (tahun)", "バイオマスオーバーホール寿命（年）"), fin.biomass_overhaul_life_years, (v) => patchFinance({ biomass_overhaul_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
+              {numField("econ-diesel-life", tr(lang, "Diesel Overhaul Life (years)", "Umur Overhaul Diesel (tahun)", "ディーゼルオーバーホール寿命（年）"), fin.diesel_overhaul_life_years, (v) => patchFinance({ diesel_overhaul_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
+            </div>
+            <div className="grid-2">
+              {numField("econ-emission", tr(lang, "Grid Emission Factor (kg CO2e/kWh)", "Faktor Emisi Grid (kg CO2e/kWh)", "系統排出係数（kg CO2e/kWh）"), fin.grid_emission_factor_kg_co2e_per_kwh, (v) => patchFinance({ grid_emission_factor_kg_co2e_per_kwh: v }), { min: 0, step: 0.01 })}
+              {pctField("econ-replacement-esc", tr(lang, "Replacement Escalation (%/yr)", "Eskalasi Biaya Penggantian (%/thn)", "交換費用上昇率（%/年）"), fin.replacement_escalation_rate, (v) => patchFinance({ replacement_escalation_rate: v }))}
+            </div>
+          </section>
+        </div>
+      )}
+
+      {activeTab === "tax" && (
+        <div id="econ-panel-tax" role="tabpanel" aria-labelledby="econ-tab-tax">
+          <section className="card" aria-labelledby="h-econ-tax">
+            <div className="card-header"><h2 id="h-econ-tax">{tabLabels.tax}</h2></div>
+            <div className="grid-2">
+              <div className="fld">
+                <label htmlFor="econ-tax-model">{tr(lang, "Tax Model", "Model Pajak", "税金モデル")}</label>
+                <select id="econ-tax-model" value={fin.tax_model} onChange={(e) => patchFinance({ tax_model: e.target.value as Finance["tax_model"] })}>
+                  <option value="pre_tax">Sebelum Pajak (Pre-Tax)</option>
+                  <option value="after_tax">Setelah Pajak (After-Tax)</option>
+                </select>
+              </div>
+              {pctField("econ-tax-credit", tr(lang, "Investment Tax Credit (%)", "Kredit Pajak Investasi (%)", "投資税額控除（%）"), fin.tax_credit_fraction, (v) => patchFinance({ tax_credit_fraction: v }))}
+            </div>
+            <div className="grid-2">
+              {pctField("econ-main-share", tr(lang, "Main Equipment CAPEX Share (%)", "Porsi CAPEX Peralatan Utama (%)", "主要設備CAPEX割合（%）"), fin.main_equipment_capex_share, (v) => patchFinance({ main_equipment_capex_share: v }))}
+              {numField("econ-main-life", tr(lang, "Main Equipment Useful Life (years)", "Masa Manfaat Peralatan Utama (tahun)", "主要設備耐用年数（年）"), fin.main_equipment_useful_life_years, (v) => patchFinance({ main_equipment_useful_life_years: Math.trunc(v) }), { min: 1, max: 40 })}
+            </div>
+            <div className="grid-2">
+              {numField("econ-other-life", tr(lang, "Other Assets Useful Life (years)", "Masa Manfaat Aset Lain (tahun)", "その他資産耐用年数（年）"), fin.other_assets_useful_life_years, (v) => patchFinance({ other_assets_useful_life_years: Math.trunc(v) }), { min: 1, max: 40 })}
+              {pctField("econ-corp-tax", tr(lang, "Standard Corporate Tax Rate (%)", "Tarif PPh Badan Standar (%)", "標準法人税率（%）"), fin.corporate_tax_rate, (v) => patchFinance({ corporate_tax_rate: v }))}
+            </div>
+            <div className="grid-2">
+              {numField("econ-tax-free", tr(lang, "Tax Holiday, Exempt Years", "Tax Holiday, Tahun Bebas Pajak", "免税期間（年）"), fin.tax_exempt_years, (v) => patchFinance({ tax_exempt_years: Math.trunc(v) }), { min: 0, max: 40 })}
+              {numField("econ-tax-reduced-years", tr(lang, "Reduced Tax Years", "Tahun Tarif Pajak Diskon", "軽減税率期間（年）"), fin.reduced_tax_years, (v) => patchFinance({ reduced_tax_years: Math.trunc(v) }), { min: 0, max: 40 })}
+            </div>
+            <div className="grid-2">
+              {pctField("econ-tax-reduced-rate", tr(lang, "Reduced Tax Rate (%)", "Tarif Pajak Diskon (%)", "軽減税率（%）"), fin.reduced_tax_rate, (v) => patchFinance({ reduced_tax_rate: v }))}
+            </div>
+            <p className="note">{tr(lang, "Depreciation, tax holiday, income tax, FCFF, and FCFE are calculated by the backend. This form only sends the assumptions.", "Depresiasi, tax holiday, pajak penghasilan, FCFF, dan FCFE dihitung backend. Formulir ini hanya mengirim asumsinya.", "減価償却、免税、所得税、FCFF、FCFEはバックエンドが計算します。本フォームは前提条件を送信するだけです。")}</p>
+          </section>
+        </div>
+      )}
     </HybridShell>
   );
 }
+

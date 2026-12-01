@@ -1,0 +1,160 @@
+import type { HybridProjectConfig } from "@/lib/hybrid-types";
+
+export const FINANCE_CURRENCIES = ["IDR", "USD", "JPY"] as const;
+
+export type Stage9FinanceDefaults = Pick<
+  HybridProjectConfig["finance"],
+  | "finance_mode"
+  | "currency_code"
+  | "fx_idr_per_usd"
+  | "fx_jpy_per_usd"
+  | "construction_years"
+  | "operation_years"
+  | "year_1_ramp_up_fraction"
+  | "land_and_site_capex"
+  | "development_and_consultancy_capex"
+  | "contingency_fraction_of_epc"
+  | "vat_rate"
+  | "capex_vat_creditable_fraction"
+  | "working_capital_months_of_yr1_opex"
+  | "jcm_grant_ratio"
+  | "equity_ratio"
+  | "debt_ratio"
+  | "debt_interest_rate"
+  | "loan_tenor_years"
+  | "grace_period_years"
+  | "cost_of_equity"
+  | "wacc_override"
+  | "fuel_escalation_step_years"
+  | "insurance_fraction_of_capex_incl_idc"
+  | "om_vat_creditable_fraction"
+  | "main_equipment_capex_share"
+  | "main_equipment_useful_life_years"
+  | "other_assets_useful_life_years"
+  | "tax_exempt_years"
+  | "reduced_tax_years"
+  | "reduced_tax_rate"
+  | "general_inflation_rate"
+>;
+
+// Nilai bawaan aman dari kontrak Tahap 9, supaya proyek lama tetap berjalan identik pada mode ringkas.
+export const STAGE9_FINANCE_DEFAULTS: Stage9FinanceDefaults = {
+  finance_mode: "simple",
+  currency_code: null,
+  fx_idr_per_usd: 17500,
+  fx_jpy_per_usd: 155,
+  construction_years: 0,
+  operation_years: null,
+  year_1_ramp_up_fraction: 1,
+  land_and_site_capex: 0,
+  development_and_consultancy_capex: 0,
+  contingency_fraction_of_epc: 0,
+  vat_rate: 0,
+  capex_vat_creditable_fraction: 1,
+  working_capital_months_of_yr1_opex: 0,
+  jcm_grant_ratio: 0,
+  equity_ratio: 1,
+  debt_ratio: null,
+  debt_interest_rate: 0,
+  loan_tenor_years: 0,
+  grace_period_years: null,
+  cost_of_equity: null,
+  wacc_override: null,
+  fuel_escalation_step_years: 1,
+  insurance_fraction_of_capex_incl_idc: 0,
+  om_vat_creditable_fraction: 1,
+  main_equipment_capex_share: 1,
+  main_equipment_useful_life_years: 20,
+  other_assets_useful_life_years: 15,
+  tax_exempt_years: 0,
+  reduced_tax_years: 0,
+  reduced_tax_rate: 0,
+  general_inflation_rate: 0,
+};
+
+export function withStage9FinanceDefaults(
+  finance: Partial<HybridProjectConfig["finance"]> | undefined,
+): HybridProjectConfig["finance"] {
+  return {
+    ...STAGE9_FINANCE_DEFAULTS,
+    ...(finance ?? {}),
+  } as HybridProjectConfig["finance"];
+}
+
+export interface ActiveCapexBreakdown {
+  pv: number;
+  bess: number;
+  biomass: number;
+  diesel: number;
+  epc: number;
+}
+
+// Pratinjau tampilan saja. Angka resmi CAPEX, IDC, dan PPN dihitung backend saat simulasi.
+export function computeActiveCapexBreakdown(project: HybridProjectConfig): ActiveCapexBreakdown {
+  const { components, finance } = project;
+  const pv = components.pv.enabled
+    ? finance.pv_capex ?? components.pv.capacity_kwp * finance.pv_capex_per_kwp
+    : 0;
+  const bess = components.bess.enabled
+    ? finance.bess_capex ?? components.bess.nominal_capacity_kwh * finance.bess_capex_per_kwh
+    : 0;
+  const biomass = components.biomass.enabled
+    ? finance.biomass_capex ?? components.biomass.rated_capacity_kw * finance.biomass_capex_per_kw
+    : 0;
+  const diesel = components.diesel.enabled
+    ? finance.diesel_capex ?? components.diesel.rated_capacity_kw * finance.diesel_capex_per_kw
+    : 0;
+  return { pv, bess, biomass, diesel, epc: pv + bess + biomass + diesel };
+}
+
+export function computeCapexPreIdcPreview(project: HybridProjectConfig): number {
+  const { finance } = project;
+  const { epc } = computeActiveCapexBreakdown(project);
+  const contingency = epc * finance.contingency_fraction_of_epc;
+  return (
+    epc +
+    finance.land_and_site_capex +
+    finance.development_and_consultancy_capex +
+    finance.bos_and_other_capex +
+    contingency
+  );
+}
+
+export function deriveDebtRatio(finance: HybridProjectConfig["finance"]): number {
+  if (finance.debt_ratio != null) return finance.debt_ratio;
+  return 1 - finance.jcm_grant_ratio - finance.equity_ratio;
+}
+
+export function fundingRatioError(finance: HybridProjectConfig["finance"]): string | null {
+  const debt = deriveDebtRatio(finance);
+  if (finance.jcm_grant_ratio < 0 || finance.jcm_grant_ratio > 1) {
+    return "Rasio hibah harus berada pada rentang 0 sampai 100 persen.";
+  }
+  if (finance.equity_ratio < 0 || finance.equity_ratio > 1) {
+    return "Rasio ekuitas harus berada pada rentang 0 sampai 100 persen.";
+  }
+  if (debt < -1e-9) {
+    return "Total hibah dan ekuitas melebihi 100 persen, sehingga sisa utang menjadi negatif.";
+  }
+  if (debt > 1 + 1e-9) {
+    return "Sisa utang melebihi 100 persen. Periksa rasio hibah dan ekuitas.";
+  }
+  if (finance.finance_mode === "project_finance" && debt > 0 && finance.loan_tenor_years < 1) {
+    return "Tenor utang wajib diisi minimal 1 tahun bila proyek memakai utang.";
+  }
+  return null;
+}
+
+export function resolveFinanceCurrency(project: HybridProjectConfig): string {
+  return project.finance.currency_code ?? project.project.currency_code;
+}
+
+export function resolveOperationYears(project: HybridProjectConfig): number {
+  return project.finance.operation_years ?? project.simulation.project_lifetime_years;
+}
+
+export function hasProjectFinanceResult(result: {
+  project_finance_summary?: unknown;
+}): boolean {
+  return result.project_finance_summary != null;
+}
