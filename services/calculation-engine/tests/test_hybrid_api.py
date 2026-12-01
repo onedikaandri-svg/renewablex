@@ -234,3 +234,51 @@ def test_async_jobs_lifecycle_and_404(mock_get_weather):
     res_404 = client.get("/v1/hybrid/jobs/tidak-ada-id")
     assert res_404.status_code == 404
     assert res_404.json()["detail"][0]["code"] == "job_not_found"
+
+
+@patch("app.api.hybrid._weather_provider.get_weather")
+def test_simulate_project_finance_v08_api(mock_get_weather):
+    mock_get_weather.return_value = _make_synthetic_weather()
+    payload = _sample_simulate_payload()
+    payload["contract_version"] = "0.8"
+    payload["simulation"]["project_lifetime_years"] = 10
+    payload["finance"]["inverter_replacement_year"] = None
+    payload["finance"].update(
+        {
+            "finance_mode": "project_finance",
+            "construction_years": 2,
+            "operation_years": 10,
+            "year_1_ramp_up_fraction": 0.9,
+            "land_and_site_capex": 500_000_000.0,
+            "development_and_consultancy_capex": 250_000_000.0,
+            "contingency_fraction_of_epc": 0.05,
+            "vat_rate": 0.11,
+            "capex_vat_creditable_fraction": 1.0,
+            "working_capital_months_of_yr1_opex": 1.0,
+            "jcm_grant_ratio": 0.2,
+            "equity_ratio": 0.3,
+            "debt_interest_rate": 0.07,
+            "loan_tenor_years": 8,
+            "cost_of_equity": 0.14,
+            "tax_model": "after_tax",
+            "tax_exempt_years": 2,
+            "reduced_tax_years": 3,
+            "reduced_tax_rate": 0.10,
+            "corporate_tax_rate": 0.22,
+        }
+    )
+
+    res = client.post("/v1/hybrid/simulate", json=payload)
+    assert res.status_code == 200
+    data = res.json()
+    assert data["contract_version"] == "0.8"
+    pf_sum = data["project_finance_summary"]
+    assert pf_sum is not None
+    assert pf_sum["total_project_years"] == 12
+    assert pf_sum["capex_breakdown"]["pv"] > 0
+    assert pf_sum["capex_breakdown"]["bess"] > 0
+    assert pf_sum["capex_breakdown"]["biomass"] > 0
+    assert len(data["income_statement_schedule"]) == 12
+    assert len(data["debt_schedule"]) == 12
+    assert len(data["equity_cashflow_schedule"]) == 12
+    assert len(data["subsidy_sensitivity"]) == 5
