@@ -68,11 +68,11 @@ export default function BiomassConservativeFields({
     <div className="bio-conservative">
       <button
         type="button"
-        className="btn"
+        className="btn btn-sm ghost"
         onClick={() => onPatch({ ...CONSERVATIVE })}
         title="Mengisi pemakaian sendiri 10%, heat rate 4.300 kcal/kWh, LHV 1.791 kcal/kg, pasokan tak terbatas"
       >
-        Terapkan Asumsi Konservatif (Excel)
+        Terapkan Profil Konservatif (Standar)
       </button>
 
       <div className="fld">
@@ -165,30 +165,40 @@ export default function BiomassConservativeFields({
         </div>
       </div>
 
-      <div className="note" role="group" aria-label="Pratinjau konsumsi bahan bakar" style={{ border: "1px solid var(--border, #d6dbe6)", borderRadius: 6, padding: 10 }}>
-        <strong>Pratinjau (bukan hasil simulasi)</strong>
+      <div className="inspector-preview-box" role="group" aria-label="Pratinjau konsumsi bahan bakar">
+        <p className="inspector-preview-title">Pratinjau Input Biomass</p>
         {preview.sfcKgPerKwh !== null && preview.tonsPerHour !== null && preview.tonsPerMonth !== null ? (
-          <ul className="tabular-nums" style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-            <li>Fuel Consumption Rate (Heat Rate / LHV): {formatFixed(preview.sfcKgPerKwh, lang, 2)} kg/kWh</li>
-            <li>
-              Estimasi konsumsi beban penuh: {formatFixed(preview.tonsPerHour, lang, 2)} ton/jam, ~
-              {formatNumber(preview.tonsPerMonth, lang, 0)} ton/bulan
-            </li>
-          </ul>
+          <div className="inspector-preview-grid">
+            <div className="inspector-preview-metric">
+              <span>Kapasitas Neto</span>
+              <strong>{formatNumber(preview.netKw, lang, 1)} kW</strong>
+            </div>
+            <div className="inspector-preview-metric">
+              <span>Fuel Consumption Rate</span>
+              <strong>{formatFixed(preview.sfcKgPerKwh, lang, 2)} kg/kWh</strong>
+            </div>
+            <div className="inspector-preview-metric">
+              <span>Estimasi Konsumsi Penuh</span>
+              <strong>
+                {formatFixed(preview.tonsPerHour, lang, 2)} ton/jam ({formatNumber(preview.tonsPerMonth, lang, 0)} ton/bln)
+              </strong>
+            </div>
+          </div>
         ) : (
-          <p style={{ margin: "6px 0 0" }}>
+          <p className="note" style={{ margin: 0 }}>
             {moistureOverridden && lhvMj === null
               ? "LHV efektif akan dikoreksi otomatis oleh engine berdasarkan kadar air saat simulasi dijalankan."
               : "Isi Plant Heat Rate dan LHV untuk melihat konsumsi bahan bakar."}
           </p>
         )}
         {preview.quotaShortfall && preview.requiredTonsPerPeriod !== null && biomass.supply_period !== "unlimited" && (
-          <p role="status" style={{ margin: "6px 0 0" }}>
+          <p role="status" className="note" style={{ color: "var(--warntext)", marginTop: "0.5rem" }}>
             Kuota {formatNumber(biomass.supply_limit_tons, lang, 0)} ton/{periodLabel[biomass.supply_period]} lebih kecil dari
-            kebutuhan beban penuh (~{formatNumber(preview.requiredTonsPerPeriod, lang, 0)} ton). Output Biomass akan dibatasi
+            kebutuhan beban penuh ({formatNumber(preview.requiredTonsPerPeriod, lang, 0)} ton). Output Biomass akan dibatasi
             oleh kuota pasokan.
           </p>
         )}
+        <p className="inspector-preview-note">Estimasi pratinjau input, bukan hasil simulasi</p>
       </div>
     </div>
   );

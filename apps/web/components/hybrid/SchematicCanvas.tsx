@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { ComponentIcon, ComponentSvgIcon, IconRotateCcw, IconZoomIn, IconZoomOut } from "@/components/Icons";
+import { ComponentSvgIcon, IconPlus, IconRotateCcw, IconZoomIn, IconZoomOut } from "@/components/Icons";
 import { formatNumber } from "@/lib/format";
 import {
   MAX_ZOOM,
@@ -28,20 +28,18 @@ import type {
   TopologyValidationResult,
 } from "@/lib/hybrid-types";
 import { tr, usePreferences, type LangCode } from "@/lib/preferences";
+import { formatDispatchStrategyLabel } from "@/lib/system-design-helpers";
 
 const OPTIONAL_KINDS: Array<{
   kind: TopologyNodeKind;
   addId: string;
   addEn: string;
   addJa: string;
-  labelId: string;
-  labelEn: string;
-  labelJa: string;
 }> = [
-  { kind: "bess", addId: "Tambah BESS", addEn: "Add BESS", addJa: "蓄電池を追加", labelId: "BESS (Baterai)", labelEn: "BESS (Battery)", labelJa: "蓄電池 (BESS)" },
-  { kind: "biomass", addId: "Tambah Biomass", addEn: "Add Biomass", addJa: "バイオマスを追加", labelId: "Biomass", labelEn: "Biomass", labelJa: "バイオマス" },
-  { kind: "diesel", addId: "Tambah Diesel", addEn: "Add Diesel", addJa: "ディーゼルを追加", labelId: "Diesel Generator", labelEn: "Diesel Generator", labelJa: "ディーゼル発電" },
-  { kind: "grid", addId: "Tambah Grid", addEn: "Add Grid", addJa: "電力系統を追加", labelId: "Jaringan Grid", labelEn: "Utility Grid", labelJa: "電力系統" },
+  { kind: "bess", addId: "Tambah BESS", addEn: "Add BESS", addJa: "蓄電池を追加" },
+  { kind: "biomass", addId: "Tambah Biomass", addEn: "Add Biomass", addJa: "バイオマスを追加" },
+  { kind: "diesel", addId: "Tambah Diesel", addEn: "Add Diesel", addJa: "ディーゼルを追加" },
+  { kind: "grid", addId: "Tambah Grid", addEn: "Add Grid", addJa: "電力系統を追加" },
 ];
 
 const SERIES_COLOR_BY_KIND: Record<TopologyNodeKind, string> = {
@@ -93,7 +91,7 @@ function nodeMetricText(project: HybridProjectConfig, node: TopologyNode, connec
         ? `${formatNumber(diesel.rated_capacity_kw, lang, 0)} kW | ${formatNumber(diesel.min_load_fraction * 100, lang, 0)}% min`
         : tr(lang, "Disconnected (Inactive)", "Terputus (Nonaktif)", "未接続（無効）");
     case "ac_bus":
-      return project.simulation.dispatch_strategy;
+      return formatDispatchStrategyLabel(project.simulation.dispatch_strategy, lang, true);
     case "load":
       return project.load_profile.mode === "csv"
         ? `CSV (${project.load_profile.csv_filename || "custom"})`
@@ -163,7 +161,6 @@ export default function SchematicCanvas({
   const activePanY = panState ? panState.currentPanY : topology.viewport.panY;
   const zoom = topology.viewport.zoom;
 
-  // Bangun daftar node efektif termasuk posisi drag sementara agar garis ikut bergerak mulus.
   const displayNodes = useMemo(() => {
     if (!dragState) return topology.nodes;
     return topology.nodes.map((n) =>
@@ -173,6 +170,29 @@ export default function SchematicCanvas({
 
   const nodeMap = useMemo(() => new Map(displayNodes.map((n) => [n.id, n])), [displayNodes]);
   const acBusNode = useMemo(() => displayNodes.find((n) => n.kind === "ac_bus") ?? null, [displayNodes]);
+
+  const missingOptionals = useMemo(
+    () => OPTIONAL_KINDS.filter((item) => !topology.nodes.some((n) => n.kind === item.kind)),
+    [topology.nodes],
+  );
+
+  const connectionSummary = useMemo(() => {
+    const nonBusNodes = topology.nodes.filter((n) => n.kind !== "ac_bus");
+    const connectedCount = nonBusNodes.filter((n) => isKindConnectedToBus(topology, n.kind)).length;
+    const disconnectedCount = nonBusNodes.length - connectedCount;
+    return { totalComponents: topology.nodes.length, connectedCount, disconnectedCount };
+  }, [topology]);
+
+  const issueByNodeId = useMemo(() => {
+    const map = new Map<string, "error" | "warning">();
+    for (const w of validation.warnings) {
+      if (w.nodeId && !map.has(w.nodeId)) map.set(w.nodeId, "warning");
+    }
+    for (const err of validation.errors) {
+      if (err.nodeId) map.set(err.nodeId, "error");
+    }
+    return map;
+  }, [validation.errors, validation.warnings]);
 
   function clientToSvgCoords(clientX: number, clientY: number): { svgX: number; svgY: number } {
     const svg = svgRef.current;
@@ -186,8 +206,8 @@ export default function SchematicCanvas({
       };
     }
     const rect = svg.getBoundingClientRect();
-    const vbWidth = 840;
-    const vbHeight = 500;
+    const vbWidth = 900;
+    const vbHeight = 520;
     return {
       svgX: ((clientX - rect.left) / Math.max(rect.width, 1)) * vbWidth,
       svgY: ((clientY - rect.top) / Math.max(rect.height, 1)) * vbHeight,
@@ -225,7 +245,8 @@ export default function SchematicCanvas({
     const currWorld = clientToWorld(e.clientX, e.clientY);
     const dx = currWorld.x - startWorld.x;
     const dy = currWorld.y - startWorld.y;
-    const moved = dragState.moved || Math.hypot(e.clientX - dragState.startClientX, e.clientY - dragState.startClientY) > 4;
+    const moved =
+      dragState.moved || Math.hypot(e.clientX - dragState.startClientX, e.clientY - dragState.startClientY) > 4;
     setDragState({
       ...dragState,
       currentX: snapToGrid(dragState.startNodeX + dx),
@@ -241,7 +262,7 @@ export default function SchematicCanvas({
     if (dragState.moved) {
       const next = moveTopologyNode(project, dragState.nodeId, dragState.currentX, dragState.currentY);
       onChangeProject(next);
-      setLiveAnnouncement(`Posisi komponen dipindahkan ke ${dragState.currentX}, ${dragState.currentY}.`);
+      setLiveAnnouncement(tr(lang, "Component position updated.", "Posisi komponen dipindahkan.", "コンポーネント位置を更新しました。"));
     }
     setDragState(null);
   }
@@ -347,7 +368,7 @@ export default function SchematicCanvas({
       e.preventDefault();
       const next = moveTopologyNode(project, node.id, node.x + dx, node.y + dy);
       onChangeProject(next);
-      setLiveAnnouncement(`${nodeTitle(node.kind, lang)} digeser ke koordinat ${node.x + dx}, ${node.y + dy}.`);
+      setLiveAnnouncement(`${nodeTitle(node.kind, lang)} digeser.`);
       return;
     }
 
@@ -382,102 +403,75 @@ export default function SchematicCanvas({
     setLiveAnnouncement(msg);
   }
 
-  function handleConnectDirect(nodeId: string) {
-    if (!acBusNode) return;
-    const res = connectTopologyNodes(project, nodeId, acBusNode.id);
-    if (res.error) {
-      onNotify?.(res.error.messageId, "error");
-    } else {
-      onChangeProject(res.project);
-      onNotify?.("Komponen terhubung ke AC Bus.", "success");
-    }
-  }
-
   function handleDisconnectDirect(nodeId: string) {
     const next = disconnectNodeFromBus(project, nodeId);
     onChangeProject(next);
     onNotify?.("Koneksi ke AC Bus diputuskan.", "info");
   }
 
-  function handleRemoveOptional(nodeId: string, kind: TopologyNodeKind) {
-    const res = removeTopologyNode(project, nodeId);
-    if (!res.removed) {
-      onNotify?.(res.reason || "Komponen wajib dikunci.", "error");
-      return;
-    }
-    onChangeProject(res.project);
-    if (selectedNodeId === nodeId) onSelectNode("node-ac-bus");
-    onNotify?.(`${nodeTitle(kind, lang)} dihapus dari kanvas.`, "info");
-  }
-
-  const statusChip = !validation.valid
-    ? {
-        cls: "chip chip-unviable",
-        label: tr(
+  const connectionBadge =
+    connectionSummary.disconnectedCount === 0
+      ? tr(
           lang,
-          `${validation.errors.length} Topology Errors`,
-          `${validation.errors.length} Error Topologi`,
-          `トポロジーエラー ${validation.errors.length}件`,
-        ),
-      }
-    : validation.warnings.length > 0
-      ? {
-          cls: "chip chip-marginal",
-          label: tr(
-            lang,
-            `${validation.warnings.length} Warnings`,
-            `${validation.warnings.length} Catatan`,
-            `注意事項 ${validation.warnings.length}件`,
-          ),
-        }
-      : {
-          cls: "chip chip-viable",
-          label: tr(lang, "Valid Topology", "Topologi Siap!", "トポロジー正常"),
-        };
+          `${connectionSummary.totalComponents} components · All connected`,
+          `${connectionSummary.totalComponents} komponen · Semua terhubung`,
+          `${connectionSummary.totalComponents}設備 · 全て接続済`,
+        )
+      : tr(
+          lang,
+          `${connectionSummary.connectedCount} connected · ${connectionSummary.disconnectedCount} disconnected`,
+          `${connectionSummary.connectedCount} terhubung · ${connectionSummary.disconnectedCount} terputus`,
+          `接続${connectionSummary.connectedCount} · 未接続${connectionSummary.disconnectedCount}`,
+        );
 
   return (
-    <section className="card" aria-labelledby="h-canvas">
+    <section className="card canvas-sticky-card" aria-labelledby="h-canvas">
       <div className="card-header">
         <div>
           <h2 id="h-canvas">
             {tr(
               lang,
-              "Interactive System Schematic",
-              "Kanvas Skema Sistem Interaktif",
-              "インタラクティブ・システム構成キャンバス",
+              "System Schematic Canvas",
+              "Kanvas Skema Sistem",
+              "システム構成キャンバス",
             )}
           </h2>
           <p className="note">
             {tr(
               lang,
-              "Drag components to arrange layout, pull port dots to the AC Bus to connect, or click any component to tune its parameters.",
-              "Geser komponen buat atur posisi, tarik titik port ke AC Bus buat nyambungin, atau klik komponen buat atur parameternya.",
-              "コンポーネントをドラッグして配置し、ポートをACバスへ繋いで接続するか、クリックして詳細パラメータを設定します。",
+              "Drag components to arrange, pull ports to AC Bus to connect, or click a node to inspect.",
+              "Geser komponen untuk mengatur posisi, tarik port ke AC Bus untuk menyambung, atau klik node untuk menyunting.",
+              "設備をドラッグして配置し、ポートをACバスへ接続、またはクリックして設定します。",
             )}
           </p>
         </div>
-        <span className={statusChip.cls}>{statusChip.label}</span>
+        <span className="chip tabular-nums">{connectionBadge}</span>
       </div>
 
       {/* Bilah alat kanvas */}
-      <div className="canvas-toolbar" role="toolbar" aria-label={tr(lang, "Schematic canvas tools", "Alat kanvas skema", "構成キャンバスツール")}>
+      <div
+        className="canvas-toolbar"
+        role="toolbar"
+        aria-label={tr(lang, "Schematic canvas tools", "Alat kanvas skema", "構成キャンバスツール")}
+      >
         <div className="actions-inline">
-          {OPTIONAL_KINDS.map((item) => {
-            const exists = topology.nodes.some((n) => n.kind === item.kind);
-            return (
+          {missingOptionals.length > 0 ? (
+            missingOptionals.map((item) => (
               <button
                 key={item.kind}
                 type="button"
-                className={`btn btn-sm ${exists ? "ghost" : "primary"}`}
+                className="btn btn-sm primary"
                 onClick={() => handleAddOptional(item.kind)}
               >
-                <ComponentIcon kind={item.kind} size={15} />
-                {exists
-                  ? tr(lang, `Select ${item.labelEn}`, `Pilih ${item.labelId}`, `${item.labelJa}を選択`)
-                  : tr(lang, item.addEn, item.addId, item.addJa)}
+                <IconPlus size={14} />
+                {tr(lang, item.addEn, item.addId, item.addJa)}
               </button>
-            );
-          })}
+            ))
+          ) : (
+            <span className="note">
+              {tr(lang, "All optional components added", "Semua komponen opsional terpasang", "任意設備は全て配置済")}
+            </span>
+          )}
         </div>
 
         <div className="actions-inline">
@@ -491,7 +485,10 @@ export default function SchematicCanvas({
           >
             <IconZoomOut size={16} />
           </button>
-          <span className="chip tabular-nums" aria-label={tr(lang, "Canvas zoom level", "Tingkat perbesaran kanvas", "表示倍率")}>
+          <span
+            className="chip tabular-nums"
+            aria-label={tr(lang, "Canvas zoom level", "Tingkat perbesaran kanvas", "表示倍率")}
+          >
             {Math.round(zoom * 100)}%
           </span>
           <button
@@ -506,28 +503,28 @@ export default function SchematicCanvas({
           </button>
           <button
             type="button"
-            className="btn btn-sm btn-icon ghost"
-            aria-label={tr(lang, "Reset canvas layout", "Reset tata letak kanvas", "レイアウトをリセット")}
-            title={tr(lang, "Reset layout", "Reset Tata Letak", "レイアウトをリセット")}
+            className="btn btn-sm ghost"
+            aria-label={tr(lang, "Auto arrange canvas layout", "Rapikan tata letak kanvas otomatis", "レイアウトを自動整列")}
             onClick={() => {
               onChangeProject(resetTopologyLayout(project));
               onNotify?.(
                 tr(
                   lang,
-                  "Canvas layout reset to default position.",
-                  "Sip, posisi kanvas sudah dirapikan ulang.",
-                  "キャンバスの配置を初期状態にリセットしました。",
+                  "Schematic layout arranged automatically.",
+                  "Tata letak skema dirapikan otomatis.",
+                  "キャンバスの配置を自動整列しました。",
                 ),
                 "info",
               );
             }}
           >
-            <IconRotateCcw size={16} />
+            <IconRotateCcw size={15} />
+            {tr(lang, "Auto Arrange", "Rapikan Otomatis", "自動整列")}
           </button>
         </div>
       </div>
 
-      {/* Area kanvas SVG interaktif (desktop & tablet; tetap aman & pas pada 360px) */}
+      {/* Area kanvas SVG interaktif */}
       <div className="canvas-stage">
         <svg
           ref={svgRef}
@@ -553,7 +550,15 @@ export default function SchematicCanvas({
             <pattern id="canvas-grid-dots" width="20" height="20" patternUnits="userSpaceOnUse">
               <circle cx="10" cy="10" r="1" fill="var(--border)" />
             </pattern>
-            <marker id="canvas-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <marker
+              id="canvas-arrow"
+              viewBox="0 0 10 10"
+              refX="8"
+              refY="5"
+              markerWidth="6"
+              markerHeight="6"
+              orient="auto-start-reverse"
+            >
               <path d="M 0 1 L 8 5 L 0 9 z" fill="var(--accent)" />
             </marker>
           </defs>
@@ -570,7 +575,7 @@ export default function SchematicCanvas({
           />
 
           <g transform={`translate(${activePanX}, ${activePanY}) scale(${zoom})`}>
-            {/* Garis koneksi (edges) */}
+            {/* Garis koneksi (edges) dengan tombol pemutus yang tampil saat hover/focus */}
             {topology.edges.map((edge) => {
               const src = nodeMap.get(edge.source);
               const tgt = nodeMap.get(edge.target);
@@ -579,7 +584,13 @@ export default function SchematicCanvas({
               const compNode = src.kind === "ac_bus" ? tgt : src;
               const strokeColor = SERIES_COLOR_BY_KIND[compNode.kind];
               return (
-                <g key={edge.id}>
+                <g key={edge.id} className="canvas-edge-group">
+                  <path
+                    d={geo.pathD}
+                    fill="none"
+                    stroke="transparent"
+                    strokeWidth={16}
+                  />
                   <path
                     d={geo.pathD}
                     fill="none"
@@ -588,6 +599,7 @@ export default function SchematicCanvas({
                     markerEnd={compNode.kind === "bess" || compNode.kind === "grid" ? undefined : "url(#canvas-arrow)"}
                   />
                   <g
+                    className="canvas-edge-disconnect"
                     role="button"
                     tabIndex={0}
                     aria-label={`Putuskan koneksi ${nodeTitle(compNode.kind, lang)} dari AC Bus`}
@@ -637,8 +649,8 @@ export default function SchematicCanvas({
               const isRequired = isRequiredNodeKind(node.kind);
               const color = SERIES_COLOR_BY_KIND[node.kind];
               const metric = nodeMetricText(project, node, isConnected, lang);
+              const issueSeverity = issueByNodeId.get(node.id) ?? null;
 
-              // Titik port koneksi di sisi menghadap AC Bus (atau kanan untuk AC Bus)
               let portX = rect.x + rect.width;
               let portY = rect.cy;
               if (!isBus && acBusNode) {
@@ -660,7 +672,9 @@ export default function SchematicCanvas({
                   role="button"
                   tabIndex={0}
                   aria-pressed={isSelected}
-                  aria-label={`${nodeTitle(node.kind, lang)}, ${metric}, ${isConnected ? "terhubung ke AC Bus" : "belum terhubung ke AC Bus"}, posisi ${node.x} kali ${node.y}. Gunakan tombol panah untuk menggeser.`}
+                  aria-label={`${nodeTitle(node.kind, lang)}, ${metric}, ${
+                    isConnected ? "terhubung ke AC Bus" : "belum terhubung ke AC Bus"
+                  }${issueSeverity ? ", memiliki catatan validasi" : ""}. Gunakan tombol panah untuk menggeser.`}
                   style={{ cursor: dragState?.nodeId === node.id ? "grabbing" : "grab" }}
                   onPointerDown={(e) => handleNodePointerDown(e, node)}
                   onPointerMove={handleNodePointerMove}
@@ -717,7 +731,7 @@ export default function SchematicCanvas({
                     style={{
                       fill: isConnected ? color : "var(--warntext)",
                       fontWeight: 600,
-                      fontSize: "11.5px",
+                      fontSize: isBus ? "10.5px" : "11.5px",
                       fontVariantNumeric: "tabular-nums",
                     }}
                   >
@@ -731,11 +745,41 @@ export default function SchematicCanvas({
                     style={{ fill: "var(--muted)", fontSize: "10.5px" }}
                   >
                     {isBus
-                      ? "Pusat Distribusi AC"
+                      ? tr(lang, "AC Distribution Hub", "Pusat Distribusi AC", "AC配電ハブ")
                       : isRequired
-                        ? (isConnected ? "Wajib (Terkunci)" : "Wajib Terhubung!")
-                        : (isConnected ? "Opsional (Aktif)" : "Opsional (Nonaktif)")}
+                        ? isConnected
+                          ? tr(lang, "Required (Locked)", "Wajib (Terkunci)", "必須（固定）")
+                          : tr(lang, "Connection required", "Wajib terhubung", "接続必須")
+                        : isConnected
+                          ? tr(lang, "Optional (Active)", "Opsional (Aktif)", "任意（有効）")
+                          : tr(lang, "Optional (Inactive)", "Opsional (Nonaktif)", "任意（無効）")}
                   </text>
+
+                  {/* Badge peringatan / galat langsung di pojok kanan atas node */}
+                  {issueSeverity && (
+                    <g aria-hidden="true">
+                      <circle
+                        cx={rect.x + rect.width - 8}
+                        cy={rect.y + 8}
+                        r={8.5}
+                        fill={issueSeverity === "error" ? "var(--errbg)" : "var(--warnbg)"}
+                        stroke={issueSeverity === "error" ? "var(--errtext)" : "var(--warntext)"}
+                        strokeWidth={1.6}
+                      />
+                      <text
+                        x={rect.x + rect.width - 8}
+                        y={rect.y + 12}
+                        textAnchor="middle"
+                        style={{
+                          fill: issueSeverity === "error" ? "var(--errtext)" : "var(--warntext)",
+                          fontWeight: 700,
+                          fontSize: "11px",
+                        }}
+                      >
+                        !
+                      </text>
+                    </g>
+                  )}
 
                   {!isBus && (
                     <g>
@@ -765,85 +809,6 @@ export default function SchematicCanvas({
         </svg>
       </div>
 
-      {/* Mode ringkas ramah layar 360px dan daftar aksi cepat komponen */}
-      <div className="canvas-mobile-list" aria-label={tr(lang, "Quick component actions list", "Daftar aksi cepat komponen skema", "コンポーネントクイック操作一覧")}>
-        <p className="note" style={{ marginBottom: "0.5rem" }}>
-          <strong>{tr(lang, "Quick Component Controls:", "Kontrol Cepat Komponen:", "クイック操作:")}</strong>{" "}
-          {tr(
-            lang,
-            "Tap to configure parameters or connect to the AC Bus (44px touch targets).",
-            "Klik buat atur parameter atau sambungin ke AC Bus.",
-            "タップしてパラメータ設定またはACバスへの接続を行います。",
-          )}
-        </p>
-        <div className="canvas-mobile-grid">
-          {topology.nodes.map((node) => {
-            const isSelected = selectedNodeId === node.id;
-            const isConnected = isKindConnectedToBus(topology, node.kind);
-            const isBus = node.kind === "ac_bus";
-            const isRequired = isRequiredNodeKind(node.kind);
-
-            return (
-              <div
-                key={`card-${node.id}`}
-                className={`canvas-mobile-card ${isSelected ? "is-selected" : ""}`}
-              >
-                <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.375rem" }}>
-                  <strong style={{ color: "var(--navytext)" }}>{nodeTitle(node.kind, lang)}</strong>
-                  <span className={`chip ${isConnected ? "chip-viable" : "chip-marginal"}`}>
-                    {isBus
-                      ? tr(lang, "Main Bus", "Bus Utama", "メインバス")
-                      : isConnected
-                        ? tr(lang, "Connected", "Terhubung", "接続済")
-                        : tr(lang, "Disconnected", "Terputus", "未接続")}
-                  </span>
-                </div>
-                <p className="note tabular-nums" style={{ marginBottom: "0.625rem" }}>
-                  {nodeMetricText(project, node, isConnected, lang)}
-                </p>
-                <div className="actions-inline">
-                  <button
-                    type="button"
-                    className={`btn btn-sm ${isSelected ? "primary" : "ghost"}`}
-                    onClick={() => onSelectNode(node.id)}
-                  >
-                    {tr(lang, "Configure", "Atur Parameter", "詳細設定")}
-                  </button>
-                  {!isBus && (
-                    isConnected ? (
-                      <button
-                        type="button"
-                        className="btn btn-sm ghost"
-                        onClick={() => handleDisconnectDirect(node.id)}
-                      >
-                        {tr(lang, "Disconnect", "Putuskan", "接続解除")}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-sm primary"
-                        onClick={() => handleConnectDirect(node.id)}
-                      >
-                        {tr(lang, "Connect to AC Bus", "Hubungkan ke AC Bus", "ACバスに接続")}
-                      </button>
-                    )
-                  )}
-                  {!isRequired && (
-                    <button
-                      type="button"
-                      className="btn btn-sm danger-ghost"
-                      onClick={() => handleRemoveOptional(node.id, node.kind)}
-                    >
-                      {tr(lang, "Remove", "Hapus", "削除")}
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
       {/* Ringkasan teks aksesibel untuk pembaca layar */}
       <details className="more">
         <summary>
@@ -869,7 +834,7 @@ export default function SchematicCanvas({
                 <th>{tr(lang, "Component", "Komponen", "コンポーネント")}</th>
                 <th>{tr(lang, "Role", "Peran", "区分")}</th>
                 <th>{tr(lang, "Connection Status", "Status Koneksi", "接続状態")}</th>
-                <th>{tr(lang, "Canvas Position (X, Y)", "Posisi Kanvas (X, Y)", "座標 (X, Y)")}</th>
+                <th>{tr(lang, "Capacity / Mode", "Kapasitas / Mode", "容量・モード")}</th>
               </tr>
             </thead>
             <tbody>
@@ -886,7 +851,7 @@ export default function SchematicCanvas({
                           ? tr(lang, "Connected to AC Bus", "Terhubung ke AC Bus", "ACバス接続済")
                           : tr(lang, "Disconnected", "Terputus", "未接続")}
                     </td>
-                    <td className="tabular-nums">{node.x}, {node.y}</td>
+                    <td className="tabular-nums">{nodeMetricText(project, node, connected, lang)}</td>
                   </tr>
                 );
               })}
