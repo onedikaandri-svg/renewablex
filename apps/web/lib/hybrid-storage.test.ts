@@ -68,15 +68,22 @@ describe("hybrid-storage", () => {
     expect(imported.topology?.nodes.length).toBeGreaterThanOrEqual(3);
     expect(listProjects()).toHaveLength(4);
 
-    // Kompatibilitas mundur: impor JSON proyek Tahap 5/6 (tanpa topology / tanpa diesel)
+    // Kompatibilitas mundur: impor JSON proyek Tahap 5/6 (tanpa topology / tanpa diesel / tanpa parameter biomass baru)
     const legacyObj = JSON.parse(jsonText) as Record<string, unknown>;
     delete legacyObj.topology;
     delete (legacyObj.components as Record<string, unknown>).diesel;
+    const legacyBio = (legacyObj.components as Record<string, Record<string, unknown>>).biomass;
+    delete legacyBio.auxiliary_consumption_fraction;
+    delete legacyBio.plant_heat_rate_kj_per_kwh;
+    delete legacyBio.lhv_mj_per_kg;
     legacyObj.schemaVersion = "0.5";
     const importedLegacy = importProjectJson(JSON.stringify(legacyObj));
     expect(importedLegacy.schemaVersion).toBe("0.7");
     expect(importedLegacy.components.diesel).toBeDefined();
     expect(importedLegacy.components.diesel.enabled).toBe(false);
+    expect(importedLegacy.components.biomass.auxiliary_consumption_fraction).toBe(0);
+    expect(importedLegacy.components.biomass.plant_heat_rate_kj_per_kwh).toBeNull();
+    expect(importedLegacy.components.biomass.lhv_mj_per_kg).toBeNull();
     expect(importedLegacy.topology?.nodes.some((n) => n.kind === "pv")).toBe(true);
     expect(importedLegacy.topology?.nodes.some((n) => n.kind === "bess")).toBe(true);
 

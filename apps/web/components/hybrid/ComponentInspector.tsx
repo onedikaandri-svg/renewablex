@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useMemo } from "react";
 import { ComponentIcon } from "@/components/Icons";
+import BiomassConservativeFields from "@/components/hybrid/BiomassConservativeFields";
 import RangeNumberField from "@/components/hybrid/RangeNumberField";
 import { formatNumber } from "@/lib/format";
 import {
@@ -25,7 +26,6 @@ import type {
 import { tr, usePreferences, type LangCode } from "@/lib/preferences";
 import {
   computeBessLivePreview,
-  computeBiomassLivePreview,
   computeDieselLivePreview,
   computePvLivePreview,
   countModifiedAdvancedParams,
@@ -238,7 +238,6 @@ export default function ComponentInspector({
 
   const pvPreview = computePvLivePreview(pv);
   const bessPreview = computeBessLivePreview(bess);
-  const bioPreview = computeBiomassLivePreview(biomass, presets);
   const dieselPreview = computeDieselLivePreview(diesel);
 
   const previewDisclaimer = tr(
@@ -1547,45 +1546,17 @@ export default function ComponentInspector({
               </div>
             </div>
 
-            {/* Zona 3: Kotak Pratinjau Input */}
-            <div className="inspector-preview-box">
-              <p className="inspector-preview-title">Pratinjau Input Biomass</p>
-              {bioPreview.moistureOverridden ? (
-                <p className="note" style={{ color: "var(--warntext)" }}>
-                  LHV efektif akan dikoreksi otomatis oleh engine saat simulasi dijalankan.
-                </p>
-              ) : (
-                <>
-                  <div className="inspector-preview-grid">
-                    <div className="inspector-preview-metric">
-                      <span>Kapasitas Terpasang</span>
-                      <strong>{formatNumber(biomass.rated_capacity_kw, lang, 0)} kW</strong>
-                    </div>
-                    <div className="inspector-preview-metric">
-                      <span>Fuel Consumption Rate</span>
-                      <strong>
-                        {bioPreview.sfcKgPerKwh !== null
-                          ? `${formatNumber(bioPreview.sfcKgPerKwh, lang, 2)} kg/kWh`
-                          : "Tidak tersedia"}
-                      </strong>
-                    </div>
-                    <div className="inspector-preview-metric">
-                      <span>Estimasi Konsumsi Penuh</span>
-                      <strong>
-                        {bioPreview.fullLoadTonsPerHour !== null && bioPreview.fullLoadTonsPerMonth !== null
-                          ? `${formatNumber(bioPreview.fullLoadTonsPerHour, lang, 2)} ton/jam (${formatNumber(bioPreview.fullLoadTonsPerMonth, lang, 1)} ton/bln)`
-                          : "Tidak tersedia"}
-                      </strong>
-                    </div>
-                  </div>
-                  {bioPreview.supplyWarning && (
-                    <p className="note" style={{ color: "var(--warntext)", marginTop: "0.5rem" }}>
-                      Catatan: Batas pasokan ({formatNumber(biomass.supply_limit_tons, lang, 0)} ton) lebih kecil dari kebutuhan operasi beban penuh pada periode tersebut.
-                    </p>
-                  )}
-                </>
-              )}
-              <p className="inspector-preview-note">{previewDisclaimer}</p>
+            {/* Zona 2b & Zona 3: Auxiliary, Plant Heat Rate, Biomass LHV & Kotak Pratinjau Input */}
+            <div className="inspector-zone">
+              <BiomassConservativeFields
+                biomass={biomass}
+                onPatch={(patch) =>
+                  update((p) => ({
+                    ...p,
+                    components: { ...p.components, biomass: { ...p.components.biomass, ...patch } },
+                  }))
+                }
+              />
             </div>
 
             {/* Zona 4: Mode Advanced */}

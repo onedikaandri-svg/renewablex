@@ -71,7 +71,9 @@ class TestBiomassValidationAndPresets:
         fp_ov = overridden.effective_fuel_params
         assert fp_ov.fuel_price_per_ton == pytest.approx(2050000.0)
         assert fp_ov.moisture_fraction == pytest.approx(0.09)
-        assert fp_ov.lhv_effective_mj_per_kg == pytest.approx(17.5)
+        # Override kadar air pada preset as_received kini mengoreksi LHV efektif (lihat TestBiomassConservativeAlignment).
+        lhv_dry = (17.5 + WATER_LATENT_HEAT_MJ_PER_KG * 0.08) / (1.0 - 0.08)
+        assert fp_ov.lhv_effective_mj_per_kg == pytest.approx(lhv_dry * (1.0 - 0.09) - WATER_LATENT_HEAT_MJ_PER_KG * 0.09)
 
     def test_both_plant_samples_validate_via_resolve_biomass_config(self):
         for sample_name in BIOMASS_PLANT_SAMPLES:
@@ -365,3 +367,94 @@ class TestBiomassStateMachineAndInvariants:
         # Invarian 5: kuota pasokan tiap bulan tidak pernah terlampaui.
         for used in monthly_tons.values():
             assert used <= 140.0 + 1e-9
+
+
+class TestBiomassConservativeAlignment:
+    """Penyelarasan konservatif terhadap benchmark Excel internal."""
+
+    BENCH = {
+        "rated_capacity_kw": 2200.0,
+        "min_load_fraction": 0.45,
+        "ramp_up_kw_per_hour": 400.0,
+        "ramp_down_kw_per_hour": 400.0,
+        "fuel_preset": "efb",
+        "auxiliary_consumption_fraction": 0.10,
+        "plant_heat_rate_kj_per_kwh": 17991.2,
+        "lhv_mj_per_kg": 7.493544,
+        "lhv_basis": "as_received",
+    }
+
+    def test_excel_benchmark_fuel_rate_and_net_capacity(self):
+        cfg = resolve_biomass_config(dict(self.BENCH))
+        assert cfg.effective_net_capacity_kw == pytest.approx(1980.0)
+        comp = BiomassComponent(cfg)
+        # SFC = 17991.2 / 7.493544 / 3.6 ... dalam kg/kWh = HR kJ/kWh dibagi LHV MJ/kg dibagi 1000.
+        tons_per_hour = comp.fuel_tons_for_power_kw(cfg.effective_net_capacity_kw, 1.0)
+        assert tons_per_hour / 1980.0 * 1000.0 == pytest.approx(2.4009, abs=1e-3)
+        assert tons_per_hour == pytest.approx(4.7538, abs=1e-3)
+
+    def test_zero_aux_is_identical_to_previous_behavior(self):
+        base = build_sample_biomass_config("sample_gasifier_250kw", fuel_preset="pks")
+        explicit = build_sample_biomass_config(
+            "sample_gasifier_250kw", fuel_preset="pks", auxiliary_consumption_fraction=0.0
+        )
+        assert base.auxiliary_consumption_fraction == 0.0
+        assert explicit.effective_net_capacity_kw == pytest.approx(250.0)
+        a, b = BiomassComponent(base), BiomassComponent(explicit)
+        assert a.fuel_tons_for_power_kw(180.0, 1.0) == b.fuel_tons_for_power_kw(180.0, 1.0)
+        assert base.effective_min_load_kw == pytest.approx(100.0)
+
+    def test_aux_caps_output_and_min_load_on_net_capacity(self):
+        cfg = build_sample_biomass_config(
+            "sample_gasifier_250kw", fuel_preset="pks", auxiliary_consumption_fraction=0.20
+        )
+        assert cfg.effective_net_capacity_kw == pytest.approx(200.0)
+        assert cfg.effective_min_load_kw == pytest.approx(0.40 * 200.0)
+        tc = TimeConfig(step_minutes=60, timezone="Asia/Jakarta")
+        weather = _make_dummy_weather(tc)
+        comp = BiomassComponent(cfg)
+        state = comp.initial_state()
+        peak = 0.0
+        for t in range(48):
+            res = comp.step(t, 1e9, weather, state)
+            state = res.state_out
+            peak = max(peak, res.generation_kw)
+        assert peak <= 200.0 + 1e-9
+        assert peak > 0.0
+
+    @pytest.mark.parametrize("bad", [-0.01, 0.5, 0.9, float("nan")])
+    def test_invalid_aux_fraction_rejected(self, bad):
+        with pytest.raises(EngineError) as exc_info:
+            resolve_biomass_config(
+                {"plant_sample": "sample_gasifier_250kw", "fuel_preset": "pks", "auxiliary_consumption_fraction": bad}
+            )
+        assert exc_info.value.code == "invalid_biomass_config"
+
+    def test_invalid_plant_heat_rate_rejected(self):
+        with pytest.raises(EngineError):
+            resolve_biomass_config(
+                {"plant_sample": "sample_gasifier_250kw", "fuel_preset": "pks", "plant_heat_rate_kj_per_kwh": 0.0}
+            )
+
+    def test_moisture_override_changes_lhv_and_fuel_for_as_received_preset(self):
+        base = build_sample_biomass_config("sample_gasifier_250kw", fuel_preset="efb")
+        wetter = build_sample_biomass_config("sample_gasifier_250kw", fuel_preset="efb", moisture_fraction=0.55)
+        lhv_dry = (8.5 + WATER_LATENT_HEAT_MJ_PER_KG * 0.45) / (1.0 - 0.45)
+        expected = lhv_dry * (1.0 - 0.55) - WATER_LATENT_HEAT_MJ_PER_KG * 0.55
+        assert wetter.effective_fuel_params.lhv_effective_mj_per_kg == pytest.approx(expected, rel=1e-12)
+        assert expected < 8.5
+        assert BiomassComponent(wetter).fuel_tons_for_power_kw(200.0, 1.0) > BiomassComponent(
+            base
+        ).fuel_tons_for_power_kw(200.0, 1.0)
+
+    def test_explicit_lhv_takes_priority_over_moisture_correction(self):
+        cfg = build_sample_biomass_config(
+            "sample_gasifier_250kw", fuel_preset="efb", moisture_fraction=0.55, lhv_mj_per_kg=7.0
+        )
+        assert cfg.effective_fuel_params.lhv_effective_mj_per_kg == pytest.approx(7.0)
+
+    def test_conservative_plant_sample_available(self):
+        assert "sample_steam_turbine_conservative" in BIOMASS_PLANT_SAMPLES
+        cfg = resolve_biomass_config({"plant_sample": "sample_steam_turbine_conservative", "fuel_preset": "efb"})
+        assert cfg.auxiliary_consumption_fraction == pytest.approx(0.10)
+        assert cfg.plant_heat_rate_kj_per_kwh == pytest.approx(17991.2)

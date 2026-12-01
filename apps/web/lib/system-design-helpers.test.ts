@@ -152,6 +152,7 @@ describe("system-design-helpers", () => {
       path.resolve(__dirname, "../app/hybrid/[projectId]/system/page.tsx"),
       path.resolve(__dirname, "../components/hybrid/SchematicCanvas.tsx"),
       path.resolve(__dirname, "../components/hybrid/ComponentInspector.tsx"),
+      path.resolve(__dirname, "../components/hybrid/BiomassConservativeFields.tsx"),
       path.resolve(__dirname, "./system-design-helpers.ts"),
     ];
     const forbiddenLiterals = [
