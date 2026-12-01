@@ -12,7 +12,9 @@ from app.hybrid.lifetime import (
     YearlyTechnicalResult,
     validate_lifetime_config,
 )
+from app.hybrid.project_finance import ProjectFinanceResult, run_project_finance_analysis
 
+FinanceMode = Literal["simple", "project_finance"]
 TaxModel = Literal["pre_tax", "after_tax"]
 RevenueMode = Literal["avoided_cost", "ppa_generation"]
 IRRStatus = Literal["ok", "no_sign_change", "ambiguous", "not_found"]
@@ -132,6 +134,42 @@ class FinanceConfig:
     grid_emission_factor_kg_co2e_per_kwh: float = 0.78  # [REAL DATA] dari docs/assumptions.md
     viability_irr_margin: float = 0.02
 
+    # Parameter Project Finance Tahap 9 (opsional, default mode ringkas agar 100% backward-compatible)
+    finance_mode: FinanceMode = "simple"
+    fx_idr_per_usd: float = 17500.0
+    fx_jpy_per_usd: float = 155.0
+    construction_years: int = 0
+    operation_years: int | None = None
+    year_1_ramp_up_fraction: float = 1.0
+
+    land_and_site_capex: float = 0.0
+    development_and_consultancy_capex: float = 0.0
+    contingency_fraction_of_epc: float = 0.0
+    vat_rate: float = 0.0
+    capex_vat_creditable_fraction: float = 1.0
+    working_capital_months_of_yr1_opex: float = 0.0
+
+    jcm_grant_ratio: float = 0.0
+    equity_ratio: float = 1.0
+    debt_ratio: float | None = None
+    debt_interest_rate: float = 0.0
+    loan_tenor_years: int = 0
+    grace_period_years: int | None = None
+    cost_of_equity: float | None = None
+    wacc_override: float | None = None
+
+    fuel_escalation_step_years: int = 1
+    insurance_fraction_of_capex_incl_idc: float = 0.0
+    om_vat_creditable_fraction: float = 1.0
+
+    main_equipment_capex_share: float = 1.0
+    main_equipment_useful_life_years: int = 20
+    other_assets_useful_life_years: int = 15
+
+    tax_exempt_years: int = 0
+    reduced_tax_years: int = 0
+    reduced_tax_rate: float = 0.0
+
 
 def validate_finance_config(config: FinanceConfig) -> None:
     """Memvalidasi seluruh parameter masukan FinanceConfig."""
@@ -215,6 +253,48 @@ def validate_finance_config(config: FinanceConfig) -> None:
         or config.depreciation_years <= 0
     ):
         raise EngineError("invalid_finance_config", "depreciation_years harus berupa bilangan bulat positif.")
+
+    if config.finance_mode not in ("simple", "project_finance"):
+        raise EngineError("invalid_finance_config", f"finance_mode tidak dikenal: {config.finance_mode}.")
+    if not math.isfinite(config.fx_idr_per_usd) or config.fx_idr_per_usd <= 0.0:
+        raise EngineError("invalid_finance_config", "fx_idr_per_usd harus > 0.")
+    if not math.isfinite(config.fx_jpy_per_usd) or config.fx_jpy_per_usd <= 0.0:
+        raise EngineError("invalid_finance_config", "fx_jpy_per_usd harus > 0.")
+    if isinstance(config.construction_years, bool) or not (0 <= config.construction_years <= 10):
+        raise EngineError("invalid_finance_config", "construction_years harus di rentang 0..10.")
+    if config.operation_years is not None and (
+        isinstance(config.operation_years, bool) or not (1 <= config.operation_years <= 40)
+    ):
+        raise EngineError("invalid_finance_config", "operation_years harus di rentang 1..40.")
+    if not math.isfinite(config.year_1_ramp_up_fraction) or not (0.0 < config.year_1_ramp_up_fraction <= 1.0):
+        raise EngineError("invalid_finance_config", "year_1_ramp_up_fraction harus di rentang (0, 1].")
+    for name, val in (
+        ("land_and_site_capex", config.land_and_site_capex),
+        ("development_and_consultancy_capex", config.development_and_consultancy_capex),
+        ("working_capital_months_of_yr1_opex", config.working_capital_months_of_yr1_opex),
+        ("debt_interest_rate", config.debt_interest_rate),
+    ):
+        if not math.isfinite(val) or val < 0.0:
+            raise EngineError("invalid_finance_config", f"{name} harus >= 0.")
+    for name, frac in (
+        ("contingency_fraction_of_epc", config.contingency_fraction_of_epc),
+        ("vat_rate", config.vat_rate),
+        ("insurance_fraction_of_capex_incl_idc", config.insurance_fraction_of_capex_incl_idc),
+        ("reduced_tax_rate", config.reduced_tax_rate),
+    ):
+        if not math.isfinite(frac) or not (0.0 <= frac < 1.0):
+            raise EngineError("invalid_finance_config", f"{name} harus di rentang [0, 1).")
+    for name, frac in (
+        ("capex_vat_creditable_fraction", config.capex_vat_creditable_fraction),
+        ("om_vat_creditable_fraction", config.om_vat_creditable_fraction),
+        ("main_equipment_capex_share", config.main_equipment_capex_share),
+    ):
+        if not math.isfinite(frac) or not (0.0 <= frac <= 1.0):
+            raise EngineError("invalid_finance_config", f"{name} harus di rentang [0, 1].")
+    if config.fuel_escalation_step_years < 1:
+        raise EngineError("invalid_finance_config", "fuel_escalation_step_years harus >= 1.")
+    if config.main_equipment_useful_life_years < 1 or config.other_assets_useful_life_years < 1:
+        raise EngineError("invalid_finance_config", "Masa manfaat depresiasi harus >= 1 tahun.")
 
 
 @dataclass(frozen=True)
@@ -329,15 +409,23 @@ class FinanceResult:
     lcoe_breakdown: LCOEBreakdown
     emissions: EmissionsSummary
     schedule: tuple[YearlyCashFlowRow, ...]
+    project_finance: ProjectFinanceResult | None = None
 
     def to_summary_dict(self) -> dict[str, Any]:
         """Mengembalikan ringkasan keuangan, LCOE breakdown, dan emisi siap JSON."""
-        return {
+        out: dict[str, Any] = {
             "finance_summary": asdict(self.summary),
             "lcoe_breakdown": asdict(self.lcoe_breakdown),
             "emissions_summary": asdict(self.emissions),
             "cashflow_schedule": [asdict(row) for row in self.schedule],
         }
+        if self.project_finance is not None:
+            out["project_finance_summary"] = asdict(self.project_finance.summary)
+            out["income_statement_schedule"] = [asdict(r) for r in self.project_finance.income_statement_schedule]
+            out["debt_schedule"] = [asdict(r) for r in self.project_finance.debt_schedule]
+            out["equity_cashflow_schedule"] = [asdict(r) for r in self.project_finance.equity_cashflow_schedule]
+            out["subsidy_sensitivity"] = [asdict(s) for s in self.project_finance.subsidy_sensitivity]
+        return out
 
 
 def _resolve_component_capex(
@@ -683,11 +771,25 @@ def run_financial_analysis_from_yearly(
         total_salvage_value=total_salvage_value,
     )
 
+    project_finance_res: ProjectFinanceResult | None = None
+    if fc.finance_mode == "project_finance":
+        project_finance_res = run_project_finance_analysis(
+            yearly=yearly,
+            finance_config=fc,
+            pv_capex=pv_capex,
+            bess_capex=bess_capex,
+            biomass_capex=bio_capex,
+            diesel_capex=diesel_capex,
+            pv_base_om=pv_base_om,
+            bess_base_om=bess_base_om,
+        )
+
     return FinanceResult(
         summary=summary,
         lcoe_breakdown=breakdown,
         emissions=emissions,
         schedule=tuple(schedule),
+        project_finance=project_finance_res,
     )
 
 
