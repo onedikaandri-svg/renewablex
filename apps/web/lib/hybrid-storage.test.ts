@@ -63,7 +63,7 @@ describe("hybrid-storage", () => {
     const jsonText = exportProjectJson(sample);
     const imported = importProjectJson(jsonText);
     expect(imported.id).not.toBe(sample.id);
-    expect(imported.schemaVersion).toBe("0.7");
+    expect(imported.schemaVersion).toBe("0.8");
     expect(imported.components.diesel.enabled).toBe(false);
     expect(imported.topology?.nodes.length).toBeGreaterThanOrEqual(3);
     expect(listProjects()).toHaveLength(4);
@@ -78,7 +78,7 @@ describe("hybrid-storage", () => {
     delete legacyBio.lhv_mj_per_kg;
     legacyObj.schemaVersion = "0.5";
     const importedLegacy = importProjectJson(JSON.stringify(legacyObj));
-    expect(importedLegacy.schemaVersion).toBe("0.7");
+    expect(importedLegacy.schemaVersion).toBe("0.8");
     expect(importedLegacy.components.diesel).toBeDefined();
     expect(importedLegacy.components.diesel.enabled).toBe(false);
     expect(importedLegacy.components.biomass.auxiliary_consumption_fraction).toBe(0);
@@ -89,6 +89,23 @@ describe("hybrid-storage", () => {
 
     deleteProject(blank.id);
     expect(getProject(blank.id)).toBeNull();
+  });
+
+  it("mengisi field finance Tahap 9 untuk proyek lama v0.5 sampai v0.7", () => {
+    const sample = createSampleProject();
+    const legacyObj = JSON.parse(exportProjectJson(sample)) as Record<string, unknown>;
+    const legacyFinance = legacyObj.finance as Record<string, unknown>;
+    delete legacyFinance.finance_mode;
+    delete legacyFinance.construction_years;
+    delete legacyFinance.jcm_grant_ratio;
+    delete legacyFinance.currency_code;
+    legacyObj.schemaVersion = "0.5";
+    const imported = importProjectJson(JSON.stringify(legacyObj));
+    expect(imported.finance.finance_mode).toBe("simple");
+    expect(imported.finance.construction_years).toBe(0);
+    expect(imported.finance.jcm_grant_ratio).toBe(0);
+    expect(imported.finance.equity_ratio).toBe(1);
+    expect(imported.finance.fx_jpy_per_usd).toBe(155);
   });
 
   it("menolak JSON proyek yang tidak valid atau tidak lengkap", () => {

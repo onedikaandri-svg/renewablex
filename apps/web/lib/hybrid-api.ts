@@ -159,7 +159,7 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
     : { enabled: false };
 
   return {
-    contract_version: "0.7",
+    contract_version: "0.8",
     project: {
       project_name: cfg.project.project_name,
       latitude: cfg.project.latitude,
@@ -267,9 +267,11 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       diesel: dieselPayload,
     },
     finance: {
+      ...(cfg.finance.currency_code ? { currency_code: cfg.finance.currency_code } : {}),
       tax_model: cfg.finance.tax_model,
       revenue_mode: cfg.finance.revenue_mode,
       discount_rate: cfg.finance.discount_rate,
+      general_inflation_rate: cfg.finance.general_inflation_rate ?? 0.0,
       tariff_escalation_rate: cfg.finance.tariff_escalation_rate,
       om_escalation_rate: cfg.finance.om_escalation_rate,
       fuel_escalation_rate: cfg.finance.fuel_escalation_rate,
@@ -294,6 +296,49 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       biomass_overhaul_life_years: cfg.finance.biomass_overhaul_life_years,
       diesel_overhaul_life_years: cfg.finance.diesel_overhaul_life_years ?? 5.0,
       grid_emission_factor_kg_co2e_per_kwh: cfg.finance.grid_emission_factor_kg_co2e_per_kwh,
+      ...(cfg.finance.unmet_load_penalty_per_kwh != null
+        ? { unmet_load_penalty_per_kwh: cfg.finance.unmet_load_penalty_per_kwh }
+        : {}),
+      ...(cfg.finance.pv_capex != null ? { pv_capex: cfg.finance.pv_capex } : {}),
+      ...(cfg.finance.bess_capex != null ? { bess_capex: cfg.finance.bess_capex } : {}),
+      ...(cfg.finance.biomass_capex != null ? { biomass_capex: cfg.finance.biomass_capex } : {}),
+      ...(cfg.finance.diesel_capex != null ? { diesel_capex: cfg.finance.diesel_capex } : {}),
+      ...(cfg.finance.capital_grant_fraction != null
+        ? { capital_grant_fraction: cfg.finance.capital_grant_fraction }
+        : {}),
+      ...(cfg.finance.depreciation_years != null ? { depreciation_years: cfg.finance.depreciation_years } : {}),
+      ...(cfg.finance.residual_salvage_fraction_of_capex != null
+        ? { residual_salvage_fraction_of_capex: cfg.finance.residual_salvage_fraction_of_capex }
+        : {}),
+      finance_mode: cfg.finance.finance_mode ?? "simple",
+      fx_idr_per_usd: cfg.finance.fx_idr_per_usd ?? 17500.0,
+      fx_jpy_per_usd: cfg.finance.fx_jpy_per_usd ?? 155.0,
+      construction_years: cfg.finance.construction_years ?? 0,
+      operation_years: cfg.finance.operation_years ?? null,
+      year_1_ramp_up_fraction: cfg.finance.year_1_ramp_up_fraction ?? 1.0,
+      land_and_site_capex: cfg.finance.land_and_site_capex ?? 0.0,
+      development_and_consultancy_capex: cfg.finance.development_and_consultancy_capex ?? 0.0,
+      contingency_fraction_of_epc: cfg.finance.contingency_fraction_of_epc ?? 0.0,
+      vat_rate: cfg.finance.vat_rate ?? 0.0,
+      capex_vat_creditable_fraction: cfg.finance.capex_vat_creditable_fraction ?? 1.0,
+      working_capital_months_of_yr1_opex: cfg.finance.working_capital_months_of_yr1_opex ?? 0.0,
+      jcm_grant_ratio: cfg.finance.jcm_grant_ratio ?? 0.0,
+      equity_ratio: cfg.finance.equity_ratio ?? 1.0,
+      debt_ratio: cfg.finance.debt_ratio ?? null,
+      debt_interest_rate: cfg.finance.debt_interest_rate ?? 0.0,
+      loan_tenor_years: cfg.finance.loan_tenor_years ?? 0,
+      grace_period_years: cfg.finance.grace_period_years ?? null,
+      cost_of_equity: cfg.finance.cost_of_equity ?? null,
+      wacc_override: cfg.finance.wacc_override ?? null,
+      fuel_escalation_step_years: cfg.finance.fuel_escalation_step_years ?? 1,
+      insurance_fraction_of_capex_incl_idc: cfg.finance.insurance_fraction_of_capex_incl_idc ?? 0.0,
+      om_vat_creditable_fraction: cfg.finance.om_vat_creditable_fraction ?? 1.0,
+      main_equipment_capex_share: cfg.finance.main_equipment_capex_share ?? 1.0,
+      main_equipment_useful_life_years: cfg.finance.main_equipment_useful_life_years ?? 20,
+      other_assets_useful_life_years: cfg.finance.other_assets_useful_life_years ?? 15,
+      tax_exempt_years: cfg.finance.tax_exempt_years ?? 0,
+      reduced_tax_years: cfg.finance.reduced_tax_years ?? 0,
+      reduced_tax_rate: cfg.finance.reduced_tax_rate ?? 0.0,
     },
     output_options: {
       include_hourly: true,

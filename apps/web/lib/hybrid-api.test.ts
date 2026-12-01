@@ -22,10 +22,10 @@ afterEach(() => {
 });
 
 describe("hybrid-api", () => {
-  it("membangun payload simulasi sesuai kontrak v0.7 tanpa field UI cache", () => {
+  it("membangun payload simulasi sesuai kontrak v0.8 tanpa field UI cache", () => {
     const cfg = buildSampleProject("test-id");
     const payload = buildHybridSimulatePayload(cfg);
-    expect(payload.contract_version).toBe("0.7");
+    expect(payload.contract_version).toBe("0.8");
     expect((payload as Record<string, unknown>).weatherPreview).toBeUndefined();
     expect((payload as Record<string, unknown>).loadPreview).toBeUndefined();
     expect((payload.components as Record<string, unknown>).pv).toBeDefined();
@@ -103,6 +103,50 @@ describe("hybrid-api", () => {
     const loadReqBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
     expect(loadReqBody.load_profile.daily_profile).toHaveLength(24);
     expect(loadReqBody.load_profile.monthly_factors).toHaveLength(12);
+  });
+
+  it("mengirim field finance Tahap 9 v0.8 dan mata uang JPY", () => {
+    const cfg = buildSampleProject("stage9-id");
+    cfg.finance.finance_mode = "project_finance";
+    cfg.finance.currency_code = "JPY";
+    cfg.finance.construction_years = 2;
+    cfg.finance.operation_years = 25;
+    cfg.finance.year_1_ramp_up_fraction = 0.9;
+    cfg.finance.land_and_site_capex = 14_000_000_000;
+    cfg.finance.contingency_fraction_of_epc = 0.05;
+    cfg.finance.vat_rate = 0.11;
+    cfg.finance.jcm_grant_ratio = 0.2;
+    cfg.finance.equity_ratio = 0.3;
+    cfg.finance.debt_ratio = null;
+    cfg.finance.debt_interest_rate = 0.07;
+    cfg.finance.loan_tenor_years = 12;
+    cfg.finance.cost_of_equity = 0.14;
+    cfg.finance.tax_exempt_years = 0;
+    cfg.finance.reduced_tax_years = 10;
+    cfg.finance.reduced_tax_rate = 0.1;
+
+    const payload = buildHybridSimulatePayload(cfg);
+    const fin = payload.finance as Record<string, unknown>;
+    expect(payload.contract_version).toBe("0.8");
+    expect(fin.finance_mode).toBe("project_finance");
+    expect(fin.currency_code).toBe("JPY");
+    expect(fin.fx_idr_per_usd).toBe(17500);
+    expect(fin.fx_jpy_per_usd).toBe(155);
+    expect(fin.construction_years).toBe(2);
+    expect(fin.operation_years).toBe(25);
+    expect(fin.year_1_ramp_up_fraction).toBe(0.9);
+    expect(fin.land_and_site_capex).toBe(14_000_000_000);
+    expect(fin.jcm_grant_ratio).toBe(0.2);
+    expect(fin.equity_ratio).toBe(0.3);
+    expect(fin.debt_ratio).toBeNull();
+    expect(fin.loan_tenor_years).toBe(12);
+    expect(fin.reduced_tax_rate).toBe(0.1);
+    // CAPEX per komponen tetap terpisah, tidak digabung menjadi satu field EPC.
+    expect(fin.pv_capex_per_kwp).toBeDefined();
+    expect(fin.bess_capex_per_kwh).toBeDefined();
+    expect(fin.biomass_capex_per_kw).toBeDefined();
+    expect(fin.diesel_capex_per_kw).toBeDefined();
+    expect(fin.epc_capex).toBeUndefined();
   });
 
   it("memetakan respons sukses dan galat 422 dengan code stabil", async () => {
