@@ -123,6 +123,11 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
         ...(biomass.fuel_price_per_ton !== null ? { fuel_price_per_ton: biomass.fuel_price_per_ton } : {}),
         ...(biomass.logistics_cost_per_ton !== null ? { logistics_cost_per_ton: biomass.logistics_cost_per_ton } : {}),
         ...(biomass.moisture_fraction !== null ? { moisture_fraction: biomass.moisture_fraction } : {}),
+        auxiliary_consumption_fraction: biomass.auxiliary_consumption_fraction ?? 0,
+        ...(biomass.plant_heat_rate_kj_per_kwh != null
+          ? { plant_heat_rate_kj_per_kwh: biomass.plant_heat_rate_kj_per_kwh }
+          : {}),
+        ...(biomass.lhv_mj_per_kg != null ? { lhv_mj_per_kg: biomass.lhv_mj_per_kg } : {}),
         fixed_om_per_kw_year: biomass.fixed_om_per_kw_year,
         variable_om_per_kwh: biomass.variable_om_per_kwh,
         overhaul_interval_operating_hours: biomass.overhaul_interval_operating_hours,

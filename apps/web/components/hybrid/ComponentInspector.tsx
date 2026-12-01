@@ -1,7 +1,8 @@
-"use client";
+﻿"use client";
 
 import Link from "next/link";
 import RangeNumberField from "@/components/hybrid/RangeNumberField";
+import BiomassConservativeFields from "@/components/hybrid/BiomassConservativeFields";
 import { formatNumber } from "@/lib/format";
 import {
   connectTopologyNodes,
@@ -124,13 +125,13 @@ export default function ComponentInspector({
   }
 
   const titleByKind: Record<TopologyNode["kind"], string> = {
-    pv: tr(lang, "Solar PV Inspector", "Pengaturan Solar PV", "太陽光 (PV) 設定"),
-    bess: tr(lang, "BESS (Battery) Inspector", "Pengaturan BESS (Baterai)", "蓄電池 (BESS) 設定"),
-    biomass: tr(lang, "Biomass Plant Inspector", "Pengaturan Pembangkit Biomass", "バイオマス発電設定"),
-    diesel: tr(lang, "Diesel Generator Inspector", "Pengaturan Diesel Generator", "ディーゼル発電機設定"),
-    ac_bus: tr(lang, "AC Bus & EMS Inspector", "Pengaturan AC Bus & EMS", "ACバス・EMS設定"),
-    load: tr(lang, "Electrical Load Inspector", "Pengaturan Beban Listrik", "電力負荷設定"),
-    grid: tr(lang, "Utility Grid Inspector", "Pengaturan Jaringan Grid", "電力系統設定"),
+    pv: tr(lang, "Solar PV Inspector", "Pengaturan Solar PV", "å¤ªé™½å…‰ (PV) è¨­å®š"),
+    bess: tr(lang, "BESS (Battery) Inspector", "Pengaturan BESS (Baterai)", "è“„é›»æ±  (BESS) è¨­å®š"),
+    biomass: tr(lang, "Biomass Plant Inspector", "Pengaturan Pembangkit Biomass", "ãƒã‚¤ã‚ªãƒžã‚¹ç™ºé›»è¨­å®š"),
+    diesel: tr(lang, "Diesel Generator Inspector", "Pengaturan Diesel Generator", "ãƒ‡ã‚£ãƒ¼ã‚¼ãƒ«ç™ºé›»æ©Ÿè¨­å®š"),
+    ac_bus: tr(lang, "AC Bus & EMS Inspector", "Pengaturan AC Bus & EMS", "ACãƒã‚¹ãƒ»EMSè¨­å®š"),
+    load: tr(lang, "Electrical Load Inspector", "Pengaturan Beban Listrik", "é›»åŠ›è² è·è¨­å®š"),
+    grid: tr(lang, "Utility Grid Inspector", "Pengaturan Jaringan Grid", "é›»åŠ›ç³»çµ±è¨­å®š"),
   };
 
   return (
@@ -139,15 +140,15 @@ export default function ComponentInspector({
         <div>
           <h2 id="h-inspector">{titleByKind[selectedNode.kind]}</h2>
           <p className="note tabular-nums">
-            {tr(lang, "Canvas position", "Posisi kanvas", "キャンバス座標")}: X {selectedNode.x}, Y {selectedNode.y}
+            {tr(lang, "Canvas position", "Posisi kanvas", "ã‚­ãƒ£ãƒ³ãƒã‚¹åº§æ¨™")}: X {selectedNode.x}, Y {selectedNode.y}
           </p>
         </div>
         <span className={`chip ${isConnected ? "chip-viable" : "chip-marginal"}`}>
           {isBus
-            ? tr(lang, "Bus Hub", "Pusat Bus", "中央バス")
+            ? tr(lang, "Bus Hub", "Pusat Bus", "ä¸­å¤®ãƒã‚¹")
             : isConnected
-              ? tr(lang, "Connected", "Terhubung", "接続済")
-              : tr(lang, "Disconnected", "Terputus", "未接続")}
+              ? tr(lang, "Connected", "Terhubung", "æŽ¥ç¶šæ¸ˆ")
+              : tr(lang, "Disconnected", "Terputus", "æœªæŽ¥ç¶š")}
         </span>
       </div>
 
@@ -156,19 +157,19 @@ export default function ComponentInspector({
         <div className="actions-inline" style={{ marginBottom: "1rem" }}>
           {isConnected ? (
             <button type="button" className="btn btn-sm ghost" onClick={handleDisconnect}>
-              {tr(lang, "Disconnect", "Putuskan Koneksi", "接続を解除")}
+              {tr(lang, "Disconnect", "Putuskan Koneksi", "æŽ¥ç¶šã‚’è§£é™¤")}
             </button>
           ) : (
             <button type="button" className="btn btn-sm primary" onClick={handleConnect}>
-              {tr(lang, "Connect to AC Bus", "Hubungkan ke AC Bus", "ACバスに接続")}
+              {tr(lang, "Connect to AC Bus", "Hubungkan ke AC Bus", "ACãƒã‚¹ã«æŽ¥ç¶š")}
             </button>
           )}
 
           {isRequired ? (
-            <span className="chip">{tr(lang, "Required component locked", "Komponen wajib terkunci", "必須コンポーネント")}</span>
+            <span className="chip">{tr(lang, "Required component locked", "Komponen wajib terkunci", "å¿…é ˆã‚³ãƒ³ãƒãƒ¼ãƒãƒ³ãƒˆ")}</span>
           ) : (
             <button type="button" className="btn btn-sm danger-ghost" onClick={handleRemove}>
-              {tr(lang, "Remove from Canvas", "Hapus dari Kanvas", "キャンバスから削除")}
+              {tr(lang, "Remove from Canvas", "Hapus dari Kanvas", "ã‚­ãƒ£ãƒ³ãƒã‚¹ã‹ã‚‰å‰Šé™¤")}
             </button>
           )}
         </div>
@@ -1244,6 +1245,12 @@ export default function ComponentInspector({
 
           <details className="more">
             <summary>Parameter Fisik &amp; Rugi Lanjutan (Setara SAM)</summary>
+            <BiomassConservativeFields
+              biomass={biomass}
+              onPatch={(patch) =>
+                update((p) => ({ ...p, components: { ...p.components, biomass: { ...p.components.biomass, ...patch } } }))
+              }
+            />
             <div className="grid-2">
               <div className="fld">
                 <label htmlFor="bio-min-load">Beban Minimum Operasi (%)</label>

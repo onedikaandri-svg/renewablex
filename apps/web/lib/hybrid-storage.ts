@@ -167,6 +167,9 @@ export function buildSampleProject(id = makeId()): HybridProjectConfig {
         fuel_price_per_ton: null,
         logistics_cost_per_ton: null,
         moisture_fraction: null,
+        auxiliary_consumption_fraction: 0.1,
+        plant_heat_rate_kj_per_kwh: null,
+        lhv_mj_per_kg: null,
         fixed_om_per_kw_year: 450_000.0,
         variable_om_per_kwh: 120.0,
         overhaul_interval_operating_hours: 8000.0,
@@ -249,7 +252,14 @@ function normalizeProject(raw: HybridProjectConfig): HybridProjectConfig {
     components: {
       pv: { ...sample.components.pv, ...(raw.components?.pv ?? {}) },
       bess: { ...sample.components.bess, ...(raw.components?.bess ?? {}) },
-      biomass: { ...sample.components.biomass, ...(raw.components?.biomass ?? {}) },
+      biomass: {
+        ...sample.components.biomass,
+        // Proyek lama tersimpan tanpa field ini dan dihitung tanpa pemakaian sendiri.
+        auxiliary_consumption_fraction: 0,
+        plant_heat_rate_kj_per_kwh: null,
+        lhv_mj_per_kg: null,
+        ...(raw.components?.biomass as Partial<HybridProjectConfig["components"]["biomass"]> | undefined),
+      },
       diesel: { ...DEFAULT_DIESEL_COMPONENT, ...(raw.components?.diesel ?? {}) },
     },
     finance: { ...sample.finance, ...(raw.finance ?? {}) },
@@ -386,7 +396,13 @@ export function importProjectJson(jsonText: string): HybridProjectConfig {
     components: {
       pv: { ...base.components.pv, ...obj.components.pv },
       bess: { ...base.components.bess, ...(obj.components.bess ?? {}) },
-      biomass: { ...base.components.biomass, ...(obj.components.biomass ?? {}) },
+      biomass: {
+        ...base.components.biomass,
+        auxiliary_consumption_fraction: 0,
+        plant_heat_rate_kj_per_kwh: null,
+        lhv_mj_per_kg: null,
+        ...(obj.components.biomass as Partial<HybridProjectConfig["components"]["biomass"]> | undefined),
+      },
       diesel: { ...DEFAULT_DIESEL_COMPONENT, ...(obj.components.diesel ?? {}) },
     },
     finance: { ...base.finance, ...obj.finance },

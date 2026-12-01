@@ -115,6 +115,24 @@ BIOMASS_PLANT_SAMPLES: dict[str, dict[str, Any]] = {
         "mean_time_to_repair_hours": 12.0,
         "overhaul_interval_operating_hours": 16000.0,
     },
+    # Profil konservatif: HR 4.300 kcal/kWh x 4,184 = 17.991,2 kJ/kWh (efisiensi neto 20,0%), aux 10%
+    # dari benchmark Excel internal. Dinamika operasi disalin dari sample_steam_turbine_1000kw.
+    "sample_steam_turbine_conservative": {
+        "rated_capacity_kw": 2200.0,
+        "min_load_fraction": 0.45,
+        "ramp_up_kw_per_hour": 440.0,
+        "ramp_down_kw_per_hour": 550.0,
+        "startup_time_hours": 3.0,
+        "shutdown_time_hours": 2.0,
+        "min_up_time_hours": 8.0,
+        "min_down_time_hours": 4.0,
+        "fuel_curve_model": "piecewise_heat_rate",
+        "plant_heat_rate_kj_per_kwh": 17991.2,
+        "auxiliary_consumption_fraction": 0.10,
+        "unplanned_outage_rate": 0.04,
+        "mean_time_to_repair_hours": 12.0,
+        "overhaul_interval_operating_hours": 16000.0,
+    },
 }
 
 
@@ -197,19 +215,29 @@ class BiomassConfig:
     heat_to_power_ratio: float | None = None
     thermal_efficiency_fraction: float | None = None
 
+    # Pemakaian sendiri (auxiliary) sebagai fraksi kapasitas gross. Listrik neto = gross x (1 - fraksi).
+    auxiliary_consumption_fraction: float = 0.0
+    # Heat rate pembangkit neto (kJ/kWh). Jika diisi, menggantikan kurva bahan bakar sebagai nilai datar.
+    plant_heat_rate_kj_per_kwh: float | None = None
+
+    @property
+    def effective_net_capacity_kw(self) -> float:
+        """Kapasitas neto (kW) yang dikirim ke sistem setelah pemakaian sendiri."""
+        return float(self.rated_capacity_kw) * (1.0 - float(self.auxiliary_consumption_fraction))
+
     @property
     def effective_min_load_kw(self) -> float:
-        """Batas beban teknis minimum dalam satuan kW."""
+        """Batas beban teknis minimum dalam satuan kW (listrik neto)."""
         if self.min_load_kw is not None:
             return float(self.min_load_kw)
         if self.min_load_fraction is not None:
-            return float(self.min_load_fraction) * float(self.rated_capacity_kw)
+            return float(self.min_load_fraction) * self.effective_net_capacity_kw
         raise EngineError("invalid_biomass_config", "min_load_fraction atau min_load_kw wajib diisi.")
 
     @property
     def effective_min_load_fraction(self) -> float:
-        """Batas beban teknis minimum sebagai fraksi terhadap kapasitas terpasang."""
-        return self.effective_min_load_kw / float(self.rated_capacity_kw)
+        """Batas beban teknis minimum sebagai fraksi terhadap kapasitas neto."""
+        return self.effective_min_load_kw / self.effective_net_capacity_kw
 
     @property
     def effective_fuel_params(self) -> ResolvedFuelParams:
@@ -267,6 +295,18 @@ class BiomassConfig:
             lhv_eff = lhv_f * (1.0 - moisture_f) - WATER_LATENT_HEAT_MJ_PER_KG * moisture_f
         else:
             lhv_eff = lhv_f
+            # Override kadar air tanpa override LHV: koreksi dari LHV kering ekuivalen preset
+            # (LHV_dry = (LHV + 2,443 m) / (1 - m), dengan 2,443 MJ/kg = kalor laten air).
+            base_moisture = base.get("moisture_fraction")
+            if (
+                self.lhv_mj_per_kg is None
+                and self.moisture_fraction is not None
+                and base_moisture is not None
+                and base.get("lhv_basis", "as_received") == "as_received"
+            ):
+                m0 = float(base_moisture)
+                lhv_dry = (lhv_f + WATER_LATENT_HEAT_MJ_PER_KG * m0) / (1.0 - m0)
+                lhv_eff = lhv_dry * (1.0 - moisture_f) - WATER_LATENT_HEAT_MJ_PER_KG * moisture_f
 
         if not math.isfinite(lhv_eff) or lhv_eff <= 0.0:
             raise EngineError(
@@ -403,6 +443,16 @@ class BiomassComponent(EnergyComponent):
         c = self.config
         if not math.isfinite(c.rated_capacity_kw) or c.rated_capacity_kw <= 0.0:
             raise EngineError("invalid_biomass_config", "rated_capacity_kw harus lebih besar dari 0.")
+        aux = c.auxiliary_consumption_fraction
+        if not math.isfinite(aux) or not (0.0 <= aux < 0.5):
+            raise EngineError(
+                "invalid_biomass_config", "auxiliary_consumption_fraction harus berada di rentang [0, 0,5)."
+            )
+        if c.plant_heat_rate_kj_per_kwh is not None and (
+            not math.isfinite(c.plant_heat_rate_kj_per_kwh) or c.plant_heat_rate_kj_per_kwh <= 0.0
+        ):
+            raise EngineError("invalid_biomass_config", "plant_heat_rate_kj_per_kwh harus lebih besar dari 0.")
+        net_kw = c.effective_net_capacity_kw
         if not math.isfinite(c.ramp_up_kw_per_hour) or c.ramp_up_kw_per_hour <= 0.0:
             raise EngineError("invalid_biomass_config", "ramp_up_kw_per_hour harus lebih besar dari 0.")
         if not math.isfinite(c.ramp_down_kw_per_hour) or c.ramp_down_kw_per_hour <= 0.0:
@@ -415,15 +465,15 @@ class BiomassComponent(EnergyComponent):
         ):
             raise EngineError("invalid_biomass_config", "min_load_fraction harus berada di antara 0 dan 1.")
         if c.min_load_kw is not None and (
-            not math.isfinite(c.min_load_kw) or not (0.0 <= c.min_load_kw <= c.rated_capacity_kw)
+            not math.isfinite(c.min_load_kw) or not (0.0 <= c.min_load_kw <= net_kw)
         ):
-            raise EngineError("invalid_biomass_config", "min_load_kw harus berada antara 0 dan rated_capacity_kw.")
+            raise EngineError("invalid_biomass_config", "min_load_kw harus berada antara 0 dan kapasitas neto.")
         if c.min_load_fraction is not None and c.min_load_kw is not None:
-            expected = c.min_load_fraction * c.rated_capacity_kw
+            expected = c.min_load_fraction * net_kw
             if abs(expected - c.min_load_kw) > 1e-6:
                 raise EngineError(
                     "invalid_biomass_config",
-                    "min_load_fraction dan min_load_kw tidak konsisten terhadap rated_capacity_kw.",
+                    "min_load_fraction dan min_load_kw tidak konsisten terhadap kapasitas neto.",
                 )
 
         for name, val in (
@@ -518,6 +568,8 @@ class BiomassComponent(EnergyComponent):
 
     def _validate_fuel_curve(self) -> None:
         c = self.config
+        if c.plant_heat_rate_kj_per_kwh is not None:
+            return
         min_frac = c.effective_min_load_fraction
         if c.fuel_curve_model == "willans_linear":
             if c.no_load_fuel_kw_th is None or c.slope_kw_th_per_kw_el is None:
@@ -563,9 +615,11 @@ class BiomassComponent(EnergyComponent):
 
     def _heat_rate_kj_per_kwh(self, load_fraction: float) -> float:
         c = self.config
+        if c.plant_heat_rate_kj_per_kwh is not None:
+            return float(c.plant_heat_rate_kj_per_kwh)
         if c.fuel_curve_model == "willans_linear":
             assert c.no_load_fuel_kw_th is not None and c.slope_kw_th_per_kw_el is not None
-            power_kw = max(load_fraction * c.rated_capacity_kw, 1e-9)
+            power_kw = max(load_fraction * c.effective_net_capacity_kw, 1e-9)
             thermal_kw = c.no_load_fuel_kw_th + c.slope_kw_th_per_kw_el * power_kw
             return (thermal_kw / power_kw) * 3600.0
 
@@ -587,11 +641,11 @@ class BiomassComponent(EnergyComponent):
         if power_kw <= 0.0 or step_hours <= 0.0:
             return 0.0
         c = self.config
-        if c.fuel_curve_model == "willans_linear":
+        if c.fuel_curve_model == "willans_linear" and c.plant_heat_rate_kj_per_kwh is None:
             assert c.no_load_fuel_kw_th is not None and c.slope_kw_th_per_kw_el is not None
             thermal_kw = c.no_load_fuel_kw_th + c.slope_kw_th_per_kw_el * power_kw
             return thermal_kw * 3.6 * step_hours
-        load_frac = power_kw / c.rated_capacity_kw
+        load_frac = power_kw / c.effective_net_capacity_kw
         hr = self._heat_rate_kj_per_kwh(load_frac)
         return (hr * power_kw * step_hours) / 1000.0
 
@@ -614,7 +668,7 @@ class BiomassComponent(EnergyComponent):
     def _get_rated_fuel_tons(self, step_hours: float) -> float:
         val = self._fuel_tons_rated_cache.get(step_hours)
         if val is None:
-            val = self.fuel_tons_for_power_kw(self.config.rated_capacity_kw, step_hours)
+            val = self.fuel_tons_for_power_kw(self.config.effective_net_capacity_kw, step_hours)
             self._fuel_tons_rated_cache[step_hours] = val
         return val
 
@@ -627,10 +681,10 @@ class BiomassComponent(EnergyComponent):
         if self._get_min_fuel_tons(step_hours) > remaining_tons + 1e-12:
             return 0.0
         if self._get_rated_fuel_tons(step_hours) <= remaining_tons + 1e-12:
-            return float(c.rated_capacity_kw)
+            return c.effective_net_capacity_kw
 
         lo = min_kw
-        hi = float(c.rated_capacity_kw)
+        hi = c.effective_net_capacity_kw
         for _ in range(44):
             mid = 0.5 * (lo + hi)
             if self.fuel_tons_for_power_kw(mid, step_hours) <= remaining_tons:
@@ -765,7 +819,7 @@ class BiomassComponent(EnergyComponent):
         hours_stop = float(state["hours_stopped_continuous"])
 
         if fuel_remaining is None:
-            max_by_fuel = float(c.rated_capacity_kw)
+            max_by_fuel = c.effective_net_capacity_kw
             fuel_ok_for_start = True
             fuel_ok_for_min = True
         else:
@@ -790,20 +844,20 @@ class BiomassComponent(EnergyComponent):
         available_kw = 0.0
         if not is_outage:
             if status_now == "running" and fuel_ok_for_min:
-                ramp_hi = min(float(c.rated_capacity_kw), curr_kw + c.ramp_up_kw_per_hour * dt)
+                ramp_hi = min(c.effective_net_capacity_kw, curr_kw + c.ramp_up_kw_per_hour * dt)
                 available_kw = min(ramp_hi, max_by_fuel)
             elif status_now == "starting" and hours_in_state + 1e-12 >= c.startup_time_hours and fuel_ok_for_min:
-                first_hi = min(float(c.rated_capacity_kw), max(min_kw, c.ramp_up_kw_per_hour * dt))
+                first_hi = min(c.effective_net_capacity_kw, max(min_kw, c.ramp_up_kw_per_hour * dt))
                 available_kw = min(first_hi, max_by_fuel)
             elif status_now == "off" and c.startup_time_hours == 0.0 and can_start:
                 if fuel_remaining is None:
-                    cap_fuel = float(c.rated_capacity_kw)
+                    cap_fuel = c.effective_net_capacity_kw
                 elif c.startup_fuel_tons == 0.0:
                     cap_fuel = max_by_fuel
                 else:
                     rem_after_startup = max(fuel_remaining - c.startup_fuel_tons, 0.0)
                     cap_fuel = self.max_power_for_fuel_tons(rem_after_startup, dt)
-                first_hi = min(float(c.rated_capacity_kw), max(min_kw, c.ramp_up_kw_per_hour * dt))
+                first_hi = min(c.effective_net_capacity_kw, max(min_kw, c.ramp_up_kw_per_hour * dt))
                 available_kw = min(first_hi, cap_fuel)
 
         return {
@@ -928,12 +982,12 @@ class BiomassComponent(EnergyComponent):
                 rem_after_start = None if fuel_remaining is None else max(fuel_remaining - c.startup_fuel_tons, 0.0)
                 if c.startup_time_hours == 0.0:
                     if rem_after_start is None:
-                        max_fuel_kw = float(c.rated_capacity_kw)
+                        max_fuel_kw = c.effective_net_capacity_kw
                     elif c.startup_fuel_tons == 0.0 and "max_by_fuel_kw" in limits:
                         max_fuel_kw = float(limits["max_by_fuel_kw"])
                     else:
                         max_fuel_kw = self.max_power_for_fuel_tons(rem_after_start, dt)
-                    first_hi = min(float(c.rated_capacity_kw), max(min_kw, c.ramp_up_kw_per_hour * dt), max_fuel_kw)
+                    first_hi = min(c.effective_net_capacity_kw, max(min_kw, c.ramp_up_kw_per_hour * dt), max_fuel_kw)
                     if first_hi + 1e-12 >= min_kw and cmd > 1e-12:
                         output_kw = min(max(cmd, min_kw), first_hi)
                         step_fuel_tons += self.fuel_tons_for_power_kw(output_kw, dt)
@@ -967,12 +1021,12 @@ class BiomassComponent(EnergyComponent):
                     float(limits["max_by_fuel_kw"])
                     if "max_by_fuel_kw" in limits
                     else (
-                        float(c.rated_capacity_kw)
+                        c.effective_net_capacity_kw
                         if fuel_remaining is None
                         else self.max_power_for_fuel_tons(fuel_remaining, dt)
                     )
                 )
-                first_hi = min(float(c.rated_capacity_kw), max(min_kw, c.ramp_up_kw_per_hour * dt), max_fuel_kw)
+                first_hi = min(c.effective_net_capacity_kw, max(min_kw, c.ramp_up_kw_per_hour * dt), max_fuel_kw)
                 if max_fuel_kw + 1e-12 < min_kw:
                     forced_stop = True
                     note = "forced_stop: sisa bahan bakar tidak mencukupi beban minimum setelah start"
@@ -1004,13 +1058,13 @@ class BiomassComponent(EnergyComponent):
                 float(limits["max_by_fuel_kw"])
                 if "max_by_fuel_kw" in limits
                 else (
-                    float(c.rated_capacity_kw)
+                    c.effective_net_capacity_kw
                     if fuel_remaining is None
                     else self.max_power_for_fuel_tons(fuel_remaining, dt)
                 )
             )
             ramp_lo = max(min_kw, curr_kw - c.ramp_down_kw_per_hour * dt)
-            ramp_hi = min(float(c.rated_capacity_kw), curr_kw + c.ramp_up_kw_per_hour * dt)
+            ramp_hi = min(c.effective_net_capacity_kw, curr_kw + c.ramp_up_kw_per_hour * dt)
 
             if want_stop and can_stop:
                 if c.shutdown_time_hours == 0.0 or dt >= c.shutdown_time_hours - 1e-12:
