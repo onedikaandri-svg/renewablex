@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { IconChevronLeft, IconChevronRight } from "@/components/Icons";
 import { isSimulationResultStale } from "@/lib/hybrid-storage";
 import { tr, usePreferences } from "@/lib/preferences";
+import { stripRealDataTag } from "@/lib/system-design-helpers";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 
 const STEPS = [
@@ -96,7 +97,7 @@ export default function HybridShell({
       <div className="page-head no-print">
         <div>
           <p className="eyebrow">
-            {project.project.project_name} ({project.project.currency_code})
+            {stripRealDataTag(project.project.project_name)} ({project.project.currency_code})
           </p>
           <h1>{title}</h1>
           <p className="lead">{subtitle}</p>
