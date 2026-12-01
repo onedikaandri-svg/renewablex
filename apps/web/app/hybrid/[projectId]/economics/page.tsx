@@ -2,6 +2,7 @@
 
 import { use, useRef, useState } from "react";
 import HybridShell from "@/components/hybrid/HybridShell";
+import { NullableNumberField, NumberField } from "@/components/hybrid/NumberField";
 import {
   computeActiveCapexBreakdown,
   computeCapexPreIdcPreview,
@@ -77,23 +78,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
     onValue: (v: number) => void,
     opts: { min?: number; max?: number; step?: number } = {},
   ) {
-    return (
-      <div className="fld" key={id}>
-        <label htmlFor={id}>{label}</label>
-        <input
-          id={id}
-          type="number"
-          min={opts.min}
-          max={opts.max}
-          step={opts.step}
-          value={value}
-          onChange={(e) => {
-            const v = Number(e.target.value);
-            if (Number.isFinite(v)) onValue(v);
-          }}
-        />
-      </div>
-    );
+    return <NumberField key={id} id={id} label={label} value={value} onValue={onValue} min={opts.min} max={opts.max} step={opts.step} />;
   }
 
   function pctField(id: string, label: string, fraction: number, onFraction: (v: number) => void) {
@@ -109,26 +94,17 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
     opts: { min?: number; max?: number; step?: number } = {},
   ) {
     return (
-      <div className="fld" key={id}>
-        <label htmlFor={id}>{label}</label>
-        <input
-          id={id}
-          type="number"
-          min={opts.min}
-          max={opts.max}
-          step={opts.step}
-          value={value ?? ""}
-          placeholder={placeholder}
-          onChange={(e) => {
-            if (e.target.value === "") {
-              onValue(null);
-              return;
-            }
-            const v = Number(e.target.value);
-            if (Number.isFinite(v)) onValue(v);
-          }}
-        />
-      </div>
+      <NullableNumberField
+        key={id}
+        id={id}
+        label={label}
+        value={value}
+        onValue={onValue}
+        placeholder={placeholder}
+        min={opts.min}
+        max={opts.max}
+        step={opts.step}
+      />
     );
   }
 

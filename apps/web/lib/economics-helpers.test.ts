@@ -5,7 +5,9 @@ import {
   deriveDebtRatio,
   fundingRatioError,
   hasProjectFinanceResult,
+  parseNumberDraft,
   resolveFinanceCurrency,
+  resolveNumberDraftOnBlur,
   resolveOperationYears,
   STAGE9_FINANCE_DEFAULTS,
   withStage9FinanceDefaults,
@@ -73,6 +75,24 @@ describe("economics-helpers", () => {
     expect(resolveOperationYears(project)).toBe(project.simulation.project_lifetime_years);
     project.finance.operation_years = 20;
     expect(resolveOperationYears(project)).toBe(20);
+  });
+
+  it("memungkinkan input angka dikosongkan saat diedit tanpa menjadi 0 paksa", () => {
+    expect(parseNumberDraft("")).toBeNull();
+    expect(parseNumberDraft("   ")).toBeNull();
+    expect(parseNumberDraft("-")).toBeNull();
+    expect(parseNumberDraft("abc")).toBeNull();
+    expect(parseNumberDraft("0")).toBe(0);
+    expect(parseNumberDraft("05")).toBe(5);
+    expect(parseNumberDraft("12.5")).toBe(12.5);
+    // Saat fokus hilang, teks kosong atau tidak valid kembali ke nilai tersimpan terakhir.
+    expect(resolveNumberDraftOnBlur("", 0)).toBe("0");
+    expect(resolveNumberDraftOnBlur("", 1445)).toBe("1445");
+    expect(resolveNumberDraftOnBlur("-", 10)).toBe("10");
+    // Angka 0 di depan dibuang saat selesai diedit.
+    expect(resolveNumberDraftOnBlur("05", 5)).toBe("5");
+    expect(resolveNumberDraftOnBlur("0", 0)).toBe("0");
+    expect(resolveNumberDraftOnBlur("0.50", 0.5)).toBe("0.5");
   });
 
   it("mendeteksi hasil Project Finance hanya bila ringkasannya ada", () => {
