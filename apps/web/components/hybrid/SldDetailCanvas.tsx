@@ -7,6 +7,7 @@ import {
   IconChevronLeft,
   IconChevronRight,
   IconCursor,
+  IconDownload,
   IconLayoutGrid,
   IconLink,
   IconMaximize,
@@ -14,6 +15,7 @@ import {
   IconPanelRight,
   IconPlus,
   IconRotateCcw,
+  IconZap,
   IconZoomIn,
   IconZoomOut,
 } from "@/components/Icons";
@@ -30,14 +32,13 @@ import type {
   TransformerNodeConfig,
 } from "@/lib/hybrid-types";
 import { tr, usePreferences, type LangCode } from "@/lib/preferences";
+import { exportBoqAsCsv, exportSldAsPng, exportSldAsSvg } from "@/lib/sld-export";
 import {
-  SLD_NODE_H,
-  SLD_NODE_W,
   SLD_SWIMLANES,
   addSldCable,
   addSldComponent,
   autoLayoutSldNetwork,
-  computeOrthogonalEdgeRoute,
+  computeRoutedEdgeMap,
   deleteSldElement,
   getNodePositionMap,
   moveSldNode,
@@ -140,6 +141,12 @@ export default function SldDetailCanvas({
   onOpenBoq,
   onFocusFirstIssue,
   onApplyTemplate,
+  onUndo,
+  onRedo,
+  canUndo = false,
+  canRedo = false,
+  onAutoSizeAll,
+  onAutoSizeTarget,
   onNotify,
   inspectorSlot,
 }: {
@@ -164,6 +171,12 @@ export default function SldDetailCanvas({
   onOpenBoq: () => void;
   onFocusFirstIssue: () => void;
   onApplyTemplate: (templateId: SldTemplateId) => void;
+  onUndo?: () => void;
+  onRedo?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  onAutoSizeAll?: () => void;
+  onAutoSizeTarget?: (targetId: string) => void;
   onNotify: (message: string, tone: "info" | "success" | "error") => void;
   inspectorSlot?: React.ReactNode;
 }) {
@@ -176,6 +189,9 @@ export default function SldDetailCanvas({
   const [pan, setPan] = useState<{ x: number; y: number }>({ x: 16, y: 12 });
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [labelDensity, setLabelDensity] = useState<"compact" | "detailed">("compact");
   const [pendingTemplate, setPendingTemplate] = useState<SldTemplateId | null>(null);
   const [spacePressed, setSpacePressed] = useState(false);
 
@@ -212,6 +228,8 @@ export default function SldDetailCanvas({
       if (toolbarRef.current && !toolbarRef.current.contains(ev.target as Node)) {
         setAddMenuOpen(false);
         setTemplateMenuOpen(false);
+        setExportMenuOpen(false);
+        setDiagnosticsOpen(false);
         setPendingTemplate(null);
       }
     }
@@ -235,6 +253,8 @@ export default function SldDetailCanvas({
       if (ev.key === "Escape") {
         setAddMenuOpen(false);
         setTemplateMenuOpen(false);
+        setExportMenuOpen(false);
+        setDiagnosticsOpen(false);
         setPendingTemplate(null);
       }
     }
@@ -321,25 +341,28 @@ export default function SldDetailCanvas({
         maxY = Math.max(maxY, box.cy + box.h / 2);
       }
 
-      const pad = 40;
-      const topClearance = isFullscreen ? 84 : 16;
-      const bottomClearance = isFullscreen ? 24 : 16;
+      const pad = 28;
+      const topClearance = isFullscreen ? 32 : 16;
+      const bottomClearance = isFullscreen ? 72 : 16;
+      const leftClearance = isFullscreen ? 32 : 16;
+      const rightClearance = isFullscreen && inspectorOpen ? 410 : 32;
+      const availW = Math.max(stageW - leftClearance - rightClearance, 240);
       const availH = Math.max(stageH - topClearance - bottomClearance, 240);
       const contentW = Math.max(maxX - minX + pad * 2, 320);
       const contentH = Math.max(maxY - minY + pad, 260);
       const fitByHeight = availH / contentH;
-      const fitByWidth = stageW / contentW;
+      const fitByWidth = availW / contentW;
       const rawZoom = fitFullWidth
         ? Math.min(fitByWidth, fitByHeight)
-        : Math.max(0.68, Math.min(fitByWidth, fitByHeight));
-      const nextZoom = Math.min(1.15, Math.max(0.45, rawZoom));
+        : Math.max(0.62, Math.min(fitByWidth, fitByHeight));
+      const nextZoom = Math.min(1.15, Math.max(0.4, rawZoom));
 
       const scaledW = (maxX - minX) * nextZoom;
       const scaledH = (maxY - minY) * nextZoom;
       const centeredX =
-        scaledW <= stageW - 32
-          ? (stageW - scaledW) / 2 - minX * nextZoom
-          : 20 - minX * nextZoom;
+        scaledW <= availW
+          ? leftClearance + (availW - scaledW) / 2 - minX * nextZoom
+          : leftClearance - minX * nextZoom;
       const centeredY =
         scaledH <= availH
           ? topClearance + (availH - scaledH) / 2 - minY * nextZoom
@@ -348,10 +371,10 @@ export default function SldDetailCanvas({
       setZoom(Number(nextZoom.toFixed(2)));
       setPan({ x: Math.round(centeredX), y: Math.round(centeredY) });
     },
-    [network, isFullscreen],
+    [network, isFullscreen, inspectorOpen],
   );
 
-  // Pas layar otomatis saat masuk/keluar layar penuh: mode normal menjaga keterbacaan minimal 68%
+  // Pas layar otomatis saat masuk/keluar layar penuh
   useEffect(() => {
     const timer = window.setTimeout(() => {
       handleFitScreen(network, isFullscreen);
@@ -359,6 +382,66 @@ export default function SldDetailCanvas({
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFullscreen]);
+
+  const routedEdges = useMemo(
+    () => computeRoutedEdgeMap(network.cables, nodePositions),
+    [network.cables, nodePositions],
+  );
+
+  const focusIssueTarget = useCallback(
+    (targetType: "node" | "edge" | "network", targetId: string) => {
+      let cx: number | null = null;
+      let cy: number | null = null;
+
+      if (targetType === "edge") {
+        const cable = network.cables.find((c) => c.id === targetId);
+        if (cable) {
+          onSelect({ kind: "cable", id: cable.id });
+          const route = routedEdges[cable.id];
+          if (route) {
+            cx = route.pill[0];
+            cy = route.pill[1];
+          }
+        }
+      } else if (network.panels.some((p) => p.id === targetId)) {
+        onSelect({ kind: "panel", id: targetId });
+        const pos = nodePositions[targetId];
+        if (pos) {
+          cx = pos.cx;
+          cy = pos.cy;
+        }
+      } else if (network.transformers.some((t) => t.id === targetId)) {
+        onSelect({ kind: "transformer", id: targetId });
+        const pos = nodePositions[targetId];
+        if (pos) {
+          cx = pos.cx;
+          cy = pos.cy;
+        }
+      } else if ((network.source_nodes ?? []).some((s) => s.id === targetId)) {
+        onSelect({ kind: "source", id: targetId });
+        const pos = nodePositions[targetId];
+        if (pos) {
+          cx = pos.cx;
+          cy = pos.cy;
+        }
+      }
+
+      if (cx != null && cy != null && stageRef.current) {
+        const stageW = stageRef.current.clientWidth || 960;
+        const stageH = stageRef.current.clientHeight || 520;
+        const rightClearance = isFullscreen && inspectorOpen ? 410 : 32;
+        const availW = Math.max(stageW - rightClearance, 240);
+        const focusZoom = Math.max(zoom, 0.9);
+        setZoom(focusZoom);
+        setPan({
+          x: Math.round(availW / 2 - cx * focusZoom),
+          y: Math.round(stageH / 2 - cy * focusZoom),
+        });
+      }
+      setDiagnosticsOpen(false);
+    },
+    [network, nodePositions, routedEdges, onSelect, isFullscreen, inspectorOpen, zoom],
+  );
 
   const swimlaneWidth = useMemo(() => {
     let maxRight = 1360;
@@ -387,24 +470,7 @@ export default function SldDetailCanvas({
     },
   ];
 
-  // Hitung kabel paralel antar pasangan node agar jalurnya tidak bertumpuk
-  const parallelGroupMeta = useMemo(() => {
-    const groups = new Map<string, string[]>();
-    for (const c of network.cables) {
-      const key =
-        c.source_id < c.target_id
-          ? `${c.source_id}::${c.target_id}`
-          : `${c.target_id}::${c.source_id}`;
-      const list = groups.get(key) ?? [];
-      list.push(c.id);
-      groups.set(key, list);
-    }
-    const meta = new Map<string, { index: number; total: number }>();
-    for (const list of groups.values()) {
-      list.forEach((id, idx) => meta.set(id, { index: idx, total: list.length }));
-    }
-    return meta;
-  }, [network.cables]);
+  // Rute kabel dihitung lewat computeRoutedEdgeMap (mendukung lane offset 18px)
 
   function handleAddComponent(kind: SldAddComponentKind) {
     const res = addSldComponent(network, kind);
@@ -853,6 +919,334 @@ export default function SldDetailCanvas({
     );
   }
 
+  function renderUndoRedoButtons() {
+    return (
+      <div className="sld-toolbar-cluster" role="group" aria-label={tr(lang, "History", "Riwayat", "履歴")}>
+        <button
+          type="button"
+          className="sld-pill-btn"
+          disabled={!canUndo}
+          onClick={onUndo}
+          aria-label={tr(lang, "Undo (Ctrl+Z)", "Urungkan (Ctrl+Z)", "元に戻す (Ctrl+Z)")}
+          title={tr(lang, "Undo (Ctrl+Z)", "Urungkan (Ctrl+Z)", "元に戻す (Ctrl+Z)")}
+        >
+          <IconRotateCcw size={14} />
+          <span>{tr(lang, "Undo", "Undo", "戻す")}</span>
+        </button>
+        <button
+          type="button"
+          className="sld-pill-btn"
+          disabled={!canRedo}
+          onClick={onRedo}
+          aria-label={tr(lang, "Redo (Ctrl+Y)", "Ulangi (Ctrl+Y)", "やり直す (Ctrl+Y)")}
+          title={tr(lang, "Redo (Ctrl+Y)", "Ulangi (Ctrl+Y)", "やり直す (Ctrl+Y)")}
+        >
+          <IconChevronRight size={14} />
+          <span>{tr(lang, "Redo", "Redo", "進む")}</span>
+        </button>
+      </div>
+    );
+  }
+
+  function renderLabelDensityToggle(extraClass = "") {
+    return (
+      <div
+        className={`sld-segmented ${extraClass}`}
+        role="group"
+        aria-label={tr(lang, "Cable label density", "Kepadatan label kabel", "ケーブル表示密度")}
+      >
+        <button
+          type="button"
+          className={`sld-seg-btn ${labelDensity === "compact" ? "is-active" : ""}`}
+          aria-pressed={labelDensity === "compact"}
+          onClick={() => setLabelDensity("compact")}
+        >
+          {tr(lang, "Compact Labels", "Label Ringkas", "簡潔ラベル")}
+        </button>
+        <button
+          type="button"
+          className={`sld-seg-btn ${labelDensity === "detailed" ? "is-active" : ""}`}
+          aria-pressed={labelDensity === "detailed"}
+          onClick={() => setLabelDensity("detailed")}
+        >
+          {tr(lang, "Full Technical Labels", "Label Teknis Lengkap", "詳細技術ラベル")}
+        </button>
+      </div>
+    );
+  }
+
+  function renderExportDropdown() {
+    const cleanName = stripRealDataTag(project.project.project_name)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "") || "renewablex";
+
+    return (
+      <div className="sld-dropdown-wrap">
+        <button
+          type="button"
+          className="sld-pill-btn"
+          aria-expanded={exportMenuOpen}
+          aria-haspopup="menu"
+          onClick={() => {
+            setExportMenuOpen((v) => !v);
+            setAddMenuOpen(false);
+            setTemplateMenuOpen(false);
+            setDiagnosticsOpen(false);
+          }}
+        >
+          <IconDownload size={14} />
+          <span>{tr(lang, "Export", "Ekspor", "出力")}</span>
+          <IconChevronDown size={14} />
+        </button>
+
+        {exportMenuOpen && (
+          <div className="sld-dropdown-menu sld-dropdown-menu--right" role="menu">
+            <button
+              type="button"
+              role="menuitem"
+              className="sld-dropdown-item"
+              onClick={async () => {
+                setExportMenuOpen(false);
+                if (!svgRef.current) return;
+                try {
+                  await exportSldAsPng(svgRef.current, {
+                    projectName: stripRealDataTag(project.project.project_name),
+                    capacityLabel: totalGenerationLabel,
+                    lang,
+                    filenameBase: cleanName,
+                  });
+                  onNotify(
+                    tr(lang, "High-resolution SLD PNG downloaded.", "Diagram SLD PNG resolusi tinggi diunduh.", "高解像度SLD PNGを出力しました。"),
+                    "success",
+                  );
+                } catch {
+                  onNotify(
+                    tr(lang, "Failed to export PNG image.", "Gagal mengekspor gambar PNG.", "PNG出力に失敗しました。"),
+                    "error",
+                  );
+                }
+              }}
+            >
+              <span>{tr(lang, "Download SLD Diagram (High-Res PNG)", "Unduh Diagram SLD (PNG Resolusi Tinggi)", "SLD図面をダウンロード (高解像度PNG)")}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="sld-dropdown-item"
+              onClick={() => {
+                setExportMenuOpen(false);
+                if (!svgRef.current) return;
+                exportSldAsSvg(svgRef.current, {
+                  projectName: stripRealDataTag(project.project.project_name),
+                  capacityLabel: totalGenerationLabel,
+                  lang,
+                  filenameBase: cleanName,
+                });
+                onNotify(
+                  tr(lang, "Vector SLD SVG downloaded.", "Diagram SLD vektor SVG diunduh.", "ベクタSLD SVGを出力しました。"),
+                  "success",
+                );
+              }}
+            >
+              <span>{tr(lang, "Download SLD Diagram (Vector SVG)", "Unduh Diagram SLD (SVG Vektor)", "SLD図面をダウンロード (ベクタSVG)")}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="sld-dropdown-item"
+              onClick={() => {
+                setExportMenuOpen(false);
+                exportBoqAsCsv(network, previewMap, lang, cleanName);
+                onNotify(
+                  tr(lang, "Equipment & cable BoQ CSV downloaded.", "Jadwal BoQ CSV diunduh.", "機器・ケーブル仕様CSVを出力しました。"),
+                  "success",
+                );
+              }}
+            >
+              <span>{tr(lang, "Download Equipment & Cable BoQ (CSV)", "Unduh Jadwal Peralatan & Kabel / BoQ (CSV)", "機器・ケーブル仕様表 / BoQ (CSV)")}</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderDiagnosticsPill() {
+    const errors = validationResult?.validation.errors ?? [];
+    const warnings = validationResult?.validation.warnings ?? [];
+    const totalIssues = errors.length + warnings.length;
+    const pillClass =
+      errorCount > 0
+        ? "summary-status-btn is-error"
+        : warningCount > 0
+          ? "summary-status-btn"
+          : "chip chip-viable";
+
+    const pillLabel =
+      errorCount > 0 && warningCount > 0
+        ? tr(lang, `${errorCount} Errors | ${warningCount} Warnings`, `${errorCount} Galat | ${warningCount} Peringatan`, `${errorCount} エラー | ${warningCount} 警告`)
+        : errorCount > 0
+          ? tr(lang, `${errorCount} Errors`, `${errorCount} Galat`, `${errorCount} エラー`)
+          : warningCount > 0
+            ? tr(lang, `${warningCount} Warnings`, `${warningCount} Peringatan`, `${warningCount} 警告`)
+            : tr(lang, "0 Errors (Valid)", "0 Galat (Valid)", "0 エラー (正常)");
+
+    return (
+      <div className="sld-diagnostics-wrap">
+        <button
+          type="button"
+          className={pillClass}
+          style={{ minHeight: "34px", padding: "0.25rem 0.625rem", cursor: "pointer" }}
+          aria-expanded={diagnosticsOpen}
+          onClick={() => {
+            setDiagnosticsOpen((v) => !v);
+            setAddMenuOpen(false);
+            setTemplateMenuOpen(false);
+            setExportMenuOpen(false);
+          }}
+        >
+          {pillLabel}
+        </button>
+
+        {diagnosticsOpen && (
+          <div className="sld-diagnostics-popover" role="dialog" aria-label={tr(lang, "SLD Diagnostics", "Diagnostik SLD", "SLD診断")}>
+            <div className="sld-diagnostics-header">
+              <strong style={{ fontSize: "0.875rem", color: "var(--navytext)" }}>
+                {tr(lang, "Electrical Diagnostics", "Diagnostik Kelistrikan", "電気系統診断")}
+              </strong>
+              {totalIssues > 0 && onAutoSizeAll && (
+                <button
+                  type="button"
+                  className="sld-pill-btn is-primary"
+                  style={{ minHeight: "32px", padding: "0.25rem 0.625rem", fontSize: "0.75rem" }}
+                  onClick={() => {
+                    onAutoSizeAll();
+                    setDiagnosticsOpen(false);
+                  }}
+                >
+                  <IconZap size={13} />
+                  <span>{tr(lang, "Fix All to IEC Standard", "Perbaiki Semua Sesuai Standar IEC", "IEC規格で一括最適化")}</span>
+                </button>
+              )}
+            </div>
+
+            {totalIssues === 0 ? (
+              <p className="note" style={{ margin: 0, color: "var(--success)", fontWeight: 600 }}>
+                {tr(
+                  lang,
+                  "All transformers, cables, busbars, and protections meet IEC sizing limits.",
+                  "Seluruh transformator, kabel, busbar, dan proteksi memenuhi batas standar IEC.",
+                  "全ての変圧器・ケーブル・母線・保護装置がIEC規格を満たしています。",
+                )}
+              </p>
+            ) : (
+              <div>
+                {errors.length > 0 && (
+                  <div>
+                    <div className="sld-diagnostics-group-title" style={{ color: "var(--errtext)" }}>
+                      {tr(lang, "Critical (Blocks Simulation)", "Kritis (Memblokir Simulasi)", "重大 (計算不可)")}
+                    </div>
+                    {errors.map((err, idx) => (
+                      <div key={`diag-err-${idx}`} className="sld-diagnostics-row">
+                        <button
+                          type="button"
+                          className="sld-diagnostics-row-btn"
+                          onClick={() => focusIssueTarget(err.target_type, err.target_id)}
+                        >
+                          <div style={{ fontWeight: 600 }}>{err.target_id}</div>
+                          <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>{err.message}</div>
+                        </button>
+                        {onAutoSizeTarget && (
+                          <button
+                            type="button"
+                            className="sld-pill-btn is-primary"
+                            style={{ minHeight: "30px", padding: "0.2rem 0.55rem", fontSize: "0.75rem" }}
+                            onClick={() => {
+                              onAutoSizeTarget(err.target_id);
+                              setDiagnosticsOpen(false);
+                            }}
+                          >
+                            {tr(lang, "Fix", "Perbaiki", "修正")}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {warnings.length > 0 && (
+                  <div>
+                    <div className="sld-diagnostics-group-title" style={{ color: "var(--warntext)" }}>
+                      {tr(lang, "Design Margin Warnings", "Peringatan Margin Desain", "設計余裕の警告")}
+                    </div>
+                    {warnings.map((warn, idx) => (
+                      <div key={`diag-warn-${idx}`} className="sld-diagnostics-row">
+                        <button
+                          type="button"
+                          className="sld-diagnostics-row-btn"
+                          onClick={() => focusIssueTarget(warn.target_type, warn.target_id)}
+                        >
+                          <div style={{ fontWeight: 600 }}>{warn.target_id}</div>
+                          <div style={{ fontSize: "0.75rem", color: "var(--muted)" }}>{warn.message}</div>
+                        </button>
+                        {onAutoSizeTarget && (
+                          <button
+                            type="button"
+                            className="sld-pill-btn"
+                            style={{ minHeight: "30px", padding: "0.2rem 0.55rem", fontSize: "0.75rem" }}
+                            onClick={() => {
+                              onAutoSizeTarget(warn.target_id);
+                              setDiagnosticsOpen(false);
+                            }}
+                          >
+                            {tr(lang, "Fix", "Perbaiki", "修正")}
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderLoadingBar(
+    cx: number,
+    cy: number,
+    w: number,
+    h: number,
+    loadingPct: number,
+  ) {
+    const clamped = Math.max(0, Math.min(100, loadingPct));
+    const barW = w - 24;
+    const x = cx - w / 2 + 12;
+    const y = cy + h / 2 - 8;
+    const fill =
+      loadingPct > 100
+        ? "var(--errtext)"
+        : loadingPct >= 85
+          ? "var(--warntext)"
+          : "var(--success)";
+    return (
+      <g pointerEvents="none">
+        <rect x={x} y={y} width={barW} height={3.5} rx={1.75} fill="var(--border)" />
+        <rect
+          x={x}
+          y={y}
+          width={Math.max(clamped > 0 ? 4 : 0, (barW * clamped) / 100)}
+          height={3.5}
+          rx={1.75}
+          fill={fill}
+        />
+      </g>
+    );
+  }
+
   function renderStatusBadge(
     cx: number,
     cy: number,
@@ -1056,15 +1450,9 @@ export default function SldDetailCanvas({
           {network.cables.map((cable: CableFeederConfig, index: number) => {
             const srcPos = nodePositions[cable.source_id];
             const dstPos = nodePositions[cable.target_id];
-            if (!srcPos || !dstPos) return null;
+            const route = routedEdges[cable.id];
+            if (!srcPos || !dstPos || !route) return null;
 
-            const pMeta = parallelGroupMeta.get(cable.id) ?? { index: 0, total: 1 };
-            const route = computeOrthogonalEdgeRoute(
-              srcPos,
-              dstPos,
-              pMeta.index,
-              pMeta.total,
-            );
             const pathD = pointsToSvgPath(route.points);
             const isSelected = selection?.kind === "cable" && selection.id === cable.id;
             const preview = previewMap.cables[cable.id];
@@ -1082,9 +1470,17 @@ export default function SldDetailCanvas({
                     : "var(--series-bess)";
 
             const codeLabel = `C${index + 1}`;
-            const vdropLabel = preview ? `${preview.voltageDropPct.toFixed(1)}%` : "";
-            const pillText = vdropLabel ? `${codeLabel} ${vdropLabel}` : codeLabel;
-            const pillW = pillText.length * 6.5 + 16;
+            const vdropLabel = preview ? `${preview.voltageDropPct.toFixed(1)}%` : "0.0%";
+            const peakALabel = preview ? `${Math.round(preview.peakCurrentA)} A` : "0 A";
+            const specLabel = `${cable.parallel_runs}x ${cable.cross_section_mm2} mm2`;
+            const fullSpecText = `${codeLabel}: ${specLabel} · dV ${vdropLabel} · ${peakALabel}`;
+            const pillText =
+              labelDensity === "detailed"
+                ? `${codeLabel} · ${specLabel} · dV ${vdropLabel} · ${peakALabel}`
+                : status === "ok"
+                  ? codeLabel
+                  : `${codeLabel} !`;
+            const pillW = Math.max(34, pillText.length * 6.3 + 14);
 
             return (
               <g
@@ -1092,7 +1488,7 @@ export default function SldDetailCanvas({
                 className={`sld-cable-edge ${isSelected ? "is-selected" : ""}`}
                 role="button"
                 tabIndex={0}
-                aria-label={`${codeLabel}: ${cable.name}`}
+                aria-label={fullSpecText}
                 onPointerDown={(ev) => ev.stopPropagation()}
                 onClick={(ev) => {
                   ev.stopPropagation();
@@ -1105,6 +1501,7 @@ export default function SldDetailCanvas({
                   }
                 }}
               >
+                <title>{`${cable.name} | ${fullSpecText}`}</title>
                 <path
                   d={pathD}
                   fill="none"
@@ -1274,6 +1671,7 @@ export default function SldDetailCanvas({
                     ? tr(lang, "Main Bus Outgoing", "Bus Keluaran Utama", "主出力母線")
                     : `${panel.incomer_breaker?.breaker_type ?? "Breaker"} ${panel.incomer_breaker?.trip_at ?? "-"} AT`}
                 </text>
+                {renderLoadingBar(pos.cx, pos.cy, pos.w, pos.h, previewMap.panelLoadingPct[panel.id] ?? 0)}
                 {renderStatusBadge(pos.cx, pos.cy, pos.w, pos.h, status)}
                 {renderPorts(panel.id, pos)}
               </g>
@@ -1355,6 +1753,7 @@ export default function SldDetailCanvas({
                 <text x={pos.cx - pos.w / 2 + 38} y={pos.cy + 24} className="sld-node-sub">
                   {`${trafo.vector_group ?? "Dyn11"} | ${trafo.cooling ?? "ONAN"}`}
                 </text>
+                {renderLoadingBar(pos.cx, pos.cy, pos.w, pos.h, preview?.loadingPct ?? 0)}
                 {renderStatusBadge(pos.cx, pos.cy, pos.w, pos.h, status, loadBadge)}
                 {renderPorts(trafo.id, pos)}
               </g>
@@ -1434,7 +1833,11 @@ export default function SldDetailCanvas({
                   {sourceSubtitle(unit, project, lang)}
                 </text>
                 <text x={pos.cx - pos.w / 2 + 14} y={pos.cy + 27} className="sld-node-sub">
-                  {`${unit.kind.toUpperCase()} | ${tr(lang, "Drag to move", "Geser untuk pindah", "ドラッグで移動")}`}
+                  {`${unit.kind.toUpperCase()} | ${
+                    active
+                      ? tr(lang, "Active", "Aktif", "有効")
+                      : tr(lang, "Inactive", "Nonaktif", "無効")
+                  }`}
                 </text>
                 {status !== "ok" && renderStatusBadge(pos.cx, pos.cy, pos.w, pos.h, status)}
                 {renderPorts(unit.id, pos)}
@@ -1458,51 +1861,47 @@ export default function SldDetailCanvas({
           "全画面SLDエディタ",
         )}
       >
-        {/* Floating Top Bar (Frosted Glass) */}
-        <header className="sld-floating-topbar" ref={toolbarRef}>
+        {/* Header Bar Tipis Permanen di Atas (52px) - Tidak Menutupi Kanvas */}
+        <header className="sld-fullscreen-topbar" ref={toolbarRef}>
           <div className="sld-floating-meta">
             <span className="sld-floating-title">
               {stripRealDataTag(project.project.project_name)}
             </span>
             <span className="sld-floating-stat">{totalGenerationLabel}</span>
-            {errorCount > 0 ? (
-              <button
-                type="button"
-                className="summary-status-btn is-error"
-                style={{ minHeight: "36px", padding: "0.25rem 0.625rem" }}
-                onClick={onFocusFirstIssue}
-              >
-                {tr(lang, `${errorCount} Errors`, `${errorCount} Galat`, `${errorCount} エラー`)}
-              </button>
-            ) : warningCount > 0 ? (
-              <button
-                type="button"
-                className="summary-status-btn"
-                style={{ minHeight: "36px", padding: "0.25rem 0.625rem" }}
-                onClick={onFocusFirstIssue}
-              >
-                {tr(lang, `${warningCount} Warnings`, `${warningCount} Peringatan`, `${warningCount} 警告`)}
-              </button>
-            ) : (
-              <span className="chip chip-viable">
-                {tr(lang, "Valid SLD", "SLD Valid", "SLD正常")}
-              </span>
-            )}
+            {renderDiagnosticsPill()}
           </div>
 
           <div className="sld-toolbar-cluster">
             {renderToolSegmented()}
             {renderAddComponentDropdown()}
+            {renderUndoRedoButtons()}
           </div>
 
           <div className="sld-toolbar-cluster">
+            {onAutoSizeAll && (
+              <button
+                type="button"
+                className="sld-pill-btn"
+                onClick={onAutoSizeAll}
+                title={tr(
+                  lang,
+                  "Auto-size transformers, cables, and switchgear to IEC standard",
+                  "Sesuaikan ukuran trafo, kabel, dan panel otomatis sesuai standar IEC",
+                  "IEC規格に基づき機器サイズを自動最適化",
+                )}
+              >
+                <IconZap size={14} />
+                <span>{tr(lang, "Auto-Size IEC", "Sesuaikan Ukuran Otomatis", "自動サイズ")}</span>
+              </button>
+            )}
             <button type="button" className="sld-pill-btn" onClick={handleAutoLayout}>
               <IconLayoutGrid size={14} />
-              <span>{tr(lang, "Auto Layout", "Rapikan Otomatis", "自動整列")}</span>
+              <span>{tr(lang, "Auto Layout", "Rapikan", "整列")}</span>
             </button>
             {renderTemplateDropdown()}
+            {renderExportDropdown()}
             <button type="button" className="sld-pill-btn" onClick={onOpenBoq}>
-              {tr(lang, "BoQ Schedule", "Jadwal BoQ", "BoQ一覧")}
+              {tr(lang, "BoQ", "BoQ", "BoQ")}
             </button>
             <button
               type="button"
@@ -1510,47 +1909,52 @@ export default function SldDetailCanvas({
               onClick={onToggleFullscreen}
             >
               <IconMinimize size={14} />
-              <span>{tr(lang, "Done (Esc)", "Selesai / Keluar (Esc)", "終了 (Esc)")}</span>
+              <span>{tr(lang, "Exit (Esc)", "Keluar (Esc)", "終了 (Esc)")}</span>
             </button>
           </div>
         </header>
 
-        {/* Kanvas 100vw x 100vh */}
-        {stageElement}
+        {/* Area Kanvas Utama (flex: 1) */}
+        <div className="sld-fullscreen-main">
+          {stageElement}
 
-        {/* Floating Bottom Zoom Pill */}
-        {renderZoomPill("sld-floating-zoom")}
+          {/* Floating Bottom Zoom Pill */}
+          {renderZoomPill("sld-floating-zoom")}
 
-        {/* Tombol Buka Inspector ketika panel kanan ditutup */}
-        {!inspectorOpen && (
-          <button
-            type="button"
-            className="sld-pill-btn sld-inspector-toggle-handle"
-            onClick={onToggleInspector}
-            aria-label={tr(lang, "Open inspector panel", "Buka panel inspector", "インスペクタを開く")}
+          {/* Floating Label Density Toggle */}
+          {renderLabelDensityToggle("sld-floating-density")}
+
+          {/* Tombol Buka Inspector ketika panel kanan ditutup */}
+          {!inspectorOpen && (
+            <button
+              type="button"
+              className="sld-pill-btn sld-inspector-toggle-handle"
+              onClick={onToggleInspector}
+              aria-label={tr(lang, "Open inspector panel", "Buka panel inspector", "インスペクタを開く")}
+            >
+              <IconChevronLeft size={15} />
+              <IconPanelRight size={15} />
+              <span>{tr(lang, "Open Panel", "Buka Panel", "パネルを開く")}</span>
+            </button>
+          )}
+
+          {/* Collapsible Floating Slide-Over Inspector */}
+          <aside
+            className={`sld-floating-inspector ${inspectorOpen ? "" : "is-collapsed"}`}
+            aria-hidden={!inspectorOpen}
           >
-            <IconChevronLeft size={15} />
-            <IconPanelRight size={15} />
-            <span>{tr(lang, "Open Panel", "Buka Panel", "パネルを開く")}</span>
-          </button>
-        )}
-
-        {/* Collapsible Floating Slide-Over Inspector */}
-        <aside
-          className={`sld-floating-inspector ${inspectorOpen ? "" : "is-collapsed"}`}
-          aria-hidden={!inspectorOpen}
-        >
-          <button
-            type="button"
-            className="sld-pill-btn sld-inspector-collapse-btn"
-            onClick={onToggleInspector}
-            aria-label={tr(lang, "Close inspector panel", "Tutup panel inspector", "インスペクタを閉じる")}
-            title={tr(lang, "Close Panel", "Tutup Panel", "パネルを閉じる")}
-          >
-            <IconChevronRight size={15} />
-          </button>
-          <div className="sld-floating-inspector-scroll">{inspectorSlot}</div>
-        </aside>
+            <button
+              type="button"
+              className="sld-pill-btn sld-inspector-collapse-btn"
+              onClick={onToggleInspector}
+              aria-label={tr(lang, "Close inspector panel", "Tutup panel inspector", "インスペクタを閉じる")}
+              title={tr(lang, "Close Panel", "Tutup Panel", "パネルを閉じる")}
+            >
+              <IconChevronRight size={15} />
+            </button>
+            <div className="sld-floating-inspector-scroll">{inspectorSlot}</div>
+          </aside>
+        </div>
       </div>
     );
   }
@@ -1569,17 +1973,25 @@ export default function SldDetailCanvas({
         <div className="sld-toolbar-cluster">
           {renderToolSegmented()}
           {renderAddComponentDropdown()}
+          {renderUndoRedoButtons()}
         </div>
 
         <div className="sld-toolbar-cluster">
+          {onAutoSizeAll && (
+            <button type="button" className="sld-pill-btn" onClick={onAutoSizeAll}>
+              <IconZap size={14} />
+              <span>{tr(lang, "Auto-Size IEC", "Sesuaikan Ukuran Otomatis", "自動サイズ")}</span>
+            </button>
+          )}
           <button type="button" className="sld-pill-btn" onClick={handleAutoLayout}>
             <IconLayoutGrid size={14} />
-            <span>{tr(lang, "Auto Layout", "Rapikan Otomatis", "自動整列")}</span>
+            <span>{tr(lang, "Auto Layout", "Rapikan", "整列")}</span>
           </button>
           {renderTemplateDropdown()}
+          {renderExportDropdown()}
           <button
             type="button"
-            className="sld-pill-btn"
+            className="sld-pill-btn is-primary"
             onClick={onToggleFullscreen}
             title={tr(lang, "Fullscreen Editor (F)", "Edit Layar Penuh (F)", "全画面編集 (F)")}
           >
@@ -1593,6 +2005,7 @@ export default function SldDetailCanvas({
 
       <div className="sld-normal-footer">
         {renderZoomPill()}
+        {renderLabelDensityToggle()}
         <div className="sld-legend-bar">
           <span className="sld-legend-item">
             <i className="sld-swatch" style={{ background: "var(--accent)" }} />

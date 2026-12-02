@@ -908,3 +908,97 @@ def test_electrical_capex_and_om_integrated_into_finance_and_zero_in_simple_mode
         )
         assert r_sld["lcoe_breakdown"]["capex_electrical"] > 0.0
         assert r_simple["lcoe_breakdown"]["capex_electrical"] == 0.0
+
+
+def test_auto_size_iec_small_medium_large_scales() -> None:
+    from app.hybrid.electrical_catalog import build_lv_simple_preset
+    from app.hybrid.electrical_network import auto_size_electrical_network
+
+    # 1. Proyek kecil: 300 kW PV + 200 kW BESS -> LV 400 V, 0 errors
+    small_peaks = {"pv": 300.0, "bess": 200.0, "biomass": 0.0, "diesel": 0.0, "load": 350.0}
+    small_net = auto_size_electrical_network(build_lv_simple_preset(), component_peak_kw=small_peaks)
+    small_pv = next(s for s in small_net["source_nodes"] if s["kind"] == "pv")
+    small_bess = next(s for s in small_net["source_nodes"] if s["kind"] == "bess")
+    assert small_pv["voltage_v"] == 400.0
+    assert small_pv["rated_kw"] == 300.0
+    assert small_bess["rated_kw"] == 200.0
+    res_small = evaluate_electrical_network(small_net, component_peak_kw=small_peaks)
+    assert res_small["summary"]["validation"]["valid"] is True
+    assert len(res_small["summary"]["validation"]["errors"]) == 0
+    for c in res_small["summary"]["cables"]:
+        assert c["peak_voltage_drop_pct"] <= 2.5
+
+    # 2. Proyek menengah: 2 MW PV + 1 MW BESS -> LV 630 V / 800 V, 0 errors
+    med_peaks = {"pv": 2000.0, "bess": 1000.0, "biomass": 0.0, "diesel": 0.0, "load": 2500.0}
+    med_net = auto_size_electrical_network(build_hybrid_20kv_full_preset(), component_peak_kw=med_peaks)
+    med_pv = next(s for s in med_net["source_nodes"] if s["kind"] == "pv")
+    assert med_pv["voltage_v"] in (630.0, 800.0)
+    res_med = evaluate_electrical_network(med_net, component_peak_kw=med_peaks)
+    assert res_med["summary"]["validation"]["valid"] is True
+    assert len(res_med["summary"]["validation"]["errors"]) == 0
+    for tr in res_med["summary"]["transformers"]:
+        assert tr["peak_loading_pct"] <= 80.0
+
+    # 3. Proyek besar 15 MW: 4 MW PV + 2 MW BESS + 10 MW Biomass -> Biomass MV, trafo <= 80%, dV <= 2.5%, 0 errors
+    large_peaks = {"pv": 4000.0, "bess": 2000.0, "biomass": 10000.0, "diesel": 500.0, "load": 15000.0}
+    large_net = auto_size_electrical_network(build_hybrid_20kv_full_preset(), component_peak_kw=large_peaks)
+    large_pv = next(s for s in large_net["source_nodes"] if s["kind"] == "pv")
+    large_bio = next(s for s in large_net["source_nodes"] if s["kind"] == "biomass")
+    assert large_pv["voltage_v"] == 800.0
+    assert large_pv["rated_kw"] == 4000.0
+    assert large_bio["voltage_v"] in (6300.0, 11000.0, 20000.0)
+    assert large_bio["rated_kw"] == 10000.0
+
+    res_large = evaluate_electrical_network(large_net, component_peak_kw=large_peaks)
+    assert res_large["summary"]["validation"]["valid"] is True
+    assert len(res_large["summary"]["validation"]["errors"]) == 0
+    for tr in res_large["summary"]["transformers"]:
+        assert tr["peak_loading_pct"] <= 80.0
+    for c in res_large["summary"]["cables"]:
+        assert c["ampacity_utilization_pct"] <= 80.05  # <= 1/1.25 = 80%
+        assert c["peak_voltage_drop_pct"] <= 2.5
+
+
+def test_electrical_auto_size_and_presets_endpoints() -> None:
+    client = TestClient(app)
+
+    # GET presets dengan parameter kapasitas 15 MW langsung menghasilkan 0 errors
+    resp_presets = client.get(
+        "/v1/hybrid/electrical/presets",
+        params={"pv_kw": 4000, "bess_kw": 2000, "biomass_kw": 10000, "load_kw": 15000},
+    )
+    assert resp_presets.status_code == 200
+    presets = resp_presets.json()["presets"]
+    assert len(presets) == 2
+
+    # POST auto-size untuk 1 komponen spesifik (target_id)
+    net_15mw = presets[0]
+    net_broken = {
+        **net_15mw,
+        "cables": [
+            {**c, "cross_section_mm2": 16.0, "parallel_runs": 1} if c["id"] == "cbl-pv-lv1" else c
+            for c in net_15mw["cables"]
+        ],
+    }
+    resp_val = client.post(
+        "/v1/hybrid/electrical/validate",
+        json={
+            "electrical_network": net_broken,
+            "component_peak_kw": {"pv": 4000, "bess": 2000, "biomass": 10000, "load": 15000},
+        },
+    )
+    assert resp_val.status_code == 200
+    assert resp_val.json()["validation"]["valid"] is False
+
+    resp_fix = client.post(
+        "/v1/hybrid/electrical/auto-size",
+        json={
+            "electrical_network": net_broken,
+            "component_peak_kw": {"pv": 4000, "bess": 2000, "biomass": 10000, "load": 15000},
+            "target_id": "cbl-pv-lv1",
+        },
+    )
+    assert resp_fix.status_code == 200
+    fix_data = resp_fix.json()
+    assert fix_data["validation"]["valid"] is True
+    assert len(fix_data["validation"]["errors"]) == 0

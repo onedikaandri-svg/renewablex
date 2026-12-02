@@ -1075,3 +1075,372 @@ def evaluate_electrical_network(
             "equipment_schedule": _build_equipment_schedule(panels, transformers, valid_cables),
         },
     }
+
+
+STANDARD_TRAFO_KVA: tuple[float, ...] = (
+    100.0, 160.0, 250.0, 400.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0,
+    2000.0, 2500.0, 3150.0, 4000.0, 5000.0, 6300.0, 8000.0, 10000.0,
+    12500.0, 16000.0, 20000.0, 25000.0,
+)
+AUTO_SIZE_CABLE_MM2: tuple[float, ...] = (
+    25.0, 35.0, 50.0, 70.0, 95.0, 120.0, 150.0, 185.0, 240.0, 300.0, 400.0,
+)
+STANDARD_BUSBAR_A: tuple[float, ...] = (
+    400.0, 630.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0, 2500.0, 3200.0,
+    4000.0, 5000.0, 6300.0,
+)
+STANDARD_CT_PRIMARY_A: tuple[float, ...] = (
+    100.0, 200.0, 400.0, 600.0, 800.0, 1000.0, 1250.0, 1600.0, 2000.0,
+    2500.0, 3000.0, 4000.0, 5000.0, 6000.0,
+)
+
+
+def _pick_standard_at_least(
+    target_val: float,
+    series: tuple[float, ...],
+    fallback_step: float = 500.0,
+) -> float:
+    for val in series:
+        if val >= target_val:
+            return val
+    return float(math.ceil(target_val / fallback_step) * fallback_step)
+
+
+def _sync_source_node_capacities(
+    net: dict[str, Any],
+    component_peak_kw: dict[str, float] | None,
+) -> None:
+    if not component_peak_kw:
+        return
+    source_nodes = net.get("source_nodes") or []
+    by_kind: dict[str, list[dict[str, Any]]] = {}
+    for sn in source_nodes:
+        by_kind.setdefault(str(sn.get("kind", "")), []).append(sn)
+
+    for kind, units in by_kind.items():
+        if kind not in component_peak_kw:
+            continue
+        target_kw = max(0.0, float(component_peak_kw[kind]))
+        if len(units) == 1:
+            units[0]["rated_kw"] = round(target_kw, 2)
+        elif len(units) > 1:
+            current_sum = sum(max(0.0, float(u.get("rated_kw") or 0.0)) for u in units)
+            if current_sum > 0.0:
+                ratio = target_kw / current_sum
+                for u in units:
+                    u["rated_kw"] = round(max(0.0, float(u.get("rated_kw") or 0.0)) * ratio, 2)
+            else:
+                each = round(target_kw / len(units), 2)
+                for u in units:
+                    u["rated_kw"] = each
+
+
+def _determine_lv_voltage_v(total_lv_kw: float) -> float:
+    if total_lv_kw <= 500.0:
+        return 400.0
+    if total_lv_kw <= 2500.0:
+        return 630.0
+    return 800.0
+
+
+def _trace_peak_flows(
+    net: dict[str, Any],
+    component_peak_kw: dict[str, float] | None,
+) -> tuple[dict[str, float], dict[str, float], dict[str, float]]:
+    """Menghitung aliran daya puncak (kW) pada setiap kabel, trafo, dan panel."""
+    panels = {str(p["id"]): p for p in net.get("panels", [])}
+    transformers = {str(t["id"]): t for t in net.get("transformers", [])}
+    source_nodes = {str(s["id"]): s for s in net.get("source_nodes", [])}
+    cables_list = list(net.get("cables", []))
+    main_id = str(net.get("main_outgoing_node_id", ""))
+    comp_map: dict[str, str] = net.get("component_node_map") or {}
+    known_nodes = set(panels.keys()) | set(transformers.keys()) | set(source_nodes.keys()) | {
+        str(v) for v in comp_map.values()
+    }
+
+    peaks = component_peak_kw or {}
+    units_by_kind: dict[str, list[dict[str, Any]]] = {}
+    for sn in net.get("source_nodes", []):
+        units_by_kind.setdefault(str(sn["kind"]), []).append(sn)
+
+    cable_flows: dict[str, float] = {str(c["id"]): 0.0 for c in cables_list}
+    trafo_flows: dict[str, float] = {tid: 0.0 for tid in transformers}
+    panel_flows: dict[str, float] = {pid: 0.0 for pid in panels}
+
+    if main_id not in panels:
+        return cable_flows, trafo_flows, panel_flows
+
+    for comp_key, p_val in peaks.items():
+        p_kw = float(p_val)
+        if p_kw == 0.0 or comp_key in ("load", "grid"):
+            continue
+        units = units_by_kind.get(comp_key)
+        if units:
+            unit_shares = _compute_unit_weights(units)
+        elif not source_nodes or comp_key in comp_map:
+            unit_shares = [(str(comp_map.get(comp_key, comp_key)), 1.0)]
+        else:
+            continue
+
+        for start_node, frac in unit_shares:
+            if start_node not in known_nodes:
+                continue
+            path = _find_path_to_target(start_node, main_id, cables_list)
+            if path is None:
+                continue
+            unit_kw = p_kw * frac
+            if start_node in panels:
+                panel_flows[start_node] += unit_kw
+            for c, next_node, sign in path:
+                cid = str(c["id"])
+                cable_flows[cid] += sign * unit_kw
+                if next_node in transformers:
+                    trafo_flows[next_node] += unit_kw
+                elif next_node in panels:
+                    panel_flows[next_node] += unit_kw
+
+    for sink_kind in ("load", "grid"):
+        sink_units = [u for u in units_by_kind.get(sink_kind, []) if str(u["id"]) != main_id]
+        if not sink_units:
+            continue
+        if sink_kind in peaks and float(peaks[sink_kind]) != 0.0:
+            sink_kw = float(peaks[sink_kind])
+        elif sink_kind == "load" and panel_flows[main_id] != 0.0:
+            sink_kw = panel_flows[main_id]
+        else:
+            continue
+
+        for sink_id, frac in _compute_unit_weights(sink_units):
+            path_out = _find_path_to_target(main_id, sink_id, cables_list)
+            if path_out is None:
+                rev_path = _find_path_to_target(sink_id, main_id, cables_list)
+                if rev_path is not None:
+                    path_out = [(c, nxt, -sign) for c, nxt, sign in rev_path]
+            if path_out is None:
+                continue
+            unit_sink_kw = sink_kw * frac
+            for c, next_node, sign in path_out:
+                cid = str(c["id"])
+                cable_flows[cid] += sign * unit_sink_kw
+                if next_node in transformers and next_node != main_id:
+                    trafo_flows[next_node] += unit_sink_kw
+                elif next_node in panels and next_node != main_id:
+                    panel_flows[next_node] += unit_sink_kw
+
+    return cable_flows, trafo_flows, panel_flows
+
+
+def _size_single_cable_iec(
+    cable: dict[str, Any],
+    v_ll: float,
+    peak_kw: float,
+    adjacent_sc_ka: float,
+) -> None:
+    is_mv = v_ll > 1000.0
+    v_class = "12/20kV" if is_mv else "0.6/1kV"
+    cable["voltage_class"] = v_class
+    if is_mv and cable.get("insulation") == "XLPE/PVC":
+        cable["insulation"] = "N2XSY"
+    elif not is_mv and cable.get("insulation") == "N2XSY":
+        cable["insulation"] = "XLPE/PVC"
+
+    conductor = str(cable.get("conductor", "Cu"))
+    pf = float(cable.get("power_factor", DEFAULT_POWER_FACTOR))
+    derating = float(cable.get("derating_factor", 0.85))
+    length_km = float(cable.get("length_m", 0.0)) / 1000.0
+    i_peak = (abs(peak_kw) * 1000.0) / (SQRT3 * max(v_ll, 1.0) * pf)
+    sin_phi = math.sqrt(max(1.0 - pf * pf, 0.0))
+
+    chosen_mm2 = float(cable.get("cross_section_mm2", 95.0 if is_mv else 185.0))
+    chosen_runs = int(cable.get("parallel_runs", 1))
+
+    if i_peak <= 0.0:
+        chosen_mm2 = 50.0 if is_mv else 35.0
+        chosen_runs = 1
+    else:
+        found = False
+        for runs in range(1, 21):
+            for mm2 in AUTO_SIZE_CABLE_MM2:
+                spec = resolve_cable_spec(conductor, v_class, mm2)
+                if spec is None:
+                    continue
+                eff_amp = runs * spec.base_ampacity_a * derating
+                if eff_amp < 1.25 * i_peak:
+                    continue
+                r_eff = (spec.r_ohm_per_km * length_km) / runs
+                x_eff = (spec.x_ohm_per_km * length_km) / runs
+                vdrop_pct = ((SQRT3 * i_peak * (r_eff * pf + x_eff * sin_phi)) / v_ll) * 100.0
+                if vdrop_pct <= 2.5:
+                    chosen_mm2 = mm2
+                    chosen_runs = runs
+                    found = True
+                    break
+            if found:
+                break
+        if not found:
+            chosen_mm2 = 400.0
+            chosen_runs = 20
+
+    cable["cross_section_mm2"] = chosen_mm2
+    cable["parallel_runs"] = chosen_runs
+
+    prot = cable.get("protection")
+    if isinstance(prot, dict):
+        trip_at = _pick_standard_at_least(max(100.0, 1.15 * i_peak), STANDARD_BUSBAR_A, 500.0)
+        frame_af = _pick_standard_at_least(trip_at, STANDARD_BUSBAR_A, 500.0)
+        ct_pri = _pick_standard_at_least(max(100.0, 1.25 * i_peak), STANDARD_CT_PRIMARY_A, 500.0)
+        prot["trip_at"] = trip_at
+        prot["frame_af"] = frame_af
+        prot["ct_primary_a"] = ct_pri
+        if adjacent_sc_ka > 0.0:
+            prot["icu_ka"] = max(float(prot.get("icu_ka", 25.0)), adjacent_sc_ka)
+
+
+def auto_size_electrical_network(
+    network_cfg: Any,
+    component_peak_kw: dict[str, float] | None = None,
+    target_id: str | None = None,
+) -> dict[str, Any]:
+    """Menyesuaikan tegangan, rating trafo, kabel, busbar, dan proteksi sesuai standar IEC."""
+    import copy
+
+    net = copy.deepcopy(_as_dict(network_cfg))
+    _sync_source_node_capacities(net, component_peak_kw)
+
+    panels: dict[str, dict[str, Any]] = {str(p["id"]): p for p in net.get("panels", [])}
+    transformers: dict[str, dict[str, Any]] = {str(t["id"]): t for t in net.get("transformers", [])}
+    source_nodes: dict[str, dict[str, Any]] = {str(s["id"]): s for s in net.get("source_nodes", [])}
+    cables_list: list[dict[str, Any]] = net.get("cables", [])
+
+    peaks = component_peak_kw or {}
+
+    # 1. Penyesuaian level tegangan realistis saat auto-size penuh
+    if target_id is None:
+        pv_kw = float(peaks.get("pv", 0.0))
+        bess_kw = float(peaks.get("bess", 0.0))
+        has_mv_system = any(
+            float(p.get("voltage_v", 0.0)) >= 1000.0 for p in panels.values()
+        ) or any(
+            float(t.get("secondary_voltage_v", 0.0)) >= 1000.0 for t in transformers.values()
+        )
+        lv_v = _determine_lv_voltage_v(pv_kw + bess_kw)
+
+        for sn in source_nodes.values():
+            kind = str(sn.get("kind", ""))
+            if kind in ("pv", "bess"):
+                sn["voltage_v"] = lv_v
+            elif kind in ("biomass", "diesel"):
+                unit_kw = float(sn.get("rated_kw") or peaks.get(kind, 0.0))
+                conn_cables = [
+                    c for c in cables_list
+                    if str(c["source_id"]) == str(sn["id"]) or str(c["target_id"]) == str(sn["id"])
+                ]
+                connected_to_trafo = any(
+                    str(c["source_id"]) in transformers or str(c["target_id"]) in transformers
+                    for c in conn_cables
+                )
+                connected_to_mv = any(
+                    (str(c["source_id"]) in panels and float(panels[str(c["source_id"])]["voltage_v"]) >= 1000.0)
+                    or (str(c["target_id"]) in panels and float(panels[str(c["target_id"])]["voltage_v"]) >= 1000.0)
+                    for c in conn_cables
+                )
+                if unit_kw > 2500.0 and (connected_to_trafo or connected_to_mv or has_mv_system):
+                    mv_gen_v = 20000.0 if connected_to_mv else (11000.0 if unit_kw > 5000.0 else 6300.0)
+                    sn["voltage_v"] = mv_gen_v
+                    for c in conn_cables:
+                        other_id = str(c["target_id"]) if str(c["source_id"]) == str(sn["id"]) else str(c["source_id"])
+                        if other_id in transformers:
+                            transformers[other_id]["primary_voltage_v"] = mv_gen_v
+                elif connected_to_mv:
+                    sn["voltage_v"] = 20000.0
+                else:
+                    sn["voltage_v"] = 400.0
+
+        for p in panels.values():
+            if p.get("category") == "lv_panel":
+                p["voltage_v"] = lv_v
+            elif p.get("category") == "aux_panel":
+                p["voltage_v"] = 400.0
+
+        for sn in source_nodes.values():
+            if str(sn.get("kind", "")) in ("load", "grid"):
+                for c in cables_list:
+                    other_id = None
+                    if str(c["source_id"]) == str(sn["id"]):
+                        other_id = str(c["target_id"])
+                    elif str(c["target_id"]) == str(sn["id"]):
+                        other_id = str(c["source_id"])
+                    if other_id and other_id in panels:
+                        sn["voltage_v"] = float(panels[other_id]["voltage_v"])
+                        break
+
+        for tr in transformers.values():
+            role = str(tr.get("role", ""))
+            if role == "isolation":
+                tr["primary_voltage_v"] = lv_v
+                tr["secondary_voltage_v"] = lv_v
+            elif role == "auxiliary":
+                tr["primary_voltage_v"] = lv_v
+                tr["secondary_voltage_v"] = 400.0
+            elif role == "step_up":
+                # Cocokkan primary dengan panel/source yang terhubung ke primary
+                for c in cables_list:
+                    if str(c["target_id"]) == str(tr["id"]):
+                        src_id = str(c["source_id"])
+                        if src_id in panels:
+                            tr["primary_voltage_v"] = float(panels[src_id]["voltage_v"])
+                        elif src_id in source_nodes and source_nodes[src_id].get("voltage_v") is not None:
+                            tr["primary_voltage_v"] = float(source_nodes[src_id]["voltage_v"])
+                    elif str(c["source_id"]) == str(tr["id"]):
+                        dst_id = str(c["target_id"])
+                        if dst_id in panels:
+                            tr["secondary_voltage_v"] = float(panels[dst_id]["voltage_v"])
+
+    # 2. Hitung aliran daya puncak pada setiap elemen
+    cable_flows, trafo_flows, panel_flows = _trace_peak_flows(net, component_peak_kw)
+    panel_voltages = {pid: float(p["voltage_v"]) for pid, p in panels.items()}
+    source_voltages = {
+        sid: float(sn["voltage_v"])
+        for sid, sn in source_nodes.items()
+        if sn.get("voltage_v") is not None
+    }
+
+    # 3. Sizing Transformator (<= 80% loading -> rating >= 1.25 * S_peak)
+    for tid, tr in transformers.items():
+        if target_id is not None and tid != target_id:
+            continue
+        p_kw = abs(trafo_flows.get(tid, 0.0))
+        s_peak = p_kw / DEFAULT_POWER_FACTOR
+        if s_peak > 0.0:
+            tr["rating_kva"] = _pick_standard_at_least(1.25 * s_peak, STANDARD_TRAFO_KVA, 5000.0)
+
+    # 4. Sizing Panel, Busbar, Incomer Breaker, & CT
+    for pid, p in panels.items():
+        if target_id is not None and pid != target_id:
+            continue
+        v_panel = float(p["voltage_v"])
+        i_peak = (abs(panel_flows.get(pid, 0.0)) * 1000.0) / (SQRT3 * max(v_panel, 1.0) * DEFAULT_POWER_FACTOR)
+        sc_ka = float(p.get("short_circuit_ka", 25.0))
+        if i_peak > 0.0:
+            p["busbar_rating_a"] = _pick_standard_at_least(1.15 * i_peak, STANDARD_BUSBAR_A, 500.0)
+            p["ct_primary_a"] = _pick_standard_at_least(1.25 * i_peak, STANDARD_CT_PRIMARY_A, 500.0)
+            inc = p.get("incomer_breaker")
+            if isinstance(inc, dict):
+                trip_at = _pick_standard_at_least(1.15 * i_peak, STANDARD_BUSBAR_A, 500.0)
+                inc["trip_at"] = trip_at
+                inc["frame_af"] = _pick_standard_at_least(trip_at, STANDARD_BUSBAR_A, 500.0)
+                inc["icu_ka"] = max(float(inc.get("icu_ka", 25.0)), sc_ka)
+
+    # 5. Sizing Kabel Feeder (ampacity >= 1.25 * I_peak dan dV <= 2.5%)
+    for c in cables_list:
+        cid = str(c["id"])
+        if target_id is not None and cid != target_id:
+            continue
+        v_ll = _infer_edge_voltage_v(c, panels, transformers, panel_voltages, source_voltages)
+        adj_sc_ka = 0.0
+        for end_id in (str(c["source_id"]), str(c["target_id"])):
+            if end_id in panels:
+                adj_sc_ka = max(adj_sc_ka, float(panels[end_id].get("short_circuit_ka", 25.0)))
+        _size_single_cable_iec(c, v_ll, cable_flows.get(cid, 0.0), adj_sc_ka)
+
+    return net

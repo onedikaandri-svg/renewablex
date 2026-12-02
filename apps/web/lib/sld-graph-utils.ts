@@ -29,14 +29,14 @@ export type SldAddComponentKind =
   | "grid";
 
 export const SLD_GRID_SIZE = 20;
-export const SLD_NODE_W = 212;
-export const SLD_NODE_H = 82;
+export const SLD_NODE_W = 220;
+export const SLD_NODE_H = 88;
 
 export const SLD_SWIMLANES = [
-  { key: "mv", y: 20, h: 156, centerY: 100 },
-  { key: "trafo", y: 196, h: 156, centerY: 280 },
-  { key: "lv", y: 372, h: 156, centerY: 460 },
-  { key: "gen", y: 548, h: 156, centerY: 620 },
+  { key: "mv", y: 20, h: 140, centerY: 96 },
+  { key: "trafo", y: 280, h: 140, centerY: 356 },
+  { key: "lv", y: 540, h: 140, centerY: 616 },
+  { key: "gen", y: 800, h: 140, centerY: 876 },
 ] as const;
 
 export interface SldUnifiedNode {
@@ -110,14 +110,16 @@ function defaultSwimlaneCenterY(
   subKind: string,
   voltageV: number,
 ): number {
-  if (category === "transformer") return 280;
+  if (category === "transformer") return SLD_SWIMLANES[1].centerY;
   if (category === "panel") {
-    return subKind === "mv_switchgear" || voltageV >= 1000 ? 100 : 460;
+    return subKind === "mv_switchgear" || voltageV >= 1000
+      ? SLD_SWIMLANES[0].centerY
+      : SLD_SWIMLANES[2].centerY;
   }
   if (subKind === "load" || subKind === "grid") {
-    return voltageV >= 1000 ? 100 : 460;
+    return voltageV >= 1000 ? SLD_SWIMLANES[0].centerY : SLD_SWIMLANES[2].centerY;
   }
-  return 620;
+  return SLD_SWIMLANES[3].centerY;
 }
 
 export function ensureSourceNodes(
@@ -749,16 +751,16 @@ export function autoLayoutSldNetwork(
   const assignLane = (items: Array<{ id: string }>, laneY: number) => {
     items.forEach((item, idx) => {
       coords.set(item.id, {
-        x: snapToSldGrid(180 + idx * 260),
+        x: snapToSldGrid(180 + idx * 280),
         y: snapToSldGrid(laneY),
       });
     });
   };
 
-  assignLane(mvItems, 100);
-  assignLane(trafoItems, 280);
-  assignLane(lvItems, 460);
-  assignLane(genItems, 620);
+  assignLane(mvItems, SLD_SWIMLANES[0].centerY);
+  assignLane(trafoItems, SLD_SWIMLANES[1].centerY);
+  assignLane(lvItems, SLD_SWIMLANES[2].centerY);
+  assignLane(genItems, SLD_SWIMLANES[3].centerY);
 
   return {
     ...network,
@@ -782,6 +784,7 @@ export function computeOrthogonalEdgeRoute(
   dst: NodeBox,
   parallelIndex = 0,
   parallelTotal = 1,
+  corridorOffset = 0,
 ): { points: Array<[number, number]>; pill: [number, number] } {
   const offset =
     parallelTotal > 1 ? (parallelIndex - (parallelTotal - 1) / 2) * 18 : 0;
@@ -802,10 +805,10 @@ export function computeOrthogonalEdgeRoute(
           [x, sy],
           [tx, ey],
         ],
-        pill: [x, (sy + ey) / 2],
+        pill: [x, (sy + ey) / 2 + corridorOffset * 0.4],
       };
     }
-    const midY = (sy + ey) / 2;
+    const midY = (sy + ey) / 2 + corridorOffset;
     return {
       points: [
         [x, sy],
@@ -822,7 +825,7 @@ export function computeOrthogonalEdgeRoute(
     const goingRight = dx >= 0;
     // Jika berjauhan (> 320px), lewati koridor atas agar tidak menabrak kotak node tengah
     if (Math.abs(dx) > 320) {
-      const bypassY = src.cy - src.h / 2 - 26 - Math.abs(offset);
+      const bypassY = src.cy - src.h / 2 - 26 - Math.abs(offset) - Math.abs(corridorOffset);
       const sx = src.cx + offset * 0.5;
       const ex = dst.cx + offset * 0.5;
       return {
@@ -838,8 +841,8 @@ export function computeOrthogonalEdgeRoute(
 
     const sx = goingRight ? src.cx + src.w / 2 : src.cx - src.w / 2;
     const ex = goingRight ? dst.cx - dst.w / 2 : dst.cx + dst.w / 2;
-    const sy = src.cy + offset;
-    const ey = dst.cy + offset;
+    const sy = src.cy + offset + corridorOffset * 0.5;
+    const ey = dst.cy + offset + corridorOffset * 0.5;
     if (Math.abs(sy - ey) < 1) {
       return {
         points: [
@@ -865,7 +868,7 @@ export function computeOrthogonalEdgeRoute(
   const goingDown = dy > 0;
   const sy = goingDown ? src.cy + src.h / 2 : src.cy - src.h / 2;
   const ey = goingDown ? dst.cy - dst.h / 2 : dst.cy + dst.h / 2;
-  const midY = (sy + ey) / 2 + offset * 0.6;
+  const midY = (sy + ey) / 2 + offset * 0.6 + corridorOffset;
   const sx = src.cx + offset * 0.5;
   const ex = dst.cx + offset * 0.5;
 
@@ -877,5 +880,124 @@ export function computeOrthogonalEdgeRoute(
       [ex, ey],
     ],
     pill: [(sx + ex) / 2, midY],
+  };
+}
+
+/**
+ * Menghitung rute seluruh kabel dengan lane offset (18 px per jalur) pada lorong horizontal
+ * yang sama agar label dan garis tidak pernah saling menimpa.
+ */
+export function computeRoutedEdgeMap(
+  cables: CableFeederConfig[],
+  nodePositions: Record<string, NodeBox>,
+): Record<string, { points: Array<[number, number]>; pill: [number, number]; laneOffset: number }> {
+  const parallelGroups = new Map<string, string[]>();
+  for (const c of cables) {
+    const key =
+      c.source_id < c.target_id
+        ? `${c.source_id}::${c.target_id}`
+        : `${c.target_id}::${c.source_id}`;
+    const list = parallelGroups.get(key) ?? [];
+    list.push(c.id);
+    parallelGroups.set(key, list);
+  }
+  const parallelMeta = new Map<string, { index: number; total: number }>();
+  for (const list of parallelGroups.values()) {
+    list.forEach((id, idx) => parallelMeta.set(id, { index: idx, total: list.length }));
+  }
+
+  // Kelompokkan kabel berdasarkan pita koridor Y agar mendapat lane offset 18px
+  const corridorBuckets = new Map<number, string[]>();
+  for (const c of cables) {
+    const src = nodePositions[c.source_id];
+    const dst = nodePositions[c.target_id];
+    if (!src || !dst) continue;
+    const dx = dst.cx - src.cx;
+    const dy = dst.cy - src.cy;
+    if (Math.abs(dx) < 20 && Math.abs(src.cx - dst.cx) < 1) continue;
+    const approxMidY = Math.round(((src.cy + dst.cy) / 2) / 50) * 50;
+    const bucket = corridorBuckets.get(approxMidY) ?? [];
+    bucket.push(c.id);
+    corridorBuckets.set(approxMidY, bucket);
+  }
+
+  const laneOffsetByCable = new Map<string, number>();
+  for (const ids of corridorBuckets.values()) {
+    if (ids.length <= 1) continue;
+    ids.forEach((id, idx) => {
+      laneOffsetByCable.set(id, (idx - (ids.length - 1) / 2) * 18);
+    });
+  }
+
+  const result: Record<
+    string,
+    { points: Array<[number, number]>; pill: [number, number]; laneOffset: number }
+  > = {};
+  for (const c of cables) {
+    const src = nodePositions[c.source_id];
+    const dst = nodePositions[c.target_id];
+    if (!src || !dst) continue;
+    const pMeta = parallelMeta.get(c.id) ?? { index: 0, total: 1 };
+    const laneOffset = laneOffsetByCable.get(c.id) ?? 0;
+    const routed = computeOrthogonalEdgeRoute(
+      src,
+      dst,
+      pMeta.index,
+      pMeta.total,
+      laneOffset,
+    );
+    result[c.id] = { ...routed, laneOffset };
+  }
+  return result;
+}
+
+export interface SldHistoryState {
+  past: ElectricalNetworkConfig[];
+  present: ElectricalNetworkConfig;
+  future: ElectricalNetworkConfig[];
+}
+
+export const MAX_SLD_HISTORY = 30;
+
+export function createSldHistory(initial: ElectricalNetworkConfig): SldHistoryState {
+  return { past: [], present: initial, future: [] };
+}
+
+export function pushSldHistory(
+  state: SldHistoryState,
+  next: ElectricalNetworkConfig,
+  maxSteps = MAX_SLD_HISTORY,
+): SldHistoryState {
+  if (JSON.stringify(state.present) === JSON.stringify(next)) {
+    return state;
+  }
+  const nextPast = [...state.past, state.present];
+  if (nextPast.length > maxSteps) {
+    nextPast.splice(0, nextPast.length - maxSteps);
+  }
+  return {
+    past: nextPast,
+    present: next,
+    future: [],
+  };
+}
+
+export function undoSldHistory(state: SldHistoryState): SldHistoryState {
+  if (state.past.length === 0) return state;
+  const previous = state.past[state.past.length - 1];
+  return {
+    past: state.past.slice(0, -1),
+    present: previous,
+    future: [state.present, ...state.future],
+  };
+}
+
+export function redoSldHistory(state: SldHistoryState): SldHistoryState {
+  if (state.future.length === 0) return state;
+  const next = state.future[0];
+  return {
+    past: [...state.past, state.present],
+    present: next,
+    future: state.future.slice(1),
   };
 }

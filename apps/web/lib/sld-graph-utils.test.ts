@@ -6,16 +6,23 @@ import {
 import {
   SLD_GRID_SIZE,
   SLD_NODE_W,
+  SLD_SWIMLANES,
   addSldCable,
   addSldComponent,
   autoLayoutSldNetwork,
   computeOrthogonalEdgeRoute,
+  computeRoutedEdgeMap,
+  createSldHistory,
   deleteSldElement,
   duplicateSldNode,
   ensureSourceNodes,
   getAllSldNodes,
+  getNodePositionMap,
   moveSldNode,
+  pushSldHistory,
+  redoSldHistory,
   snapToSldGrid,
+  undoSldHistory,
 } from "./sld-graph-utils";
 
 describe("sld-graph-utils", () => {
@@ -164,5 +171,39 @@ describe("sld-graph-utils", () => {
     const hydrated = ensureSourceNodes(legacy);
     expect(hydrated.source_nodes?.length).toBeGreaterThanOrEqual(5);
     expect(hydrated.source_nodes?.some((s) => s.id === "pv")).toBe(true);
+  });
+
+  it("keeps >= 120px clear vertical gap between swimlanes and separates cable lanes", () => {
+    for (let i = 1; i < SLD_SWIMLANES.length; i++) {
+      const prevBottom = SLD_SWIMLANES[i - 1].y + SLD_SWIMLANES[i - 1].h;
+      expect(SLD_SWIMLANES[i].y - prevBottom).toBeGreaterThanOrEqual(120);
+    }
+
+    const laidOut = autoLayoutSldNetwork(DEFAULT_HYBRID_20KV_PRESET);
+    const posMap = getNodePositionMap(laidOut);
+    const routes = computeRoutedEdgeMap(laidOut.cables, posMap);
+    const offsets = Object.values(routes).map((r) => r.laneOffset);
+    // Pastikan ada kabel yang diberi laneOffset berbeda pada koridor yang sama
+    expect(new Set(offsets).size).toBeGreaterThan(1);
+  });
+
+  it("supports Undo/Redo history stack up to max steps", () => {
+    let hist = createSldHistory(EMPTY_SLD_NETWORK);
+    const step1 = addSldComponent(hist.present, "pv").network;
+    hist = pushSldHistory(hist, step1);
+    const step2 = addSldComponent(hist.present, "lv_panel").network;
+    hist = pushSldHistory(hist, step2);
+
+    expect(hist.past).toHaveLength(2);
+    expect(hist.present.panels).toHaveLength(1);
+
+    hist = undoSldHistory(hist);
+    expect(hist.present.panels).toHaveLength(0);
+    expect(hist.present.source_nodes).toHaveLength(1);
+    expect(hist.future).toHaveLength(1);
+
+    hist = redoSldHistory(hist);
+    expect(hist.present.panels).toHaveLength(1);
+    expect(hist.future).toHaveLength(0);
   });
 });

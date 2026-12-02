@@ -15,6 +15,7 @@ import numpy as np
 
 from app.api.hybrid_schemas import (
     HybridEMSValidateRequest,
+    HybridElectricalAutoSizeRequest,
     HybridElectricalValidateRequest,
     HybridExcelExportRequest,
     HybridLoadPreviewRequest,
@@ -44,7 +45,10 @@ from app.hybrid.electrical_catalog import (
     build_hybrid_20kv_full_preset,
     build_lv_simple_preset,
 )
-from app.hybrid.electrical_network import evaluate_electrical_network
+from app.hybrid.electrical_network import (
+    auto_size_electrical_network,
+    evaluate_electrical_network,
+)
 from app.hybrid.diesel import (
     DEFAULT_DIESEL_EMISSION_FACTOR_KG_PER_LITER,
     DEFAULT_DIESEL_FIXED_OM_IDR,
@@ -633,12 +637,32 @@ def validate_hybrid_ems_rules(req: HybridEMSValidateRequest) -> dict[str, Any]:
 
 
 @router.get("/electrical/presets")
-def get_electrical_presets() -> dict[str, Any]:
+def get_electrical_presets(
+    pv_kw: float | None = None,
+    bess_kw: float | None = None,
+    biomass_kw: float | None = None,
+    diesel_kw: float | None = None,
+    load_kw: float | None = None,
+) -> dict[str, Any]:
     """Mengembalikan preset arsitektur SLD multi-tegangan dan ukuran penampang kabel IEC."""
+    presets = [build_hybrid_20kv_full_preset(), build_lv_simple_preset()]
+    peaks: dict[str, float] = {}
+    if pv_kw is not None:
+        peaks["pv"] = pv_kw
+    if bess_kw is not None:
+        peaks["bess"] = bess_kw
+    if biomass_kw is not None:
+        peaks["biomass"] = biomass_kw
+    if diesel_kw is not None:
+        peaks["diesel"] = diesel_kw
+    if load_kw is not None:
+        peaks["load"] = load_kw
+    if peaks:
+        presets = [auto_size_electrical_network(p, component_peak_kw=peaks) for p in presets]
     return {
         "engine_version": ENGINE_VERSION,
         "contract_version": STAGE8B_CONTRACT_VERSION,
-        "presets": [build_hybrid_20kv_full_preset(), build_lv_simple_preset()],
+        "presets": presets,
         "cable_cross_sections_mm2": list(STANDARD_CROSS_SECTIONS_MM2),
     }
 
@@ -653,6 +677,26 @@ def validate_electrical_sld(req: HybridElectricalValidateRequest) -> dict[str, A
     return {
         "engine_version": ENGINE_VERSION,
         "contract_version": STAGE8B_CONTRACT_VERSION,
+        **res["summary"],
+    }
+
+
+@router.post("/electrical/auto-size")
+def auto_size_electrical_sld(req: HybridElectricalAutoSizeRequest) -> dict[str, Any]:
+    """Menyesuaikan ukuran jaringan SLD sesuai standar IEC dan mengembalikan hasil validasinya."""
+    sized = auto_size_electrical_network(
+        req.electrical_network,
+        component_peak_kw=req.component_peak_kw,
+        target_id=req.target_id,
+    )
+    res = evaluate_electrical_network(
+        sized,
+        component_peak_kw=req.component_peak_kw,
+    )
+    return {
+        "engine_version": ENGINE_VERSION,
+        "contract_version": STAGE8B_CONTRACT_VERSION,
+        "electrical_network": sized,
         **res["summary"],
     }
 

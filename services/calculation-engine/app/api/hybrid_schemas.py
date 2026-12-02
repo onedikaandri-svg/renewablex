@@ -169,6 +169,12 @@ class HybridElectricalValidateRequest(HybridStrictModel):
     component_peak_kw: dict[Literal["pv", "bess", "biomass", "diesel", "load", "grid"], float] | None = None
 
 
+class HybridElectricalAutoSizeRequest(HybridStrictModel):
+    electrical_network: ElectricalNetworkConfig
+    component_peak_kw: dict[Literal["pv", "bess", "biomass", "diesel", "load", "grid"], float] | None = None
+    target_id: str | None = Field(default=None, max_length=64)
+
+
 class HybridSimulationInput(HybridStrictModel):
     step_minutes: int = 60
     leap_day_policy: Literal["ignore_feb_29"] = "ignore_feb_29"

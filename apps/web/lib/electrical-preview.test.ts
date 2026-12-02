@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  autoSizeElectricalNetworkClient,
   buildEquipmentScheduleCsv,
   computeCablePreview,
   computeNetworkPreviewMap,
@@ -8,7 +9,9 @@ import {
   DEFAULT_LV_SIMPLE_PRESET,
   deriveTransformerLossesPreview,
   IEC_CABLE_CATALOG,
+  syncProjectCapacitiesToSld,
 } from "./electrical-preview";
+import { buildSampleProject } from "./hybrid-storage";
 import type { CableFeederConfig, ElectricalNetworkConfig, TransformerNodeConfig } from "./hybrid-types";
 
 describe("electrical-preview", () => {
@@ -148,5 +151,37 @@ describe("electrical-preview", () => {
     const map = computeNetworkPreviewMap(multiPvNet, { pv: 600 });
     expect(map.cables["cbl-pv1"]?.peakPowerKw).toBeCloseTo(400, 4);
     expect(map.cables["cbl-pv2"]?.peakPowerKw).toBeCloseTo(200, 4);
+  });
+
+  it("syncs project capacities and auto-sizes 15 MW hybrid project to 0 errors", () => {
+    const project = buildSampleProject();
+    project.components.pv.enabled = true;
+    project.components.pv.capacity_kwp = 4500;
+    project.components.pv.inverter_ac_kw = 4000;
+    project.components.bess.enabled = true;
+    project.components.bess.max_discharge_kw = 2000;
+    project.components.biomass.enabled = true;
+    project.components.biomass.rated_capacity_kw = 10000;
+    project.load_profile.peak_load_kw = 15000;
+
+    const synced = syncProjectCapacitiesToSld(DEFAULT_HYBRID_20KV_PRESET, project);
+    expect(synced.source_nodes?.find((s) => s.kind === "pv")?.rated_kw).toBe(4000);
+    expect(synced.source_nodes?.find((s) => s.kind === "biomass")?.rated_kw).toBe(10000);
+
+    const peaks = { pv: 4000, bess: 2000, biomass: 10000, diesel: 0, load: 15000 };
+    const sized = autoSizeElectricalNetworkClient(synced, peaks);
+    const preview = computeNetworkPreviewMap(sized, peaks);
+
+    expect(sized.source_nodes?.find((s) => s.kind === "pv")?.voltage_v).toBe(800);
+    expect(sized.source_nodes?.find((s) => s.kind === "biomass")?.voltage_v).toBe(11000);
+
+    for (const tr of Object.values(preview.transformers)) {
+      expect(tr.loadingPct).toBeLessThanOrEqual(80);
+      expect(tr.status).toBe("ok");
+    }
+    for (const c of Object.values(preview.cables)) {
+      expect(c.voltageDropPct).toBeLessThanOrEqual(2.5);
+      expect(c.status).toBe("ok");
+    }
   });
 });
