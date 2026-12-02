@@ -23,6 +23,7 @@ from app.hybrid.dispatch import (
     DispatchContext,
     create_dispatch_strategy,
 )
+from app.hybrid.electrical_network import evaluate_electrical_network
 from app.hybrid.load import LoadProfile
 from app.hybrid.pv_detailed import PVDetailedComponent, PVDetailedConfig
 from app.hybrid.time_grid import DAYS_PER_MONTH, TimeConfig
@@ -44,6 +45,8 @@ class SimulationConfig:
     dispatch: DispatchConfig | None = None
     biomass: BiomassConfig | None = None
     diesel: DieselConfig | None = None
+    topology_mode: str = "simple"
+    electrical_network: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -219,6 +222,7 @@ class SimulationResult:
     diesel_status: tuple[str, ...] = ()
     diesel_summary: DieselSummary | None = None
     final_diesel_state: dict[str, Any] | None = None
+    electrical_summary: dict[str, Any] | None = None
 
     def to_summary_dict(self) -> dict[str, Any]:
         """Mengembalikan ringkasan terstruktur siap serialisasi JSON."""
@@ -251,6 +255,8 @@ class SimulationResult:
             out["biomass_summary"] = asdict(self.biomass_summary)
         if self.diesel_summary is not None:
             out["diesel_summary"] = asdict(self.diesel_summary)
+        if self.electrical_summary is not None:
+            out["electrical_summary"] = self.electrical_summary
         if self.lifecycle_events:
             out["lifecycle_events"] = [asdict(ev) for ev in self.lifecycle_events]
         return out
@@ -283,6 +289,9 @@ def _compute_config_hash(config: SimulationConfig, weather: WeatherDataset, load
             payload["biomass"] = asdict(config.biomass)
         if config.diesel is not None:
             payload["diesel"] = asdict(config.diesel)
+        if config.topology_mode == "sld_detail" and config.electrical_network is not None:
+            payload["topology_mode"] = config.topology_mode
+            payload["electrical_network"] = config.electrical_network
 
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
@@ -701,6 +710,67 @@ def run_simulation(
             curtailment_kw[t] = curtail
             losses_kw[t] = pv_step.losses_kw + bio_losses + diesel_losses + served_parasitic
 
+    electrical_summary: dict[str, Any] | None = None
+    if config.topology_mode == "sld_detail" and config.electrical_network is not None:
+        component_hourly_kw: dict[str, np.ndarray] = {"pv": pv_generation_kw}
+        if bess_component is not None:
+            component_hourly_kw["bess"] = discharge_kw - charge_kw
+        if biomass_component is not None:
+            component_hourly_kw["biomass"] = biomass_generation_kw
+        if diesel_component is not None:
+            component_hourly_kw["diesel"] = diesel_generation_kw
+
+        elec_eval = evaluate_electrical_network(
+            config.electrical_network,
+            component_hourly_kw=component_hourly_kw,
+            step_hours=h,
+        )
+        electrical_summary = elec_eval["summary"]
+        val_info = electrical_summary["validation"]
+        if not val_info["valid"]:
+            first_err = val_info["errors"][0]
+            raise EngineError(
+                "invalid_electrical_network",
+                f"Validasi jaringan SLD gagal ({first_err['code']}): {first_err['message']}",
+            )
+
+        sld_loss_series = elec_eval["total_loss_kw_series"]
+        for t in range(n):
+            sld_loss_t = float(sld_loss_series[t])
+            if sld_loss_t <= 0.0:
+                continue
+            demand_t = float(load_kw[t])
+            total_gen_t = float(generation_kw[t])
+            dis_t = float(discharge_kw[t])
+            chg_t = float(charge_kw[t])
+            base_losses_t = float(losses_kw[t])
+
+            if dispatch_cfg.allow_grid_import:
+                g_import_t = max((demand_t + base_losses_t + sld_loss_t + chg_t) - (total_gen_t + dis_t), 0.0)
+            else:
+                g_import_t = float(grid_import_kw[t])
+
+            total_supply_t = total_gen_t + dis_t + g_import_t
+            avail_after_base = max(total_supply_t - base_losses_t, 0.0)
+            served_sld_t = min(avail_after_base, sld_loss_t)
+            remaining_for_load_t = max(avail_after_base - served_sld_t - chg_t, 0.0)
+            served_t = min(remaining_for_load_t, demand_t)
+            surplus_t = max(avail_after_base - served_sld_t - chg_t - served_t, 0.0)
+
+            if dispatch_cfg.allow_grid_export:
+                g_export_t = surplus_t
+                curtail_t = 0.0
+            else:
+                g_export_t = 0.0
+                curtail_t = surplus_t
+
+            grid_import_kw[t] = g_import_t
+            grid_export_kw[t] = g_export_t
+            served_load_kw[t] = served_t
+            unmet_load_kw[t] = max(demand_t - served_t, 0.0)
+            curtailment_kw[t] = curtail_t
+            losses_kw[t] = base_losses_t + served_sld_t
+
     balance = PowerBalanceSeries(
         load_kw=load_kw,
         pv_available_kw=pv_available,
@@ -855,4 +925,5 @@ def run_simulation(
         diesel_status=tuple(diesel_status_list),
         diesel_summary=diesel_summary,
         final_diesel_state=dict(diesel_state) if diesel_component is not None else None,
+        electrical_summary=electrical_summary,
     )

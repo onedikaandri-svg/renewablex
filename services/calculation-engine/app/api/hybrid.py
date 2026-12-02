@@ -15,6 +15,7 @@ import numpy as np
 
 from app.api.hybrid_schemas import (
     HybridEMSValidateRequest,
+    HybridElectricalValidateRequest,
     HybridExcelExportRequest,
     HybridLoadPreviewRequest,
     HybridLoadProfileInput,
@@ -38,6 +39,11 @@ from app.hybrid.ems import (
     get_ems_rule_presets,
     validate_custom_ems_rules,
 )
+from app.hybrid.electrical_catalog import (
+    STANDARD_CROSS_SECTIONS_MM2,
+    build_hybrid_20kv_full_preset,
+)
+from app.hybrid.electrical_network import evaluate_electrical_network
 from app.hybrid.diesel import (
     DEFAULT_DIESEL_EMISSION_FACTOR_KG_PER_LITER,
     DEFAULT_DIESEL_FIXED_OM_IDR,
@@ -323,6 +329,8 @@ def _build_simulation_response(
         "warnings": warnings,
         "warning_codes": warning_codes,
     }
+    if result.electrical_summary is not None:
+        out["electrical_summary"] = result.electrical_summary
 
     if req.output_options.include_daily:
         out["daily"] = [asdict(row) for row in result.daily]
@@ -394,6 +402,12 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
     sim_raw = req.simulation.model_dump(exclude_none=True)
     dispatch_config = _parse_dispatch_config(sim_raw)
 
+    if req.simulation.topology_mode == "sld_detail" and req.simulation.electrical_network is None:
+        raise EngineError(
+            "missing_electrical_network",
+            "electrical_network wajib diisi saat topology_mode adalah sld_detail.",
+        )
+
     sim_config = SimulationConfig(
         project_name=req.project.project_name,
         time_config=time_config,
@@ -403,6 +417,12 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
         dispatch=dispatch_config,
         biomass=biomass_config,
         diesel=diesel_config,
+        topology_mode=req.simulation.topology_mode,
+        electrical_network=(
+            req.simulation.electrical_network.model_dump()
+            if req.simulation.electrical_network is not None
+            else None
+        ),
     )
 
     fin_raw = req.finance.model_dump(exclude_none=True) if req.finance is not None else None
@@ -583,6 +603,31 @@ def validate_hybrid_ems_rules(req: HybridEMSValidateRequest) -> dict[str, Any]:
         "engine_version": ENGINE_VERSION,
         "contract_version": CONTRACT_VERSION,
         **report,
+    }
+
+
+@router.get("/electrical/presets")
+def get_electrical_presets() -> dict[str, Any]:
+    """Mengembalikan preset arsitektur SLD multi-tegangan dan ukuran penampang kabel IEC."""
+    return {
+        "engine_version": ENGINE_VERSION,
+        "contract_version": STAGE8B_CONTRACT_VERSION,
+        "presets": [build_hybrid_20kv_full_preset()],
+        "cable_cross_sections_mm2": list(STANDARD_CROSS_SECTIONS_MM2),
+    }
+
+
+@router.post("/electrical/validate")
+def validate_electrical_sld(req: HybridElectricalValidateRequest) -> dict[str, Any]:
+    """Memvalidasi jaringan SLD multi-tegangan dan menghitung pratinjau rugi serta BoQ."""
+    res = evaluate_electrical_network(
+        req.electrical_network,
+        component_peak_kw=req.component_peak_kw,
+    )
+    return {
+        "engine_version": ENGINE_VERSION,
+        "contract_version": STAGE8B_CONTRACT_VERSION,
+        **res["summary"],
     }
 
 
