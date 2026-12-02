@@ -1004,7 +1004,9 @@ export default function SldDetailCanvas({
 
       <svg
         ref={svgRef}
-        className="canvas-svg sld-canvas-svg"
+        width="100%"
+        height="100%"
+        className="sld-canvas-svg"
         role="img"
         aria-label={tr(
           lang,

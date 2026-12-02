@@ -2391,10 +2391,13 @@ table.sens-main {
 }
 
 .sld-canvas-svg {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
   min-width: 0;
+  user-select: none;
 }
 
 .sld-swimlane-band {
