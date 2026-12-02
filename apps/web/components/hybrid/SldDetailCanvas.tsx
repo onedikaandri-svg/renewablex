@@ -322,9 +322,12 @@ export default function SldDetailCanvas({
       }
 
       const pad = 40;
+      const topClearance = isFullscreen ? 84 : 16;
+      const bottomClearance = isFullscreen ? 24 : 16;
+      const availH = Math.max(stageH - topClearance - bottomClearance, 240);
       const contentW = Math.max(maxX - minX + pad * 2, 320);
-      const contentH = Math.max(maxY - minY + pad * 2, 260);
-      const fitByHeight = stageH / contentH;
+      const contentH = Math.max(maxY - minY + pad, 260);
+      const fitByHeight = availH / contentH;
       const fitByWidth = stageW / contentW;
       const rawZoom = fitFullWidth
         ? Math.min(fitByWidth, fitByHeight)
@@ -338,14 +341,14 @@ export default function SldDetailCanvas({
           ? (stageW - scaledW) / 2 - minX * nextZoom
           : 20 - minX * nextZoom;
       const centeredY =
-        scaledH <= stageH - 24
-          ? (stageH - scaledH) / 2 - minY * nextZoom
-          : 16 - minY * nextZoom;
+        scaledH <= availH
+          ? topClearance + (availH - scaledH) / 2 - minY * nextZoom
+          : topClearance - minY * nextZoom;
 
       setZoom(Number(nextZoom.toFixed(2)));
       setPan({ x: Math.round(centeredX), y: Math.round(centeredY) });
     },
-    [network],
+    [network, isFullscreen],
   );
 
   // Pas layar otomatis saat masuk/keluar layar penuh: mode normal menjaga keterbacaan minimal 68%
@@ -1022,6 +1025,7 @@ export default function SldDetailCanvas({
         width="100%"
         height="100%"
         className="sld-canvas-svg"
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }}
         role="img"
         aria-label={tr(
           lang,

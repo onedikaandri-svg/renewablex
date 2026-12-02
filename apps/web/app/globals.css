@@ -2390,7 +2390,7 @@ table.sens-main {
   cursor: crosshair;
 }
 
-.sld-canvas-svg {
+svg.sld-canvas-svg:not(.ui-icon) {
   position: absolute;
   inset: 0;
   display: block;
