@@ -294,6 +294,7 @@ export interface NetworkPreviewMap {
   cables: Record<string, CablePreviewMetrics>;
   transformers: Record<string, TransformerPreviewMetrics>;
   panelConnectedCounts: Record<string, number>;
+  panelLoadingPct: Record<string, number>;
   totalPeakLossKw: number;
   totalElectricalCapex: number;
 }
@@ -347,13 +348,53 @@ export function computeNetworkPreviewMap(
     }
   }
 
+  // Alirkan daya ke sink (load / grid) dari main_outgoing_node_id
+  for (const sinkKind of ["load", "grid"] as const) {
+    const sinkUnits = sourceNodes.filter(
+      (sn) => sn.kind === sinkKind && sn.id !== network.main_outgoing_node_id,
+    );
+    if (sinkUnits.length === 0) continue;
+    const sinkKw =
+      componentPeakKw[sinkKind] && componentPeakKw[sinkKind] > 0
+        ? componentPeakKw[sinkKind]
+        : sinkKind === "load"
+          ? trafoPower.get(network.main_outgoing_node_id) ?? 0
+          : 0;
+    if (sinkKw <= 0) continue;
+    const totalRated = sinkUnits.reduce(
+      (acc, u) => acc + (u.rated_kw != null && u.rated_kw > 0 ? u.rated_kw : 0),
+      0,
+    );
+    for (const unit of sinkUnits) {
+      const share =
+        totalRated > 0
+          ? (unit.rated_kw != null && unit.rated_kw > 0 ? unit.rated_kw : 0) / totalRated
+          : 1 / sinkUnits.length;
+      const unitKw = sinkKw * share;
+      const pathOut =
+        findPathToMain(network.main_outgoing_node_id, unit.id, network.cables) ??
+        findPathToMain(unit.id, network.main_outgoing_node_id, network.cables);
+      if (!pathOut) continue;
+      for (const step of pathOut) {
+        cablePower.set(step.cable.id, (cablePower.get(step.cable.id) ?? 0) + unitKw);
+        if (step.nextNode !== network.main_outgoing_node_id) {
+          trafoPower.set(step.nextNode, (trafoPower.get(step.nextNode) ?? 0) + unitKw);
+        }
+      }
+    }
+  }
+
   const cables: Record<string, CablePreviewMetrics> = {};
   const transformers: Record<string, TransformerPreviewMetrics> = {};
+  const panelLoadingPct: Record<string, number> = {};
   let totalPeakLossKw = 0;
   let totalElectricalCapex = 0;
 
   for (const p of network.panels) {
     totalElectricalCapex += p.capex ?? 0;
+    const pKw = trafoPower.get(p.id) ?? 0;
+    const iPeak = p.voltage_v > 0 ? (Math.abs(pKw) * 1000) / (SQRT3 * p.voltage_v * DEFAULT_POWER_FACTOR) : 0;
+    panelLoadingPct[p.id] = p.busbar_rating_a > 0 ? (iPeak / p.busbar_rating_a) * 100 : 0;
   }
 
   for (const c of network.cables) {
@@ -385,6 +426,7 @@ export function computeNetworkPreviewMap(
     cables,
     transformers,
     panelConnectedCounts,
+    panelLoadingPct,
     totalPeakLossKw,
     totalElectricalCapex,
   };
@@ -1116,3 +1158,315 @@ export const EMPTY_SLD_NETWORK: ElectricalNetworkConfig = {
   transformers: [],
   cables: [],
 };
+
+const STANDARD_TRAFO_KVA = [
+  100, 160, 250, 400, 630, 800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000,
+  6300, 8000, 10000, 12500, 16000, 20000, 25000,
+];
+const AUTO_SIZE_CABLE_MM2 = [25, 35, 50, 70, 95, 120, 150, 185, 240, 300, 400];
+const STANDARD_BUSBAR_A = [
+  400, 630, 800, 1000, 1250, 1600, 2000, 2500, 3200, 4000, 5000, 6300,
+];
+const STANDARD_CT_PRIMARY_A = [
+  100, 200, 400, 600, 800, 1000, 1250, 1600, 2000, 2500, 3000, 4000, 5000, 6000,
+];
+
+function pickStandardAtLeast(
+  targetVal: number,
+  series: number[],
+  fallbackStep = 500,
+): number {
+  for (const val of series) {
+    if (val >= targetVal) return val;
+  }
+  return Math.ceil(targetVal / fallbackStep) * fallbackStep;
+}
+
+function determineLvVoltageV(totalLvKw: number): number {
+  if (totalLvKw <= 500) return 400;
+  if (totalLvKw <= 2500) return 630;
+  return 800;
+}
+
+/**
+ * Menyinkronkan kapasitas `rated_kw` seluruh source_nodes dengan kapasitas aktual proyek.
+ */
+export function syncProjectCapacitiesToSld(
+  network: ElectricalNetworkConfig,
+  project: HybridProjectConfig,
+): ElectricalNetworkConfig {
+  const peaks = computeComponentPeakKw(project);
+  const sourceNodes = network.source_nodes ?? [];
+  if (sourceNodes.length === 0) return network;
+
+  const byKind = new Map<string, number[]>();
+  sourceNodes.forEach((sn, idx) => {
+    const arr = byKind.get(sn.kind) ?? [];
+    arr.push(idx);
+    byKind.set(sn.kind, arr);
+  });
+
+  let changed = false;
+  const nextSources = sourceNodes.map((sn) => ({ ...sn }));
+
+  for (const [kind, indices] of byKind.entries()) {
+    if (!(kind in peaks)) continue;
+    const targetKw = Math.max(0, peaks[kind] ?? 0);
+    if (indices.length === 1) {
+      const idx = indices[0];
+      if (Math.abs((nextSources[idx].rated_kw ?? 0) - targetKw) > 0.01) {
+        nextSources[idx].rated_kw = Number(targetKw.toFixed(2));
+        changed = true;
+      }
+    } else if (indices.length > 1) {
+      const currentSum = indices.reduce(
+        (acc, idx) => acc + Math.max(0, nextSources[idx].rated_kw ?? 0),
+        0,
+      );
+      if (Math.abs(currentSum - targetKw) > 0.5) {
+        changed = true;
+        if (currentSum > 0) {
+          const ratio = targetKw / currentSum;
+          for (const idx of indices) {
+            nextSources[idx].rated_kw = Number(
+              (Math.max(0, nextSources[idx].rated_kw ?? 0) * ratio).toFixed(2),
+            );
+          }
+        } else {
+          const each = Number((targetKw / indices.length).toFixed(2));
+          for (const idx of indices) {
+            nextSources[idx].rated_kw = each;
+          }
+        }
+      }
+    }
+  }
+
+  return changed ? { ...network, source_nodes: nextSources } : network;
+}
+
+/**
+ * Penyesuaian ukuran otomatis standar IEC di sisi klien (cermin algoritma backend)
+ * agar kanvas SLD langsung hijau (0 galat) bahkan sebelum panggilan API selesai.
+ */
+export function autoSizeElectricalNetworkClient(
+  network: ElectricalNetworkConfig,
+  componentPeakKw: Record<string, number>,
+  targetId?: string,
+): ElectricalNetworkConfig {
+  const net: ElectricalNetworkConfig = JSON.parse(JSON.stringify(network));
+  const sourceNodes = net.source_nodes ?? [];
+
+  // Sinkronisasi rated_kw dengan componentPeakKw
+  const byKind = new Map<string, number[]>();
+  sourceNodes.forEach((sn, idx) => {
+    const list = byKind.get(sn.kind) ?? [];
+    list.push(idx);
+    byKind.set(sn.kind, list);
+  });
+  for (const [kind, indices] of byKind.entries()) {
+    if (!(kind in componentPeakKw)) continue;
+    const targetKw = Math.max(0, componentPeakKw[kind] ?? 0);
+    if (indices.length === 1) {
+      sourceNodes[indices[0]].rated_kw = Number(targetKw.toFixed(2));
+    } else if (indices.length > 1) {
+      const sum = indices.reduce((a, i) => a + Math.max(0, sourceNodes[i].rated_kw ?? 0), 0);
+      if (sum > 0) {
+        const ratio = targetKw / sum;
+        for (const i of indices) {
+          sourceNodes[i].rated_kw = Number(((sourceNodes[i].rated_kw ?? 0) * ratio).toFixed(2));
+        }
+      } else {
+        const each = Number((targetKw / indices.length).toFixed(2));
+        for (const i of indices) sourceNodes[i].rated_kw = each;
+      }
+    }
+  }
+
+  const panelById = new Map(net.panels.map((p) => [p.id, p]));
+  const trafoById = new Map(net.transformers.map((t) => [t.id, t]));
+  const srcById = new Map(sourceNodes.map((s) => [s.id, s]));
+
+  // 1. Level tegangan realistis saat auto-size penuh
+  if (!targetId) {
+    const pvKw = componentPeakKw.pv ?? 0;
+    const bessKw = componentPeakKw.bess ?? 0;
+    const lvV = determineLvVoltageV(pvKw + bessKw);
+    const hasMvSystem =
+      net.panels.some((p) => p.voltage_v >= 1000) ||
+      net.transformers.some((t) => t.secondary_voltage_v >= 1000);
+
+    for (const sn of sourceNodes) {
+      if (sn.kind === "pv" || sn.kind === "bess") {
+        sn.voltage_v = lvV;
+      } else if (sn.kind === "biomass" || sn.kind === "diesel") {
+        const unitKw = sn.rated_kw ?? componentPeakKw[sn.kind] ?? 0;
+        const connCables = net.cables.filter(
+          (c) => c.source_id === sn.id || c.target_id === sn.id,
+        );
+        const connTrafo = connCables.some(
+          (c) => trafoById.has(c.source_id) || trafoById.has(c.target_id),
+        );
+        const connMv = connCables.some((c) => {
+          const pA = panelById.get(c.source_id);
+          const pB = panelById.get(c.target_id);
+          return (pA && pA.voltage_v >= 1000) || (pB && pB.voltage_v >= 1000);
+        });
+        if (unitKw > 2500 && (connTrafo || connMv || hasMvSystem)) {
+          const mvGenV = connMv ? 20000 : unitKw > 5000 ? 11000 : 6300;
+          sn.voltage_v = mvGenV;
+          for (const c of connCables) {
+            const otherId = c.source_id === sn.id ? c.target_id : c.source_id;
+            const tr = trafoById.get(otherId);
+            if (tr) tr.primary_voltage_v = mvGenV;
+          }
+        } else if (connMv) {
+          sn.voltage_v = 20000;
+        } else {
+          sn.voltage_v = 400;
+        }
+      }
+    }
+
+    for (const p of net.panels) {
+      if (p.category === "lv_panel") p.voltage_v = lvV;
+      else if (p.category === "aux_panel") p.voltage_v = 400;
+    }
+
+    for (const sn of sourceNodes) {
+      if (sn.kind === "load" || sn.kind === "grid") {
+        for (const c of net.cables) {
+          const otherId =
+            c.source_id === sn.id ? c.target_id : c.target_id === sn.id ? c.source_id : null;
+          if (otherId && panelById.has(otherId)) {
+            sn.voltage_v = panelById.get(otherId)!.voltage_v;
+            break;
+          }
+        }
+      }
+    }
+
+    for (const tr of net.transformers) {
+      if (tr.role === "isolation") {
+        tr.primary_voltage_v = lvV;
+        tr.secondary_voltage_v = lvV;
+      } else if (tr.role === "auxiliary") {
+        tr.primary_voltage_v = lvV;
+        tr.secondary_voltage_v = 400;
+      } else if (tr.role === "step_up") {
+        for (const c of net.cables) {
+          if (c.target_id === tr.id) {
+            const p = panelById.get(c.source_id);
+            const s = srcById.get(c.source_id);
+            if (p) tr.primary_voltage_v = p.voltage_v;
+            else if (s) tr.primary_voltage_v = s.voltage_v;
+          } else if (c.source_id === tr.id) {
+            const p = panelById.get(c.target_id);
+            if (p) tr.secondary_voltage_v = p.voltage_v;
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Hitung pratinjau aliran daya
+  const preview = computeNetworkPreviewMap(net, componentPeakKw);
+
+  // 3. Sizing Trafo
+  for (const tr of net.transformers) {
+    if (targetId && tr.id !== targetId) continue;
+    const sPeak = preview.transformers[tr.id]?.peakKva ?? 0;
+    if (sPeak > 0) {
+      tr.rating_kva = pickStandardAtLeast(1.25 * sPeak, STANDARD_TRAFO_KVA, 5000);
+    }
+  }
+
+  // 4. Sizing Panel, Busbar, Incomer, & CT
+  for (const p of net.panels) {
+    if (targetId && p.id !== targetId) continue;
+    const loadPct = preview.panelLoadingPct[p.id] ?? 0;
+    const iPeak = p.busbar_rating_a > 0 ? (loadPct / 100) * p.busbar_rating_a : 0;
+    const scKa = p.short_circuit_ka ?? 25;
+    if (iPeak > 0) {
+      p.busbar_rating_a = pickStandardAtLeast(1.15 * iPeak, STANDARD_BUSBAR_A, 500);
+      p.ct_primary_a = pickStandardAtLeast(1.25 * iPeak, STANDARD_CT_PRIMARY_A, 500);
+      if (p.incomer_breaker) {
+        const tripAt = pickStandardAtLeast(1.15 * iPeak, STANDARD_BUSBAR_A, 500);
+        p.incomer_breaker.trip_at = tripAt;
+        p.incomer_breaker.frame_af = pickStandardAtLeast(tripAt, STANDARD_BUSBAR_A, 500);
+        p.incomer_breaker.icu_ka = Math.max(p.incomer_breaker.icu_ka ?? 25, scKa);
+      }
+    }
+  }
+
+  // 5. Sizing Kabel
+  for (const c of net.cables) {
+    if (targetId && c.id !== targetId) continue;
+    const vLl = inferCableVoltageV(c, net);
+    const isMv = vLl > 1000;
+    const vClass: "0.6/1kV" | "12/20kV" = isMv ? "12/20kV" : "0.6/1kV";
+    c.voltage_class = vClass;
+    if (isMv && c.insulation === "XLPE/PVC") c.insulation = "N2XSY";
+    else if (!isMv && c.insulation === "N2XSY") c.insulation = "XLPE/PVC";
+
+    const pf = c.power_factor ?? DEFAULT_POWER_FACTOR;
+    const derating = c.derating_factor ?? 0.85;
+    const lengthKm = Math.max(0, c.length_m || 0) / 1000;
+    const pKw = preview.cables[c.id]?.peakPowerKw ?? 0;
+    const iPeak = (Math.abs(pKw) * 1000) / (SQRT3 * Math.max(vLl, 1) * pf);
+    const sinPhi = Math.sqrt(Math.max(1 - pf * pf, 0));
+
+    let chosenMm2 = isMv ? 50 : 35;
+    let chosenRuns = 1;
+    if (iPeak > 0) {
+      let found = false;
+      for (let runs = 1; runs <= 20; runs++) {
+        for (const mm2 of AUTO_SIZE_CABLE_MM2) {
+          const spec = IEC_CABLE_CATALOG[`${c.conductor}|${vClass}|${mm2}`];
+          if (!spec) continue;
+          const effAmp = runs * spec.base_ampacity_a * derating;
+          if (effAmp < 1.25 * iPeak) continue;
+          const rEff = (spec.r_ohm_per_km * lengthKm) / runs;
+          const xEff = (spec.x_ohm_per_km * lengthKm) / runs;
+          const vdropPct =
+            ((SQRT3 * iPeak * (rEff * pf + xEff * sinPhi)) / vLl) * 100;
+          if (vdropPct <= 2.5) {
+            chosenMm2 = mm2;
+            chosenRuns = runs;
+            found = true;
+            break;
+          }
+        }
+        if (found) break;
+      }
+      if (!found) {
+        chosenMm2 = 400;
+        chosenRuns = 20;
+      }
+    }
+
+    c.cross_section_mm2 = chosenMm2;
+    c.parallel_runs = chosenRuns;
+
+    if (c.protection) {
+      const tripAt = pickStandardAtLeast(Math.max(100, 1.15 * iPeak), STANDARD_BUSBAR_A, 500);
+      c.protection.trip_at = tripAt;
+      c.protection.frame_af = pickStandardAtLeast(tripAt, STANDARD_BUSBAR_A, 500);
+      c.protection.ct_primary_a = pickStandardAtLeast(
+        Math.max(100, 1.25 * iPeak),
+        STANDARD_CT_PRIMARY_A,
+        500,
+      );
+      let adjScKa = 0;
+      for (const endId of [c.source_id, c.target_id]) {
+        const p = panelById.get(endId);
+        if (p?.short_circuit_ka) adjScKa = Math.max(adjScKa, p.short_circuit_ka);
+      }
+      if (adjScKa > 0) {
+        c.protection.icu_ka = Math.max(c.protection.icu_ka ?? 25, adjScKa);
+      }
+    }
+  }
+
+  return net;
+}

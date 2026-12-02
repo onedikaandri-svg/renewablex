@@ -317,6 +317,10 @@ export interface ElectricalValidateResponse extends ElectricalSummary {
   contract_version?: string;
 }
 
+export interface ElectricalAutoSizeResponse extends ElectricalValidateResponse {
+  electrical_network: ElectricalNetworkConfig;
+}
+
 export interface HybridDieselComponentConfig {
   enabled: boolean;
   rated_capacity_kw: number;

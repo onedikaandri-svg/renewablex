@@ -13,14 +13,17 @@ import SldDetailCanvas, {
 } from "@/components/hybrid/SldDetailCanvas";
 import { useToast } from "@/components/Toast";
 import {
+  autoSizeElectricalNetworkClient,
   computeComponentPeakKw,
   computeNetworkPreviewMap,
   DEFAULT_HYBRID_20KV_PRESET,
   DEFAULT_LV_SIMPLE_PRESET,
   EMPTY_SLD_NETWORK,
+  syncProjectCapacitiesToSld,
 } from "@/lib/electrical-preview";
 import { formatNumber } from "@/lib/format";
 import {
+  autoSizeElectricalNetwork,
   fetchElectricalPresets,
   fetchHybridPresets,
   validateElectricalNetwork,
@@ -35,8 +38,14 @@ import type {
 } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 import {
+  autoLayoutSldNetwork,
+  createSldHistory,
   deleteSldElement,
   ensureSourceNodes,
+  pushSldHistory,
+  redoSldHistory,
+  undoSldHistory,
+  type SldHistoryState,
 } from "@/lib/sld-graph-utils";
 import {
   computeSystemSummaryMetrics,
@@ -67,13 +76,24 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
   const [toolMode, setToolMode] = useState<"select" | "connect">("select");
   const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
   const inspectorContainerRef = useRef<HTMLDivElement | null>(null);
+  const sldHistoryRef = useRef<SldHistoryState | null>(null);
+  const [historyMeta, setHistoryMeta] = useState({ canUndo: false, canRedo: false });
+
+  const componentPeakKw = useMemo(() => {
+    if (!project) return {};
+    return computeComponentPeakKw(project);
+  }, [project]);
 
   useEffect(() => {
     fetchHybridPresets().then(setPresets).catch(() => {});
-    fetchElectricalPresets()
+  }, []);
+
+  useEffect(() => {
+    if (!project) return;
+    fetchElectricalPresets(componentPeakKw)
       .then((res) => setSldPresets(res.presets))
       .catch(() => {});
-  }, []);
+  }, [project?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const topologyMode: TopologyMode = project?.simulation.topology_mode ?? "simple";
 
@@ -82,13 +102,13 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
       project?.simulation.electrical_network ??
       sldPresets?.[0] ??
       DEFAULT_HYBRID_20KV_PRESET;
-    return ensureSourceNodes(raw, project ?? undefined);
-  }, [project, sldPresets]);
-
-  const componentPeakKw = useMemo(() => {
-    if (!project) return {};
-    return computeComponentPeakKw(project);
-  }, [project]);
+    const hydrated = ensureSourceNodes(raw, project ?? undefined);
+    if (!project) return hydrated;
+    const synced = syncProjectCapacitiesToSld(hydrated, project);
+    return project.simulation.electrical_network
+      ? synced
+      : autoLayoutSldNetwork(autoSizeElectricalNetworkClient(synced, componentPeakKw));
+  }, [project, sldPresets, componentPeakKw]);
 
   const previewMap = useMemo(
     () => computeNetworkPreviewMap(activeNetwork, componentPeakKw),
@@ -132,7 +152,16 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
   }, [isFullscreen]);
 
   const handleChangeNetwork = useCallback(
-    (nextNetwork: ElectricalNetworkConfig) => {
+    (nextNetwork: ElectricalNetworkConfig, recordHistory = true) => {
+      if (recordHistory) {
+        const base = sldHistoryRef.current ?? createSldHistory(activeNetwork);
+        const nextHist = pushSldHistory(base, nextNetwork);
+        sldHistoryRef.current = nextHist;
+        setHistoryMeta({
+          canUndo: nextHist.past.length > 0,
+          canRedo: nextHist.future.length > 0,
+        });
+      }
       updateProject((prev) => ({
         ...prev,
         simulation: {
@@ -142,10 +171,60 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
         },
       }));
     },
-    [updateProject],
+    [updateProject, activeNetwork],
   );
 
-  // Pintasan keyboard global untuk Mode SLD Detail: F, Esc, Delete/Backspace
+  const handleUndo = useCallback(() => {
+    const cur = sldHistoryRef.current;
+    if (!cur || cur.past.length === 0) return;
+    const nextHist = undoSldHistory(cur);
+    sldHistoryRef.current = nextHist;
+    setHistoryMeta({
+      canUndo: nextHist.past.length > 0,
+      canRedo: nextHist.future.length > 0,
+    });
+    handleChangeNetwork(nextHist.present, false);
+  }, [handleChangeNetwork]);
+
+  const handleRedo = useCallback(() => {
+    const cur = sldHistoryRef.current;
+    if (!cur || cur.future.length === 0) return;
+    const nextHist = redoSldHistory(cur);
+    sldHistoryRef.current = nextHist;
+    setHistoryMeta({
+      canUndo: nextHist.past.length > 0,
+      canRedo: nextHist.future.length > 0,
+    });
+    handleChangeNetwork(nextHist.present, false);
+  }, [handleChangeNetwork]);
+
+  const handleAutoSize = useCallback(
+    (targetId?: string) => {
+      const sizedClient = autoSizeElectricalNetworkClient(
+        activeNetwork,
+        componentPeakKw,
+        targetId,
+      );
+      handleChangeNetwork(sizedClient, true);
+      autoSizeElectricalNetwork(activeNetwork, componentPeakKw, targetId)
+        .then((res) => {
+          setElectricalValidation(res);
+          handleChangeNetwork(res.electrical_network, false);
+        })
+        .catch(() => {
+          // Gunakan hasil auto-size klien bila server belum merespons
+        });
+      pushToast(
+        targetId
+          ? tr(lang, "Component auto-sized to IEC standard.", "Komponen disesuaikan otomatis sesuai standar IEC.", "機器をIEC規格に自動調整しました。")
+          : tr(lang, "All electrical ratings auto-sized to IEC standard.", "Seluruh jaringan disesuaikan otomatis sesuai standar IEC.", "全機器をIEC規格に自動調整しました。"),
+        "success",
+      );
+    },
+    [activeNetwork, componentPeakKw, handleChangeNetwork, pushToast, lang],
+  );
+
+  // Pintasan keyboard global untuk Mode SLD Detail: F, Esc, Delete/Backspace, Ctrl+Z, Ctrl+Y
   useEffect(() => {
     if (topologyMode !== "sld_detail") return;
     function onKeyDown(ev: KeyboardEvent) {
@@ -158,6 +237,22 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
           target.tagName === "SELECT" ||
           target.isContentEditable);
       if (isEditingText) return;
+
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+        ev.preventDefault();
+        if (ev.shiftKey) {
+          handleRedo();
+        } else {
+          handleUndo();
+        }
+        return;
+      }
+
+      if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
+        ev.preventDefault();
+        handleRedo();
+        return;
+      }
 
       if (ev.key === "f" || ev.key === "F") {
         ev.preventDefault();
@@ -211,6 +306,8 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
     editingSourceComponentKind,
     activeNetwork,
     handleChangeNetwork,
+    handleUndo,
+    handleRedo,
     pushToast,
     lang,
   ]);
@@ -240,10 +337,16 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
   function handleSwitchMode(nextMode: TopologyMode) {
     if (!project || nextMode === topologyMode) return;
     if (nextMode === "sld_detail") {
-      const presetToLoad = ensureSourceNodes(
+      const hydrated = ensureSourceNodes(
         project.simulation.electrical_network ?? sldPresets?.[0] ?? DEFAULT_HYBRID_20KV_PRESET,
         project,
       );
+      const synced = syncProjectCapacitiesToSld(hydrated, project);
+      const presetToLoad = project.simulation.electrical_network
+        ? synced
+        : autoLayoutSldNetwork(autoSizeElectricalNetworkClient(synced, componentPeakKw));
+      sldHistoryRef.current = createSldHistory(presetToLoad);
+      setHistoryMeta({ canUndo: false, canRedo: false });
       updateProject((prev) => ({
         ...prev,
         simulation: {
@@ -256,9 +359,9 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
         pushToast(
           tr(
             lang,
-            "Loaded default 20 kV multi-voltage SLD template.",
-            "Templat SLD multi-tegangan 20 kV bawaan dimuat.",
-            "標準20 kVマルチ電圧SLDテンプレートを読み込みました。",
+            "Loaded default 20 kV multi-voltage SLD template (auto-sized to IEC standard).",
+            "Templat SLD multi-tegangan 20 kV dimuat & disesuaikan otomatis sesuai standar IEC.",
+            "標準20 kVマルチ電圧SLDテンプレートを読み込み、IEC規格に自動調整しました。",
           ),
           "info",
         );
@@ -288,10 +391,18 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
         sldPresets?.find((p) => p.id === "hybrid_20kv_full") ?? DEFAULT_HYBRID_20KV_PRESET;
     }
 
-    const cloned = ensureSourceNodes(
+    let cloned = ensureSourceNodes(
       JSON.parse(JSON.stringify(rawTemplate)) as ElectricalNetworkConfig,
       project ?? undefined,
     );
+    if (templateId !== "empty" && project) {
+      cloned = autoLayoutSldNetwork(
+        autoSizeElectricalNetworkClient(
+          syncProjectCapacitiesToSld(cloned, project),
+          componentPeakKw,
+        ),
+      );
+    }
     handleChangeNetwork(cloned);
     setEditingSourceComponentKind(null);
     setToolMode("select");
@@ -451,6 +562,8 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
         setEditingSourceComponentKind(kind);
         setSelectedNodeId(`node-${kind}`);
       }}
+      onAutoSizeAll={() => handleAutoSize()}
+      onAutoSizeTarget={(tid) => handleAutoSize(tid)}
       onNotify={(msg, tone) => pushToast(msg, tone)}
     />
   );
@@ -680,6 +793,12 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
             onOpenBoq={() => setBoqOpen(true)}
             onFocusFirstIssue={handleFocusFirstIssue}
             onApplyTemplate={handleApplyTemplate}
+            onUndo={handleUndo}
+            onRedo={handleRedo}
+            canUndo={historyMeta.canUndo}
+            canRedo={historyMeta.canRedo}
+            onAutoSizeAll={() => handleAutoSize()}
+            onAutoSizeTarget={(tid) => handleAutoSize(tid)}
             onNotify={(msg, tone) => pushToast(msg, tone)}
             inspectorSlot={isFullscreen ? sldInspectorElement : undefined}
           />

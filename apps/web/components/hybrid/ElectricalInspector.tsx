@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { IconCopy, IconLink, IconSliders, IconTrash } from "@/components/Icons";
 import {
   computeCablePreview,
+  computeComponentPeakKw,
   computeTransformerPreview,
   inferCableVoltageV,
   resolveCableSpecPreview,
@@ -76,6 +77,8 @@ export default function ElectricalInspector({
   onSelect,
   onStartConnectFrom,
   onOpenComponentSettings,
+  onAutoSizeAll,
+  onAutoSizeTarget,
   onNotify,
 }: {
   project: HybridProjectConfig;
@@ -87,6 +90,8 @@ export default function ElectricalInspector({
   onSelect: (sel: SldSelection | null) => void;
   onStartConnectFrom: (nodeId: string) => void;
   onOpenComponentSettings: (kind: TerminalNodeKind) => void;
+  onAutoSizeAll?: () => void;
+  onAutoSizeTarget?: (targetId: string) => void;
   onNotify?: (message: string, tone: "info" | "success" | "error") => void;
 }) {
   const { lang } = usePreferences();
@@ -190,6 +195,35 @@ export default function ElectricalInspector({
             </li>
           ))}
         </ul>
+        {(onAutoSizeTarget || onAutoSizeAll) && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "0.375rem", marginTop: "0.5rem" }}>
+            {onAutoSizeTarget && selection && (
+              <button
+                type="button"
+                className="sld-pill-btn is-primary"
+                style={{ minHeight: "32px", padding: "0.25rem 0.625rem", fontSize: "0.75rem" }}
+                onClick={() => onAutoSizeTarget(selection.id)}
+              >
+                {tr(lang, "Fix This Item", "Perbaiki Komponen Ini", "この機器を自動調整")}
+              </button>
+            )}
+            {onAutoSizeAll && (
+              <button
+                type="button"
+                className="sld-pill-btn"
+                style={{ minHeight: "32px", padding: "0.25rem 0.625rem", fontSize: "0.75rem" }}
+                onClick={onAutoSizeAll}
+              >
+                {tr(
+                  lang,
+                  "Fix All to IEC Standard",
+                  "Perbaiki Semua Sesuai Standar IEC",
+                  "IEC規格で一括最適化",
+                )}
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -1400,6 +1434,16 @@ export default function ElectricalInspector({
                 {`${formatNumber(sharePct, lang, 1)}% (${sameKindUnits.length} unit)`}
               </strong>
             </div>
+            {sameKindUnits.length > 1 && (
+              <div className="elec-preview-item">
+                <span className="elec-preview-label">
+                  {tr(lang, "Blocks vs Project", "Total Blok vs Proyek", "ブロック合計 vs 計画")}
+                </span>
+                <strong className="elec-preview-val">
+                  {`${formatNumber(totalKindRated, lang, 0)} kW / ${formatNumber(computeComponentPeakKw(project)[unit.kind] ?? 0, lang, 0)} kW`}
+                </strong>
+              </div>
+            )}
             <div className="elec-preview-item">
               <span className="elec-preview-label">
                 {tr(lang, "Connected Feeders", "Kabel Terhubung", "接続ケーブル数")}

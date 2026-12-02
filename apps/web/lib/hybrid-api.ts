@@ -1,6 +1,7 @@
 import { API_URL, ApiError, NetworkError, parseProblems } from "@/lib/api";
 import type { LangCode } from "@/lib/preferences";
 import type {
+  ElectricalAutoSizeResponse,
   ElectricalNetworkConfig,
   ElectricalPresetsResponse,
   ElectricalValidateResponse,
@@ -371,10 +372,22 @@ export async function validateHybridEmsRules(
   return postJson<HybridEmsValidationResponse>("/v1/hybrid/ems/validate", { ems_rules: emsRules }, signal);
 }
 
-export async function fetchElectricalPresets(): Promise<ElectricalPresetsResponse> {
+export async function fetchElectricalPresets(
+  componentPeakKw?: Record<string, number>,
+): Promise<ElectricalPresetsResponse> {
+  const params = new URLSearchParams();
+  if (componentPeakKw) {
+    if (componentPeakKw.pv != null) params.set("pv_kw", String(componentPeakKw.pv));
+    if (componentPeakKw.bess != null) params.set("bess_kw", String(componentPeakKw.bess));
+    if (componentPeakKw.biomass != null) params.set("biomass_kw", String(componentPeakKw.biomass));
+    if (componentPeakKw.diesel != null) params.set("diesel_kw", String(componentPeakKw.diesel));
+    if (componentPeakKw.load != null) params.set("load_kw", String(componentPeakKw.load));
+  }
+  const qs = params.toString();
+  const url = `${API_URL}/v1/hybrid/electrical/presets${qs ? `?${qs}` : ""}`;
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/v1/hybrid/electrical/presets`);
+    res = await fetch(url);
   } catch {
     throw new NetworkError(`Tidak bisa terhubung ke mesin hitung di ${API_URL}.`);
   }
@@ -394,6 +407,23 @@ export async function validateElectricalNetwork(
     {
       electrical_network: electricalNetwork,
       ...(componentPeakKw ? { component_peak_kw: componentPeakKw } : {}),
+    },
+    signal,
+  );
+}
+
+export async function autoSizeElectricalNetwork(
+  electricalNetwork: ElectricalNetworkConfig,
+  componentPeakKw?: Record<string, number>,
+  targetId?: string,
+  signal?: AbortSignal,
+): Promise<ElectricalAutoSizeResponse> {
+  return postJson<ElectricalAutoSizeResponse>(
+    "/v1/hybrid/electrical/auto-size",
+    {
+      electrical_network: electricalNetwork,
+      ...(componentPeakKw ? { component_peak_kw: componentPeakKw } : {}),
+      ...(targetId ? { target_id: targetId } : {}),
     },
     signal,
   );
