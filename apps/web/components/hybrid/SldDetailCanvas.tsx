@@ -297,12 +297,12 @@ export default function SldDetailCanvas({
     (network.source_nodes?.length ?? 0);
 
   const handleFitScreen = useCallback(
-    (targetNetwork: ElectricalNetworkConfig = network) => {
+    (targetNetwork: ElectricalNetworkConfig = network, fitFullWidth = true) => {
       const posMap = getNodePositionMap(targetNetwork);
       const entries = Object.values(posMap);
       const stage = stageRef.current;
       const stageW = stage?.clientWidth || 960;
-      const stageH = stage?.clientHeight || 580;
+      const stageH = stage?.clientHeight || 520;
 
       if (entries.length === 0) {
         setZoom(1);
@@ -321,22 +321,37 @@ export default function SldDetailCanvas({
         maxY = Math.max(maxY, box.cy + box.h / 2);
       }
 
-      const pad = 48;
+      const pad = 40;
       const contentW = Math.max(maxX - minX + pad * 2, 320);
       const contentH = Math.max(maxY - minY + pad * 2, 260);
-      const nextZoom = Math.min(1.2, Math.max(0.45, Math.min(stageW / contentW, stageH / contentH)));
-      const centeredX = (stageW - (maxX - minX) * nextZoom) / 2 - minX * nextZoom;
-      const centeredY = (stageH - (maxY - minY) * nextZoom) / 2 - minY * nextZoom;
+      const fitByHeight = stageH / contentH;
+      const fitByWidth = stageW / contentW;
+      const rawZoom = fitFullWidth
+        ? Math.min(fitByWidth, fitByHeight)
+        : Math.max(0.68, Math.min(fitByWidth, fitByHeight));
+      const nextZoom = Math.min(1.15, Math.max(0.45, rawZoom));
+
+      const scaledW = (maxX - minX) * nextZoom;
+      const scaledH = (maxY - minY) * nextZoom;
+      const centeredX =
+        scaledW <= stageW - 32
+          ? (stageW - scaledW) / 2 - minX * nextZoom
+          : 20 - minX * nextZoom;
+      const centeredY =
+        scaledH <= stageH - 24
+          ? (stageH - scaledH) / 2 - minY * nextZoom
+          : 16 - minY * nextZoom;
+
       setZoom(Number(nextZoom.toFixed(2)));
       setPan({ x: Math.round(centeredX), y: Math.round(centeredY) });
     },
     [network],
   );
 
-  // Pas layar otomatis saat pertama masuk mode layar penuh
+  // Pas layar otomatis saat masuk/keluar layar penuh: mode normal menjaga keterbacaan minimal 68%
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      handleFitScreen(network);
+      handleFitScreen(network, isFullscreen);
     }, 30);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -404,7 +419,7 @@ export default function SldDetailCanvas({
   function handleAutoLayout() {
     const next = autoLayoutSldNetwork(network);
     onChangeNetwork(next);
-    window.setTimeout(() => handleFitScreen(next), 20);
+    window.setTimeout(() => handleFitScreen(next, isFullscreen), 20);
     onNotify(
       tr(lang, "SLD layout arranged automatically.", "Tata letak SLD dirapikan otomatis.", "SLDレイアウトを自動整列しました。"),
       "info",
@@ -825,7 +840,7 @@ export default function SldDetailCanvas({
         <button
           type="button"
           className="sld-pill-btn"
-          onClick={() => handleFitScreen(network)}
+          onClick={() => handleFitScreen(network, true)}
           aria-label={tr(lang, "Fit screen", "Pas Layar", "全体表示")}
         >
           <IconRotateCcw size={14} />
