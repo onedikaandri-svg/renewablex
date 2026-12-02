@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { IconActivity, IconBarChart, IconGrid, IconWallet } from "@/components/Icons";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
+import { ProjectFinanceKpiStrip, ProjectFinancePanel } from "@/components/hybrid/ProjectFinancePanel";
 import SystemSchematicSvg from "@/components/hybrid/SystemSchematicSvg";
 import { translateDetailText, translateWarning } from "@/lib/errors-id";
 import { downloadFile, formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
@@ -59,6 +60,7 @@ export default function HybridDashboard({
   }
 
   const fin = result.finance_summary;
+  const pfSummary = result.project_finance_summary ?? null;
   const em = result.emissions_summary;
   const curr = fin?.currency_code ?? config.project.currency_code;
   const monthLabels = tr(lang, MONTH_NAMES_EN, MONTH_NAMES_ID, MONTH_NAMES_JA);
@@ -1052,6 +1054,8 @@ export default function HybridDashboard({
         </div>
       </div>
 
+      {pfSummary && <ProjectFinanceKpiStrip summary={pfSummary} curr={curr} lang={lang} />}
+
       {/* Tab Navigasi Hasil */}
       <div className="sec">
         <div className="tabs" role="tablist" aria-label={tr(lang, "Dashboard sections", "Bagian dasbor hasil", "ダッシュボード表示切替")}>
@@ -1717,6 +1721,7 @@ export default function HybridDashboard({
         {/* Panel 4: Keuangan & Arus Kas */}
         {activeTab === "finance" && (
           <div id="panel-finance" role="tabpanel" aria-labelledby="tab-finance">
+            {pfSummary && <ProjectFinancePanel result={result} curr={curr} lang={lang} />}
             <div className="grid-2">
               <div className="chart-card">
                 <div className="chart-head">

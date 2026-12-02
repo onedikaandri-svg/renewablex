@@ -1,5 +1,8 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+import { parseNumberDraft, resolveNumberDraftOnBlur } from "@/lib/number-input";
+
 export default function RangeNumberField({
   id,
   label,
@@ -16,12 +19,20 @@ export default function RangeNumberField({
   unit?: string;
   value: number;
   min: number;
-  max: number;
+  // Tanpa max, kolom angka tidak punya batas atas dan slider tidak ditampilkan.
+  max?: number;
   step: number;
   error?: string;
   onChange: (nextValue: number) => void;
 }) {
-  const sliderVal = Math.min(Math.max(Number.isFinite(value) ? value : min, min), max);
+  const safeValue = Number.isFinite(value) ? value : 0;
+  const sliderVal = max === undefined ? safeValue : Math.min(Math.max(safeValue, min), max);
+  const [text, setText] = useState(() => String(safeValue));
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!focusedRef.current) setText(String(safeValue));
+  }, [safeValue]);
 
   return (
     <div className="fld">
@@ -33,25 +44,35 @@ export default function RangeNumberField({
         id={id}
         type="number"
         className="tabular-nums"
-        value={Number.isFinite(value) ? value : 0}
+        value={text}
         min={min}
         step="any"
         aria-invalid={error ? "true" : undefined}
+        onFocus={() => {
+          focusedRef.current = true;
+        }}
         onChange={(e) => {
-          const parsed = Number(e.target.value);
-          if (Number.isFinite(parsed)) onChange(parsed);
+          setText(e.target.value);
+          const parsed = parseNumberDraft(e.target.value);
+          if (parsed !== null) onChange(parsed);
+        }}
+        onBlur={() => {
+          focusedRef.current = false;
+          setText(resolveNumberDraftOnBlur(text, safeValue));
         }}
       />
-      <input
-        type="range"
-        className="range-slider"
-        aria-label={`${label} slider`}
-        min={min}
-        max={max}
-        step={step}
-        value={sliderVal}
-        onChange={(e) => onChange(Number(e.target.value))}
-      />
+      {max !== undefined && (
+        <input
+          type="range"
+          className="range-slider"
+          aria-label={`${label} slider`}
+          min={min}
+          max={max}
+          step={step}
+          value={sliderVal}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+      )}
       {error && <p className="err">{error}</p>}
     </div>
   );

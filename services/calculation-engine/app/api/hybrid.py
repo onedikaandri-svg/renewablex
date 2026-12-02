@@ -326,6 +326,31 @@ def _build_simulation_response(
         "lcoe_breakdown": asdict(finance_result.lcoe_breakdown) if finance_result is not None else None,
         "emissions_summary": asdict(finance_result.emissions) if finance_result is not None else None,
         "cashflow_schedule": [asdict(row) for row in finance_result.schedule] if finance_result is not None else [],
+        "project_finance_summary": (
+            asdict(finance_result.project_finance.summary)
+            if (finance_result is not None and finance_result.project_finance is not None)
+            else None
+        ),
+        "income_statement_schedule": (
+            [asdict(r) for r in finance_result.project_finance.income_statement_schedule]
+            if (finance_result is not None and finance_result.project_finance is not None)
+            else None
+        ),
+        "debt_schedule": (
+            [asdict(r) for r in finance_result.project_finance.debt_schedule]
+            if (finance_result is not None and finance_result.project_finance is not None)
+            else None
+        ),
+        "equity_cashflow_schedule": (
+            [asdict(r) for r in finance_result.project_finance.equity_cashflow_schedule]
+            if (finance_result is not None and finance_result.project_finance is not None)
+            else None
+        ),
+        "subsidy_sensitivity": (
+            [asdict(s) for s in finance_result.project_finance.subsidy_sensitivity]
+            if (finance_result is not None and finance_result.project_finance is not None)
+            else None
+        ),
         "warnings": warnings,
         "warning_codes": warning_codes,
     }

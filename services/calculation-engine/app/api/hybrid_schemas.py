@@ -362,6 +362,36 @@ class HybridFinanceInput(HybridStrictModel):
     grid_emission_factor_kg_co2e_per_kwh: float = 0.78
     viability_irr_margin: float = 0.02
 
+    finance_mode: Literal["simple", "project_finance"] = "simple"
+    fx_idr_per_usd: float = 17500.0
+    fx_jpy_per_usd: float = 155.0
+    construction_years: int = Field(default=0, ge=0, le=10)
+    operation_years: int | None = Field(default=None, ge=1, le=40)
+    year_1_ramp_up_fraction: float = Field(default=1.0, gt=0.0, le=1.0)
+    land_and_site_capex: float = Field(default=0.0, ge=0.0)
+    development_and_consultancy_capex: float = Field(default=0.0, ge=0.0)
+    contingency_fraction_of_epc: float = Field(default=0.0, ge=0.0, lt=1.0)
+    vat_rate: float = Field(default=0.0, ge=0.0, lt=1.0)
+    capex_vat_creditable_fraction: float = Field(default=1.0, ge=0.0, le=1.0)
+    working_capital_months_of_yr1_opex: float = Field(default=0.0, ge=0.0)
+    jcm_grant_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    equity_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
+    debt_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    debt_interest_rate: float = Field(default=0.0, ge=0.0)
+    loan_tenor_years: int = Field(default=0, ge=0, le=40)
+    grace_period_years: int | None = Field(default=None, ge=0, le=10)
+    cost_of_equity: float | None = Field(default=None, gt=-1.0)
+    wacc_override: float | None = Field(default=None, gt=-1.0)
+    fuel_escalation_step_years: int = Field(default=1, ge=1, le=40)
+    insurance_fraction_of_capex_incl_idc: float = Field(default=0.0, ge=0.0, lt=1.0)
+    om_vat_creditable_fraction: float = Field(default=1.0, ge=0.0, le=1.0)
+    main_equipment_capex_share: float = Field(default=1.0, ge=0.0, le=1.0)
+    main_equipment_useful_life_years: int = Field(default=20, ge=1, le=40)
+    other_assets_useful_life_years: int = Field(default=15, ge=1, le=40)
+    tax_exempt_years: int = Field(default=0, ge=0, le=40)
+    reduced_tax_years: int = Field(default=0, ge=0, le=40)
+    reduced_tax_rate: float = Field(default=0.0, ge=0.0, lt=1.0)
+
 
 class HybridOutputOptions(HybridStrictModel):
     include_hourly: bool = True
@@ -370,7 +400,7 @@ class HybridOutputOptions(HybridStrictModel):
 
 
 class HybridSimulateRequest(HybridStrictModel):
-    contract_version: Literal["0.5", "0.6", "0.7"] = "0.5"
+    contract_version: Literal["0.5", "0.6", "0.7", "0.8"] = "0.5"
     project: HybridProjectInput
     simulation: HybridSimulationInput = Field(default_factory=HybridSimulationInput)
     load_profile: HybridLoadProfileInput

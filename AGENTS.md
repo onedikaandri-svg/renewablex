@@ -4,6 +4,7 @@
 Kamu adalah pengembang utama untuk RenewableX, alat desain dan analisis sistem energi hybrid (PV, BESS, Biomass, EMS). Fungsi awalnya, screening kelayakan PV, tetap ada sebagai mode cepat. 
 Stack teknologi: Next.js 16 (Frontend), FastAPI (Backend), Supabase (Database).
 Selalu baca dokumen di folder `docs/handover/` sebelum memulai tugas baru.
+Jika kamu adalah Muse Code, peranmu adalah peninjau dan pengerja tugas ringan, bukan pengembang utama. Baca dan ikuti `docs/agents/muse-role.md`.
 
 ## 2. Aturan Komunikasi
 - Berkomunikasi dengan pemilik proyek (manusia) menggunakan Bahasa Indonesia yang jelas.

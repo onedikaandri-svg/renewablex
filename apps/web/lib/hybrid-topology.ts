@@ -279,7 +279,7 @@ export function syncProjectFromTopology(
 
   return {
     ...project,
-    schemaVersion: "0.7",
+    schemaVersion: "0.8",
     topology: cleanTopology,
     components: {
       ...project.components,
@@ -385,7 +385,7 @@ export function moveTopologyNode(
   );
   return {
     ...project,
-    schemaVersion: "0.7",
+    schemaVersion: "0.8",
     topology: topo,
   };
 }
@@ -499,7 +499,7 @@ export function setTopologyViewport(
   };
   return {
     ...project,
-    schemaVersion: "0.7",
+    schemaVersion: "0.8",
     topology: topo,
   };
 }
@@ -513,7 +513,7 @@ export function resetTopologyLayout(project: HybridProjectConfig): HybridProject
   topo.viewport = { ...DEFAULT_VIEWPORT };
   return {
     ...project,
-    schemaVersion: "0.7",
+    schemaVersion: "0.8",
     topology: topo,
   };
 }
