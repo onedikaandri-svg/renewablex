@@ -371,7 +371,6 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
                 label="Beban Dasar (Base Load)"
                 unit="kW"
                 min={0}
-                max={2000}
                 step={5}
                 value={lp.base_load_kw}
                 onChange={(v) => updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, base_load_kw: v } }))}
@@ -381,7 +380,6 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
                 label="Beban Puncak (Peak Load)"
                 unit="kW"
                 min={1}
-                max={5000}
                 step={10}
                 value={lp.peak_load_kw}
                 onChange={(v) => updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, peak_load_kw: v } }))}
