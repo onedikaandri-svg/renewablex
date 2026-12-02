@@ -76,6 +76,7 @@ class ProjectFinanceCapexBreakdown:
     contingency: float
     non_recoverable_vat: float
     idc: float
+    electrical: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -276,6 +277,8 @@ def _simulate_project_finance_scenario(
     reduced_tax_years: int,
     reduced_tax_rate: float,
     corporate_tax_rate: float,
+    electrical_capex: float = 0.0,
+    electrical_om_annual: float = 0.0,
     operating_capex_incl_idc_override: float | None = None,
 ) -> tuple[
     ProjectFinanceSummary,
@@ -474,7 +477,7 @@ def _simulate_project_finance_scenario(
             if diesel_fixed_om_override is not None
             else tech.diesel_fixed_om_cost
         )
-        fixed_om_exp = (pv_base_om + bess_base_om + bio_fix + diesel_fix) * om_esc
+        fixed_om_exp = (pv_base_om + bess_base_om + bio_fix + diesel_fix + electrical_om_annual) * om_esc
         var_om_exp = (
             tech.biomass_variable_om_cost
             + tech.biomass_startup_cost
@@ -660,6 +663,7 @@ def _simulate_project_finance_scenario(
             contingency=contingency_amount,
             non_recoverable_vat=non_recoverable_capex_vat,
             idc=total_idc,
+            electrical=electrical_capex,
         ),
     )
     return summary, tuple(income_rows), tuple(debt_rows), tuple(eq_rows)
@@ -675,6 +679,8 @@ def run_project_finance_analysis(
     diesel_capex: float,
     pv_base_om: float,
     bess_base_om: float,
+    electrical_capex: float = 0.0,
+    electrical_om_annual: float = 0.0,
 ) -> ProjectFinanceResult:
     """Menjalankan analisis Project Finance lengkap beserta 5 skenario sensitivitas subsidi."""
     fc = finance_config
@@ -713,7 +719,7 @@ def run_project_finance_analysis(
     )
     grace = fc.grace_period_years if fc.grace_period_years is not None else fc.construction_years
 
-    epc_capex = pv_capex + bess_capex + biomass_capex + diesel_capex
+    epc_capex = pv_capex + bess_capex + biomass_capex + diesel_capex + electrical_capex
     contingency_amount = epc_capex * float(fc.contingency_fraction_of_epc)
     subtotal_pre_vat = (
         epc_capex
@@ -747,6 +753,8 @@ def run_project_finance_analysis(
         "bess_capex": bess_capex,
         "biomass_capex": biomass_capex,
         "diesel_capex": diesel_capex,
+        "electrical_capex": electrical_capex,
+        "electrical_om_annual": electrical_om_annual,
         "land_and_site_capex": float(fc.land_and_site_capex),
         "development_and_consultancy_capex": float(fc.development_and_consultancy_capex),
         "bos_and_other_capex": float(fc.bos_and_other_capex),

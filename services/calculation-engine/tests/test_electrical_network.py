@@ -15,6 +15,8 @@ from app.hybrid.electrical_catalog import (
     derive_transformer_losses,
 )
 from app.hybrid.electrical_network import evaluate_electrical_network
+from app.hybrid.finance import FinanceConfig, run_financial_analysis
+from app.hybrid.lifetime import LifetimeConfig, run_lifetime_simulation
 from app.hybrid.load import generate_synthetic_load
 from app.hybrid.pv_detailed import PVDetailedConfig
 from app.hybrid.simulator import SimulationConfig, run_simulation
@@ -424,3 +426,485 @@ def test_electrical_api_endpoints_and_backward_compatibility() -> None:
         assert "electrical_summary" in sld_json
         assert sld_json["electrical_summary"]["validation"]["valid"] is True
         assert sld_json["electrical_summary"]["total_distribution_loss_kwh"] > 0.0
+
+
+def test_presets_endpoint_returns_hybrid_20kv_and_lv_simple_with_source_nodes_and_coords() -> None:
+    client = TestClient(app)
+    resp_presets = client.get("/v1/hybrid/electrical/presets")
+    assert resp_presets.status_code == 200
+    presets = resp_presets.json()["presets"]
+    preset_ids = [p["id"] for p in presets]
+    assert "hybrid_20kv_full" in preset_ids
+    assert "lv_simple" in preset_ids
+
+    for p in presets:
+        assert len(p.get("source_nodes", [])) > 0
+        assert len(p.get("panels", [])) > 0
+        assert len(p.get("cables", [])) > 0
+        for node in [*p["source_nodes"], *p["panels"], *p.get("transformers", [])]:
+            assert node.get("x") is not None
+            assert node.get("y") is not None
+
+        peak_payload = (
+            {"pv": 250.0, "bess": 150.0}
+            if p["id"] == "lv_simple"
+            else {"pv": 250.0, "bess": 150.0, "biomass": 250.0, "diesel": 250.0}
+        )
+        val_resp = client.post(
+            "/v1/hybrid/electrical/validate",
+            json={
+                "electrical_network": p,
+                "component_peak_kw": peak_payload,
+            },
+        )
+        assert val_resp.status_code == 200
+        assert val_resp.json()["validation"]["valid"] is True
+
+    empty_resp = client.post(
+        "/v1/hybrid/electrical/validate",
+        json={
+            "electrical_network": {
+                "main_outgoing_node_id": "",
+                "source_nodes": [],
+                "panels": [],
+                "transformers": [],
+                "cables": [],
+            },
+            "component_peak_kw": {"pv": 100.0},
+        },
+    )
+    assert empty_resp.status_code == 200
+    empty_val = empty_resp.json()["validation"]
+    assert empty_val["valid"] is False
+    assert any(e["code"] == "missing_main_outgoing_node" for e in empty_val["errors"])
+
+
+def test_custom_minimal_topology_pv_lv_panel_load() -> None:
+    net = {
+        "main_outgoing_node_id": "lv-custom",
+        "source_nodes": [
+            {
+                "id": "pv-custom",
+                "name": "PV Custom",
+                "kind": "pv",
+                "voltage_v": 400.0,
+                "rated_kw": 200.0,
+                "x": 100.0,
+                "y": 400.0,
+            },
+            {
+                "id": "load-custom",
+                "name": "Load Custom",
+                "kind": "load",
+                "voltage_v": 400.0,
+                "rated_kw": 200.0,
+                "x": 500.0,
+                "y": 400.0,
+            },
+        ],
+        "panels": [
+            {
+                "id": "lv-custom",
+                "name": "LV Panel Custom",
+                "category": "lv_panel",
+                "voltage_v": 400.0,
+                "busbar_rating_a": 630.0,
+                "phases": "3P4W",
+                "x": 300.0,
+                "y": 400.0,
+            }
+        ],
+        "transformers": [],
+        "cables": [
+            {
+                "id": "cbl-pv-lv-custom",
+                "name": "Kabel PV Custom",
+                "source_id": "pv-custom",
+                "target_id": "lv-custom",
+                "conductor": "Cu",
+                "voltage_class": "0.6/1kV",
+                "cross_section_mm2": 240.0,
+                "parallel_runs": 1,
+                "length_m": 60.0,
+                "power_factor": 0.95,
+            },
+            {
+                "id": "cbl-lv-load-custom",
+                "name": "Kabel Load Custom",
+                "source_id": "lv-custom",
+                "target_id": "load-custom",
+                "conductor": "Cu",
+                "voltage_class": "0.6/1kV",
+                "cross_section_mm2": 240.0,
+                "parallel_runs": 1,
+                "length_m": 40.0,
+                "power_factor": 0.95,
+            },
+        ],
+    }
+
+    p_kw = 200.0
+    spec = IEC_CABLE_CATALOG[("Cu", "0.6/1kV", 240.0)]
+    i_exp = (p_kw * 1000.0) / (math.sqrt(3.0) * 400.0 * 0.95)
+    sin_phi = math.sqrt(1.0 - 0.95 ** 2)
+
+    res = evaluate_electrical_network(net, component_peak_kw={"pv": p_kw, "load": p_kw})
+    s = res["summary"]
+    assert s["validation"]["valid"] is True
+    assert len(s["cables"]) == 2
+    by_id = {c["id"]: c for c in s["cables"]}
+
+    for cid, length_m in (("cbl-pv-lv-custom", 60.0), ("cbl-lv-load-custom", 40.0)):
+        r_eff = spec.r_ohm_per_km * (length_m / 1000.0)
+        x_eff = spec.x_ohm_per_km * (length_m / 1000.0)
+        loss_exp = (3.0 * (i_exp ** 2) * r_eff) / 1000.0
+        vdrop_exp = (math.sqrt(3.0) * i_exp * (r_eff * 0.95 + x_eff * sin_phi) / 400.0) * 100.0
+        assert by_id[cid]["peak_current_a"] == pytest.approx(i_exp, rel=1e-4)
+        assert by_id[cid]["annual_loss_kwh"] == pytest.approx(loss_exp, abs=1e-3)
+        assert by_id[cid]["peak_voltage_drop_pct"] == pytest.approx(vdrop_exp, rel=1e-3)
+
+    # Uji simulasi 8760 jam dengan topologi minimal kustom
+    tc = TimeConfig(step_minutes=60, timezone="Asia/Jakarta")
+    weather = _make_synthetic_weather(tc)
+    load = generate_synthetic_load(base_load_kw=80.0, peak_load_kw=180.0, time_config=tc, seed=7)
+    cfg = SimulationConfig(
+        project_name="Custom Minimal",
+        time_config=tc,
+        pv=PVDetailedConfig(capacity_kwp=220.0, inverter_ac_kw=200.0),
+        contract_version="0.7",
+        topology_mode="sld_detail",
+        electrical_network=net,
+    )
+    sim_res = run_simulation(cfg, weather, load)
+    assert sim_res.summary.max_balance_error_kw <= 1e-6
+    assert sim_res.electrical_summary is not None
+    assert sim_res.electrical_summary["total_cable_loss_kwh"] > 0.0
+
+    # Uji mismatch tegangan SourceNode (400 V) langsung ke Panel (20000 V)
+    bad_net = {
+        **net,
+        "panels": [{**net["panels"][0], "voltage_v": 20000.0, "category": "mv_switchgear"}],
+    }
+    bad_res = evaluate_electrical_network(bad_net, component_peak_kw={"pv": 100.0, "load": 100.0})
+    assert bad_res["summary"]["validation"]["valid"] is False
+    vm_errs = [e for e in bad_res["summary"]["validation"]["errors"] if e["code"] == "voltage_mismatch"]
+    assert len(vm_errs) >= 1
+    assert all(e["target_type"] == "edge" for e in vm_errs)
+
+
+def test_multi_unit_pv_proportional_power_distribution() -> None:
+    net = {
+        "main_outgoing_node_id": "mv-main",
+        "source_nodes": [
+            {"id": "pv-u1", "name": "PV Unit 1", "kind": "pv", "voltage_v": 400.0, "rated_kw": 400.0},
+            {"id": "pv-u2", "name": "PV Unit 2", "kind": "pv", "voltage_v": 400.0, "rated_kw": 200.0},
+        ],
+        "panels": [
+            {"id": "lv-1", "name": "LV Panel 1", "category": "lv_panel", "voltage_v": 400.0, "busbar_rating_a": 1000.0},
+            {"id": "lv-2", "name": "LV Panel 2", "category": "lv_panel", "voltage_v": 400.0, "busbar_rating_a": 1000.0},
+            {"id": "mv-main", "name": "MV Panel", "category": "mv_switchgear", "voltage_v": 20000.0, "busbar_rating_a": 630.0},
+        ],
+        "transformers": [
+            {
+                "id": "tr-step",
+                "name": "Trafo Step-Up Bersama",
+                "role": "step_up",
+                "rating_kva": 1000.0,
+                "primary_voltage_v": 400.0,
+                "secondary_voltage_v": 20000.0,
+                "p0_kw": 1.2,
+                "pk_kw": 7.5,
+            }
+        ],
+        "cables": [
+            {
+                "id": "cbl-u1-lv1",
+                "name": "Feeder PV U1",
+                "source_id": "pv-u1",
+                "target_id": "lv-1",
+                "conductor": "Cu",
+                "voltage_class": "0.6/1kV",
+                "cross_section_mm2": 240.0,
+                "parallel_runs": 2,
+                "length_m": 40.0,
+            },
+            {
+                "id": "cbl-u2-lv2",
+                "name": "Feeder PV U2",
+                "source_id": "pv-u2",
+                "target_id": "lv-2",
+                "conductor": "Cu",
+                "voltage_class": "0.6/1kV",
+                "cross_section_mm2": 240.0,
+                "parallel_runs": 2,
+                "length_m": 40.0,
+            },
+            {
+                "id": "cbl-lv1-tr",
+                "name": "LV1 ke Trafo",
+                "source_id": "lv-1",
+                "target_id": "tr-step",
+                "conductor": "Cu",
+                "voltage_class": "0.6/1kV",
+                "cross_section_mm2": 240.0,
+                "parallel_runs": 2,
+                "length_m": 20.0,
+            },
+            {
+                "id": "cbl-lv2-tr",
+                "name": "LV2 ke Trafo",
+                "source_id": "lv-2",
+                "target_id": "tr-step",
+                "conductor": "Cu",
+                "voltage_class": "0.6/1kV",
+                "cross_section_mm2": 240.0,
+                "parallel_runs": 2,
+                "length_m": 20.0,
+            },
+            {
+                "id": "cbl-tr-mv",
+                "name": "Trafo ke MV",
+                "source_id": "tr-step",
+                "target_id": "mv-main",
+                "conductor": "Cu",
+                "voltage_class": "12/20kV",
+                "cross_section_mm2": 95.0,
+                "parallel_runs": 1,
+                "length_m": 30.0,
+            },
+        ],
+    }
+
+    res_peak = evaluate_electrical_network(net, component_peak_kw={"pv": 600.0})
+    sum_peak = res_peak["summary"]
+    assert sum_peak["validation"]["valid"] is True
+    for item in [*sum_peak["validation"]["errors"], *sum_peak["validation"]["warnings"]]:
+        assert item["target_type"] in ("node", "edge")
+
+    cables_peak = {c["id"]: c for c in sum_peak["cables"]}
+    i_400 = (400.0 * 1000.0) / (math.sqrt(3.0) * 400.0 * 0.95)
+    i_200 = (200.0 * 1000.0) / (math.sqrt(3.0) * 400.0 * 0.95)
+    i_600_mv = (600.0 * 1000.0) / (math.sqrt(3.0) * 20000.0 * 0.95)
+    assert cables_peak["cbl-u1-lv1"]["peak_current_a"] == pytest.approx(i_400, rel=1e-3)
+    assert cables_peak["cbl-u2-lv2"]["peak_current_a"] == pytest.approx(i_200, rel=1e-3)
+    assert cables_peak["cbl-tr-mv"]["peak_current_a"] == pytest.approx(i_600_mv, rel=1e-3)
+    assert sum_peak["transformers"][0]["peak_kva"] == pytest.approx(600.0 / 0.95, rel=1e-3)
+
+    # Uji distribusi 8760 jam identik proporsional
+    res_8760 = evaluate_electrical_network(net, component_hourly_kw={"pv": np.full(8760, 600.0)})
+    cables_8760 = {c["id"]: c for c in res_8760["summary"]["cables"]}
+    assert cables_8760["cbl-u1-lv1"]["annual_loss_kwh"] == pytest.approx(
+        4.0 * cables_8760["cbl-u2-lv2"]["annual_loss_kwh"], rel=1e-4
+    )
+    assert res_8760["summary"]["transformers"][0]["peak_kva"] == pytest.approx(600.0 / 0.95, rel=1e-3)
+
+
+def test_electrical_capex_and_om_integrated_into_finance_and_zero_in_simple_mode() -> None:
+    tc = TimeConfig(step_minutes=60, timezone="Asia/Jakarta")
+    weather = _make_synthetic_weather(tc)
+    load = generate_synthetic_load(base_load_kw=120.0, peak_load_kw=300.0, time_config=tc, seed=11)
+    pv_cfg = PVDetailedConfig(capacity_kwp=450.0, inverter_ac_kw=400.0)
+
+    net = {
+        "main_outgoing_node_id": "mv-out",
+        "source_nodes": [
+            {"id": "pv-1", "name": "PV 1", "kind": "pv", "voltage_v": 400.0, "rated_kw": 400.0},
+            {"id": "load-1", "name": "Beban", "kind": "load", "voltage_v": 20000.0, "rated_kw": 300.0},
+        ],
+        "panels": [
+            {
+                "id": "lv-1",
+                "name": "LV Panel",
+                "category": "lv_panel",
+                "voltage_v": 400.0,
+                "busbar_rating_a": 1000.0,
+                "capex": 100_000_000.0,
+            },
+            {
+                "id": "mv-out",
+                "name": "MV Outgoing",
+                "category": "mv_switchgear",
+                "voltage_v": 20000.0,
+                "busbar_rating_a": 630.0,
+                "capex": 250_000_000.0,
+            },
+        ],
+        "transformers": [
+            {
+                "id": "tr-1",
+                "name": "Trafo Step-Up",
+                "role": "step_up",
+                "rating_kva": 800.0,
+                "primary_voltage_v": 400.0,
+                "secondary_voltage_v": 20000.0,
+                "capex": 300_000_000.0,
+                "om_annual": 12_000_000.0,
+            }
+        ],
+        "cables": [
+            {
+                "id": "cbl-1",
+                "name": "PV to LV",
+                "source_id": "pv-1",
+                "target_id": "lv-1",
+                "conductor": "Cu",
+                "voltage_class": "0.6/1kV",
+                "cross_section_mm2": 240.0,
+                "parallel_runs": 2,
+                "length_m": 40.0,
+                "capex_per_m": 1_000_000.0,
+            },
+            {
+                "id": "cbl-2",
+                "name": "LV to Trafo",
+                "source_id": "lv-1",
+                "target_id": "tr-1",
+                "conductor": "Cu",
+                "voltage_class": "0.6/1kV",
+                "cross_section_mm2": 240.0,
+                "parallel_runs": 2,
+                "length_m": 20.0,
+                "capex_per_m": 1_000_000.0,
+            },
+            {
+                "id": "cbl-3",
+                "name": "Trafo to MV",
+                "source_id": "tr-1",
+                "target_id": "mv-out",
+                "conductor": "Cu",
+                "voltage_class": "12/20kV",
+                "cross_section_mm2": 95.0,
+                "parallel_runs": 1,
+                "length_m": 30.0,
+                "capex_per_m": 500_000.0,
+            },
+            {
+                "id": "cbl-4",
+                "name": "MV to Load",
+                "source_id": "mv-out",
+                "target_id": "load-1",
+                "conductor": "Cu",
+                "voltage_class": "12/20kV",
+                "cross_section_mm2": 95.0,
+                "parallel_runs": 1,
+                "length_m": 20.0,
+                "capex_per_m": 500_000.0,
+            },
+        ],
+    }
+
+    expected_panel_capex = 350_000_000.0
+    expected_trafo_capex = 300_000_000.0
+    expected_cable_capex = 2 * 40 * 1_000_000.0 + 2 * 20 * 1_000_000.0 + 30 * 500_000.0 + 20 * 500_000.0
+    expected_total_capex = expected_panel_capex + expected_trafo_capex + expected_cable_capex
+    expected_om = 12_000_000.0
+
+    lt_cfg = LifetimeConfig(project_lifetime_years=10, multi_year_mode="scaled_year_1")
+    fin_cfg = FinanceConfig(
+        currency_code="IDR",
+        discount_rate=0.10,
+        om_escalation_rate=0.0,
+        tariff_escalation_rate=0.0,
+        electricity_tariff_per_kwh=1445.0,
+        pv_capex_per_kwp=11_500_000.0,
+        pv_om_fraction_of_capex=0.015,
+    )
+
+    cfg_simple = SimulationConfig(
+        project_name="Finance Simple",
+        time_config=tc,
+        pv=pv_cfg,
+        contract_version="0.7",
+        topology_mode="simple",
+    )
+    lt_simple = run_lifetime_simulation(cfg_simple, weather, load, lt_cfg)
+    fin_simple = run_financial_analysis(lt_simple, fin_cfg)
+    assert fin_simple.summary.electrical_capex_panel == 0.0
+    assert fin_simple.summary.electrical_capex_transformer == 0.0
+    assert fin_simple.summary.electrical_capex_cable == 0.0
+    assert fin_simple.summary.total_electrical_capex == 0.0
+    assert fin_simple.summary.total_electrical_om_annual == 0.0
+    assert fin_simple.lcoe_breakdown.capex_electrical == 0.0
+
+    cfg_sld = SimulationConfig(
+        project_name="Finance SLD",
+        time_config=tc,
+        pv=pv_cfg,
+        contract_version="0.7",
+        topology_mode="sld_detail",
+        electrical_network=net,
+    )
+    lt_sld = run_lifetime_simulation(cfg_sld, weather, load, lt_cfg)
+    fin_sld = run_financial_analysis(lt_sld, fin_cfg)
+
+    sched = lt_sld.year_1_result.electrical_summary["equipment_schedule"]  # type: ignore[index]
+    assert sched["electrical_capex_panel"] == pytest.approx(expected_panel_capex)
+    assert sched["electrical_capex_transformer"] == pytest.approx(expected_trafo_capex)
+    assert sched["electrical_capex_cable"] == pytest.approx(expected_cable_capex)
+    assert sched["total_electrical_capex"] == pytest.approx(expected_total_capex)
+    assert sched["total_electrical_om_annual"] == pytest.approx(expected_om)
+
+    assert fin_sld.summary.electrical_capex_panel == pytest.approx(expected_panel_capex)
+    assert fin_sld.summary.electrical_capex_transformer == pytest.approx(expected_trafo_capex)
+    assert fin_sld.summary.electrical_capex_cable == pytest.approx(expected_cable_capex)
+    assert fin_sld.summary.total_electrical_capex == pytest.approx(expected_total_capex)
+    assert fin_sld.summary.total_electrical_om_annual == pytest.approx(expected_om)
+    assert fin_sld.summary.gross_capex == pytest.approx(fin_simple.summary.gross_capex + expected_total_capex)
+    assert fin_sld.schedule[0].capex_outflow == pytest.approx(fin_simple.schedule[0].capex_outflow + expected_total_capex)
+    assert fin_sld.schedule[1].om_cost == pytest.approx(fin_simple.schedule[1].om_cost + expected_om)
+    assert fin_sld.lcoe_breakdown.capex_electrical > 0.0
+    assert fin_sld.lcoe_breakdown.total == pytest.approx(fin_sld.summary.lcoe, rel=1e-9)
+    assert fin_sld.summary.lcoe > fin_simple.summary.lcoe
+    assert fin_sld.summary.npv < fin_simple.summary.npv
+
+    # Mode project_finance harus memasukkan CAPEX & O&M kelistrikan
+    pf_cfg = FinanceConfig(
+        currency_code="IDR",
+        finance_mode="project_finance",
+        discount_rate=0.10,
+        om_escalation_rate=0.0,
+        tariff_escalation_rate=0.0,
+        electricity_tariff_per_kwh=1445.0,
+        pv_capex_per_kwp=11_500_000.0,
+        pv_om_fraction_of_capex=0.015,
+        construction_years=1,
+        operation_years=10,
+        equity_ratio=1.0,
+        debt_ratio=0.0,
+    )
+    pf_simple = run_financial_analysis(lt_simple, pf_cfg)
+    pf_sld = run_financial_analysis(lt_sld, pf_cfg)
+    assert pf_simple.project_finance is not None
+    assert pf_sld.project_finance is not None
+    assert pf_simple.project_finance.summary.capex_breakdown.electrical == 0.0
+    assert pf_sld.project_finance.summary.capex_breakdown.electrical == pytest.approx(expected_total_capex)
+    assert pf_sld.project_finance.summary.total_capex_incl_idc == pytest.approx(
+        pf_simple.project_finance.summary.total_capex_incl_idc + expected_total_capex
+    )
+
+    # Uji via API POST /v1/hybrid/simulate (PV + load sesuai topologi net)
+    client = TestClient(app)
+    sample = client.get("/v1/hybrid/presets").json()["sample_config"]
+    sample["components"]["bess"]["enabled"] = False
+    sample["components"]["biomass"]["enabled"] = False
+    sample["output_options"] = {"include_hourly": False, "include_daily": False, "include_trace_reasons": False}
+    with patch("app.api.hybrid._weather_provider.get_weather", return_value=weather):
+        r_simple = client.post("/v1/hybrid/simulate", json=sample).json()
+        r_sld = client.post(
+            "/v1/hybrid/simulate",
+            json={
+                **sample,
+                "contract_version": "0.7",
+                "simulation": {
+                    **sample["simulation"],
+                    "topology_mode": "sld_detail",
+                    "electrical_network": net,
+                },
+            },
+        ).json()
+        assert r_sld["finance_summary"]["total_electrical_capex"] == pytest.approx(expected_total_capex)
+        assert r_sld["finance_summary"]["gross_capex"] == pytest.approx(
+            r_simple["finance_summary"]["gross_capex"] + expected_total_capex
+        )
+        assert r_sld["lcoe_breakdown"]["capex_electrical"] > 0.0
+        assert r_simple["lcoe_breakdown"]["capex_electrical"] == 0.0

@@ -11,6 +11,7 @@ from app.hybrid.components import PVHourlyOutput, PVWattsConfig
 from app.hybrid.finance import (
     FinanceConfig,
     FinanceResult,
+    _extract_electrical_financials,
     run_financial_analysis,
     run_financial_analysis_from_yearly,
     validate_finance_config,
@@ -371,6 +372,8 @@ def _evaluate_pair_shifts(
     bio_kw = sim_cfg.biomass.rated_capacity_kw if sim_cfg.biomass is not None else 0.0
     diesel_kw = sim_cfg.diesel.rated_capacity_kw if sim_cfg.diesel is not None else 0.0
 
+    e_panel, e_trafo, e_cable, e_om = _extract_electrical_financials(lifetime_res.year_1_result)
+
     return run_financial_analysis_from_yearly(
         yearly=yearly,
         finance_config=fin_cfg,
@@ -378,6 +381,10 @@ def _evaluate_pair_shifts(
         bess_capacity_kwh=bess_kwh,
         biomass_capacity_kw=bio_kw,
         diesel_capacity_kw=diesel_kw,
+        electrical_capex_panel=e_panel,
+        electrical_capex_transformer=e_trafo,
+        electrical_capex_cable=e_cable,
+        electrical_om_annual=e_om,
     )
 
 

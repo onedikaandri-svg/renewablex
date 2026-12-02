@@ -233,6 +233,8 @@ def run_from_config_file(config_path: Path, output_dir: Path) -> SimulationResul
         dispatch=dispatch_config,
         biomass=biomass_config,
         diesel=diesel_config,
+        topology_mode=str(sim_raw.get("topology_mode", "simple")),
+        electrical_network=sim_raw.get("electrical_network"),
     )
 
     weather = _load_weather_from_config(cfg, base_dir, time_config)

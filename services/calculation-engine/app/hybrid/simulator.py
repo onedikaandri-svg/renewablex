@@ -712,13 +712,18 @@ def run_simulation(
 
     electrical_summary: dict[str, Any] | None = None
     if config.topology_mode == "sld_detail" and config.electrical_network is not None:
-        component_hourly_kw: dict[str, np.ndarray] = {"pv": pv_generation_kw}
+        component_hourly_kw: dict[str, np.ndarray] = {
+            "pv": pv_generation_kw,
+            "load": served_load_kw,
+        }
         if bess_component is not None:
             component_hourly_kw["bess"] = discharge_kw - charge_kw
         if biomass_component is not None:
             component_hourly_kw["biomass"] = biomass_generation_kw
         if diesel_component is not None:
             component_hourly_kw["diesel"] = diesel_generation_kw
+        if dispatch_cfg.allow_grid_import or dispatch_cfg.allow_grid_export:
+            component_hourly_kw["grid"] = grid_import_kw - grid_export_kw
 
         elec_eval = evaluate_electrical_network(
             config.electrical_network,
@@ -751,11 +756,11 @@ def run_simulation(
                 g_import_t = float(grid_import_kw[t])
 
             total_supply_t = total_gen_t + dis_t + g_import_t
-            avail_after_base = max(total_supply_t - base_losses_t, 0.0)
-            served_sld_t = min(avail_after_base, sld_loss_t)
-            remaining_for_load_t = max(avail_after_base - served_sld_t - chg_t, 0.0)
+            avail_for_sld = max(total_supply_t - base_losses_t - chg_t, 0.0)
+            served_sld_t = min(avail_for_sld, sld_loss_t)
+            remaining_for_load_t = max(avail_for_sld - served_sld_t, 0.0)
             served_t = min(remaining_for_load_t, demand_t)
-            surplus_t = max(avail_after_base - served_sld_t - chg_t - served_t, 0.0)
+            surplus_t = max(remaining_for_load_t - served_t, 0.0)
 
             if dispatch_cfg.allow_grid_export:
                 g_export_t = surplus_t
