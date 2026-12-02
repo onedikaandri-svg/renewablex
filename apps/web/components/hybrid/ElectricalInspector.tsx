@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import type { SldSelection } from "@/components/hybrid/SldDetailCanvas";
+import { IconCopy, IconLink, IconSliders, IconTrash } from "@/components/Icons";
 import {
   computeCablePreview,
   computeTransformerPreview,
@@ -17,10 +17,19 @@ import type {
   ElectricalNetworkConfig,
   ElectricalValidateResponse,
   ElectricalValidationIssue,
+  HybridProjectConfig,
   PanelNodeConfig,
+  TerminalNodeConfig,
+  TerminalNodeKind,
   TransformerNodeConfig,
 } from "@/lib/hybrid-types";
 import { tr, usePreferences, type LangCode } from "@/lib/preferences";
+import {
+  deleteSldElement,
+  duplicateSldNode,
+  getAllSldNodes,
+  type SldSelection,
+} from "@/lib/sld-graph-utils";
 
 function statusChipInfo(
   status: "ok" | "warning" | "error",
@@ -58,24 +67,37 @@ function parseCommaList(val: string): string[] {
 }
 
 export default function ElectricalInspector({
+  project,
   network,
   selection,
   validationResult,
   previewMap,
   onChangeNetwork,
+  onSelect,
+  onStartConnectFrom,
+  onOpenComponentSettings,
+  onNotify,
 }: {
+  project: HybridProjectConfig;
   network: ElectricalNetworkConfig;
-  selection: SldSelection;
+  selection: SldSelection | null;
   validationResult: ElectricalValidateResponse | null;
   previewMap: NetworkPreviewMap;
   onChangeNetwork: (next: ElectricalNetworkConfig) => void;
+  onSelect: (sel: SldSelection | null) => void;
+  onStartConnectFrom: (nodeId: string) => void;
+  onOpenComponentSettings: (kind: TerminalNodeKind) => void;
+  onNotify?: (message: string, tone: "info" | "success" | "error") => void;
 }) {
   const { lang } = usePreferences();
+
+  const allNodes = useMemo(() => getAllSldNodes(network), [network]);
 
   const matchingIssues = useMemo<{
     errors: ElectricalValidationIssue[];
     warnings: ElectricalValidationIssue[];
   }>(() => {
+    if (!selection) return { errors: [], warnings: [] };
     const errors = (validationResult?.validation.errors ?? []).filter(
       (i) => i.target_id === selection.id,
     );
@@ -83,7 +105,7 @@ export default function ElectricalInspector({
       (i) => i.target_id === selection.id,
     );
     return { errors, warnings };
-  }, [validationResult, selection.id]);
+  }, [validationResult, selection]);
 
   const previewNote = tr(
     lang,
@@ -91,6 +113,58 @@ export default function ElectricalInspector({
     "Estimasi pratinjau input, hasil resmi dihitung mesin simulasi.",
     "入力プレビューの概算値です。公式結果はシミュレーションエンジンが計算します。",
   );
+
+  function handleDuplicate() {
+    if (!selection) return;
+    const res = duplicateSldNode(network, selection);
+    onChangeNetwork(res.network);
+    onSelect(res.selection);
+    onNotify?.(
+      tr(lang, "Element duplicated.", "Komponen berhasil diduplikasi.", "機器を複製しました。"),
+      "success",
+    );
+  }
+
+  function handleDelete() {
+    if (!selection) return;
+    const next = deleteSldElement(network, selection);
+    onChangeNetwork(next);
+    onSelect(null);
+    onNotify?.(
+      tr(
+        lang,
+        "Element and connected cables removed.",
+        "Komponen dan kabel terkait dihapus.",
+        "機器と接続ケーブルを削除しました。",
+      ),
+      "info",
+    );
+  }
+
+  function renderActionStrip(nodeId?: string) {
+    return (
+      <div className="inspector-action-strip">
+        {nodeId && (
+          <button
+            type="button"
+            className="sld-pill-btn"
+            onClick={() => onStartConnectFrom(nodeId)}
+          >
+            <IconLink size={14} />
+            <span>{tr(lang, "Connect Cable", "Sambungkan Kabel", "ケーブル接続")}</span>
+          </button>
+        )}
+        <button type="button" className="sld-pill-btn" onClick={handleDuplicate}>
+          <IconCopy size={14} />
+          <span>{tr(lang, "Duplicate", "Duplikasi", "複製")}</span>
+        </button>
+        <button type="button" className="sld-pill-btn is-danger" onClick={handleDelete}>
+          <IconTrash size={14} />
+          <span>{tr(lang, "Delete", "Hapus", "削除")}</span>
+        </button>
+      </div>
+    );
+  }
 
   function renderValidationBanner() {
     if (matchingIssues.errors.length === 0 && matchingIssues.warnings.length === 0) {
@@ -117,6 +191,41 @@ export default function ElectricalInspector({
           ))}
         </ul>
       </div>
+    );
+  }
+
+  if (!selection) {
+    return (
+      <section
+        id="component-inspector-panel"
+        tabIndex={-1}
+        className="inspector-card-clean"
+        aria-label={tr(lang, "SLD Inspector", "Inspector SLD", "SLDインスペクタ")}
+      >
+        <div className="inspector-header">
+          <div>
+            <span className="inspector-eyebrow">
+              {tr(lang, "SLD Inspector", "Inspector SLD", "SLDインスペクタ")}
+            </span>
+            <h2>
+              {tr(
+                lang,
+                "Select a component or cable",
+                "Pilih komponen atau kabel",
+                "機器またはケーブルを選択",
+              )}
+            </h2>
+          </div>
+        </div>
+        <p className="note" style={{ margin: 0 }}>
+          {tr(
+            lang,
+            "Click any panel, transformer, generator, or cable on the canvas to inspect parameters, rename, duplicate, or delete it. Use + Add Component to build your custom electrical topology.",
+            "Klik panel, transformator, unit pembangkit, atau kabel di kanvas untuk melihat parameter, mengubah nama, duplikasi, atau menghapus. Gunakan tombol Tambah Komponen untuk menyusun jaringan listrik kustom.",
+            "キャンバス上の盤、変圧器、発電設備、またはケーブルをクリックしてパラメータ設定や複製・削除を行います。",
+          )}
+        </p>
+      </section>
     );
   }
 
@@ -177,25 +286,83 @@ export default function ElectricalInspector({
       <section
         id="component-inspector-panel"
         tabIndex={-1}
-        className="card"
+        className="inspector-card-clean"
         aria-label={tr(lang, "Cable feeder inspector", "Inspector kabel feeder", "ケーブルインスペクタ")}
       >
-        {/* Zona 1: Header */}
+        {/* Zona 1: Header Editable */}
         <div className="inspector-header">
-          <div>
+          <div style={{ flex: "1 1 200px", minWidth: 0 }}>
             <span className="inspector-eyebrow">
               {`${cableCode} | ${cable.voltage_class} (${cable.source_id} -> ${cable.target_id})`}
             </span>
-            <h2>{cable.name}</h2>
+            <input
+              type="text"
+              className="inspector-name-input"
+              aria-label={tr(lang, "Cable name", "Nama kabel", "ケーブル名")}
+              value={cable.name}
+              onChange={(e) => updateCable({ name: e.target.value })}
+            />
           </div>
           <span className={chip.className}>{chip.label}</span>
         </div>
+
+        {renderActionStrip()}
 
         {/* Zona 2: Banner Validasi */}
         {renderValidationBanner()}
 
         {/* Zona 3: Mode Simple + Live Preview */}
         <div className="inspector-section-grid">
+          <div className="field-row">
+            <label htmlFor="cable-source">{tr(lang, "From Node", "Dari Node", "始点ノード")}</label>
+            <select
+              id="cable-source"
+              value={cable.source_id}
+              onChange={(e) => {
+                const nextSrc = e.target.value;
+                if (nextSrc !== cable.target_id) updateCable({ source_id: nextSrc });
+              }}
+            >
+              {allNodes.map((n) => (
+                <option key={n.id} value={n.id} disabled={n.id === cable.target_id}>
+                  {n.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field-row">
+            <label htmlFor="cable-target">{tr(lang, "To Node", "Ke Node", "終点ノード")}</label>
+            <select
+              id="cable-target"
+              value={cable.target_id}
+              onChange={(e) => {
+                const nextDst = e.target.value;
+                if (nextDst !== cable.source_id) updateCable({ target_id: nextDst });
+              }}
+            >
+              {allNodes.map((n) => (
+                <option key={n.id} value={n.id} disabled={n.id === cable.source_id}>
+                  {n.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="field-row">
+            <label htmlFor="cable-vclass">{tr(lang, "Voltage Class", "Kelas Tegangan", "定格電圧クラス")}</label>
+            <select
+              id="cable-vclass"
+              value={cable.voltage_class}
+              onChange={(e) =>
+                updateCable({ voltage_class: e.target.value as "0.6/1kV" | "12/20kV" })
+              }
+            >
+              <option value="0.6/1kV">0.6/1kV (LV)</option>
+              <option value="12/20kV">12/20kV (MV)</option>
+            </select>
+          </div>
+
           <div className="field-row">
             <label htmlFor="cable-conductor">{tr(lang, "Conductor", "Konduktor", "導体")}</label>
             <select
@@ -223,7 +390,7 @@ export default function ElectricalInspector({
           </div>
 
           <div className="field-row">
-            <label htmlFor="cable-section">{tr(lang, "Cross Section (mm2)", "Luas Penampang (mm2)", "断面積 (mm2)")}</label>
+            <label htmlFor="cable-section">{tr(lang, "Cross Section (mm2)", "Penampang (mm2)", "断面積 (mm2)")}</label>
             <select
               id="cable-section"
               value={cable.cross_section_mm2}
@@ -238,7 +405,7 @@ export default function ElectricalInspector({
           </div>
 
           <div className="field-row">
-            <label htmlFor="cable-runs">{tr(lang, "Parallel Runs", "Jumlah Jalur Paralel (run)", "並列条数 (run)")}</label>
+            <label htmlFor="cable-runs">{tr(lang, "Parallel Runs", "Jalur Paralel (run)", "並列条数 (run)")}</label>
             <input
               id="cable-runs"
               type="number"
@@ -265,7 +432,7 @@ export default function ElectricalInspector({
           </div>
 
           <div className="field-row">
-            <label htmlFor="cable-brk-type">{tr(lang, "Feeder Breaker", "Tipe Pemutus Feeder", "遮断器タイプ")}</label>
+            <label htmlFor="cable-brk-type">{tr(lang, "Feeder Breaker", "Pemutus Feeder", "遮断器")}</label>
             <select
               id="cable-brk-type"
               value={prot.breaker_type}
@@ -279,7 +446,7 @@ export default function ElectricalInspector({
           </div>
 
           <div className="field-row">
-            <label htmlFor="cable-brk-af">{tr(lang, "Frame (AF)", "Frame Pemutus (AF)", "フレーム (AF)")}</label>
+            <label htmlFor="cable-brk-af">{tr(lang, "Frame (AF)", "Frame (AF)", "フレーム (AF)")}</label>
             <input
               id="cable-brk-af"
               type="number"
@@ -291,7 +458,7 @@ export default function ElectricalInspector({
           </div>
 
           <div className="field-row">
-            <label htmlFor="cable-brk-at">{tr(lang, "Trip Rating (AT)", "Setelan Trip (AT)", "トリップ設定 (AT)")}</label>
+            <label htmlFor="cable-brk-at">{tr(lang, "Trip Rating (AT)", "Trip Rating (AT)", "トリップ (AT)")}</label>
             <input
               id="cable-brk-at"
               type="number"
@@ -301,9 +468,20 @@ export default function ElectricalInspector({
               onChange={(e) => updateProtection({ trip_at: Math.max(10, Number(e.target.value) || 100) })}
             />
           </div>
+
+          <div className="field-row">
+            <label className="checkbox-row" htmlFor="cable-bidir">
+              <input
+                id="cable-bidir"
+                type="checkbox"
+                checked={Boolean(cable.bidirectional)}
+                onChange={(e) => updateCable({ bidirectional: e.target.checked })}
+              />
+              <span>{tr(lang, "Bidirectional flow", "Aliran dua arah", "双方向潮流")}</span>
+            </label>
+          </div>
         </div>
 
-        {/* Live Preview Read-Only */}
         <div className="inspector-preview-box">
           <div className="elec-preview-grid">
             <div className="elec-preview-item">
@@ -327,12 +505,12 @@ export default function ElectricalInspector({
                       : "var(--success)",
                 }}
               >
-                {`${formatNumber(preview.voltageDropPct, lang, 2)}% (batas <= ${formatNumber(cable.max_voltage_drop_pct ?? 3.0, lang, 1)}%)`}
+                {`${formatNumber(preview.voltageDropPct, lang, 2)}% (<= ${formatNumber(cable.max_voltage_drop_pct ?? 3.0, lang, 1)}%)`}
               </strong>
             </div>
             <div className="elec-preview-item">
               <span className="elec-preview-label">
-                {tr(lang, "Peak Cable Loss", "Rugi Kabel Beban Puncak", "ピーク時ケーブル損失")}
+                {tr(lang, "Peak Cable Loss", "Rugi Puncak Kabel", "ピーク損失")}
               </span>
               <strong className="elec-preview-val">{`${formatNumber(preview.peakLossKw, lang, 3)} kW`}</strong>
             </div>
@@ -340,10 +518,10 @@ export default function ElectricalInspector({
           <p className="inspector-preview-note">{previewNote}</p>
         </div>
 
-        {/* Zona 4: Mode Advanced Accordion */}
+        {/* Zona 4: Accordion Advanced */}
         <details className="inspector-accordion">
           <summary>
-            <span>{tr(lang, "Advanced Cable & Protection Parameters", "Parameter Lanjutan Kabel & Proteksi", "ケーブル・保護詳細設定")}</span>
+            <span>{tr(lang, "Advanced Cable & Protection", "Parameter Lanjutan Kabel & Proteksi", "ケーブル・保護詳細設定")}</span>
             <span className="chip">{advOverrideCount}</span>
           </summary>
           <div className="inspector-accordion-body inspector-section-grid">
@@ -442,7 +620,7 @@ export default function ElectricalInspector({
             </div>
 
             <div className="field-row">
-              <label htmlFor="cable-icu">{tr(lang, "Breaking Capacity Icu (kA)", "Kapasitas Pemutusan Icu (kA)", "遮断容量 Icu (kA)")}</label>
+              <label htmlFor="cable-icu">{tr(lang, "Breaking Capacity Icu (kA)", "Icu (kA)", "遮断容量 Icu (kA)")}</label>
               <input
                 id="cable-icu"
                 type="number"
@@ -454,7 +632,7 @@ export default function ElectricalInspector({
             </div>
 
             <div className="field-row">
-              <label htmlFor="cable-ct">{tr(lang, "CT Primary Ratio (A)", "Rasio CT Primer (A)", "CT一次定格 (A)")}</label>
+              <label htmlFor="cable-ct">{tr(lang, "CT Primary (A)", "Rasio CT Primer (A)", "CT一次 (A)")}</label>
               <input
                 id="cable-ct"
                 type="number"
@@ -467,7 +645,7 @@ export default function ElectricalInspector({
             </div>
 
             <div className="field-row">
-              <label htmlFor="cable-relay">{tr(lang, "Relay Codes", "Kode Relay (pisahkan koma)", "保護リレーコード")}</label>
+              <label htmlFor="cable-relay">{tr(lang, "Relay Codes", "Kode Relay", "保護リレー")}</label>
               <input
                 id="cable-relay"
                 type="text"
@@ -478,7 +656,7 @@ export default function ElectricalInspector({
             </div>
 
             <div className="field-row">
-              <label htmlFor="cable-capex-m">{tr(lang, "Cable Cost per Meter", "Biaya Kabel per Meter", "ケーブル単価 (/m)")}</label>
+              <label htmlFor="cable-capex-m">{tr(lang, "CAPEX per Meter", "CAPEX per Meter", "単価 (/m)")}</label>
               <input
                 id="cable-capex-m"
                 type="number"
@@ -532,19 +710,26 @@ export default function ElectricalInspector({
       <section
         id="component-inspector-panel"
         tabIndex={-1}
-        className="card"
+        className="inspector-card-clean"
         aria-label={tr(lang, "Transformer inspector", "Inspector transformator", "変圧器インスペクタ")}
       >
         <div className="inspector-header">
-          <div>
+          <div style={{ flex: "1 1 200px", minWidth: 0 }}>
             <span className="inspector-eyebrow">
               {`${trafo.role.toUpperCase()} | ${trafo.primary_voltage_v} V / ${trafo.secondary_voltage_v} V`}
             </span>
-            <h2>{trafo.name}</h2>
+            <input
+              type="text"
+              className="inspector-name-input"
+              aria-label={tr(lang, "Transformer name", "Nama transformator", "変圧器名")}
+              value={trafo.name}
+              onChange={(e) => updateTrafo({ name: e.target.value })}
+            />
           </div>
           <span className={chip.className}>{chip.label}</span>
         </div>
 
+        {renderActionStrip(trafo.id)}
         {renderValidationBanner()}
 
         <div className="inspector-section-grid">
@@ -564,7 +749,7 @@ export default function ElectricalInspector({
           </div>
 
           <div className="field-row">
-            <label htmlFor="tr-kva">{tr(lang, "Rated Capacity (kVA)", "Kapasitas Rating (kVA)", "定格容量 (kVA)")}</label>
+            <label htmlFor="tr-kva">{tr(lang, "Rated Capacity (kVA)", "Rating (kVA)", "定格容量 (kVA)")}</label>
             <input
               id="tr-kva"
               type="number"
@@ -617,13 +802,13 @@ export default function ElectricalInspector({
           <div className="elec-preview-grid">
             <div className="elec-preview-item">
               <span className="elec-preview-label">
-                {tr(lang, "Estimated Peak Load", "Estimasi Beban Puncak", "ピーク負荷概算")}
+                {tr(lang, "Estimated Peak Load", "Beban Puncak", "ピーク負荷")}
               </span>
               <strong className="elec-preview-val">{`${formatNumber(preview.peakKva, lang, 1)} kVA`}</strong>
             </div>
             <div className="elec-preview-item">
               <span className="elec-preview-label">
-                {tr(lang, "Loading Ratio", "Rasio Pembebanan", "負荷率")}
+                {tr(lang, "Loading Ratio", "Pembebanan", "負荷率")}
               </span>
               <strong
                 className="elec-preview-val"
@@ -636,14 +821,12 @@ export default function ElectricalInspector({
                         : "var(--success)",
                 }}
               >
-                {`${formatNumber(preview.loadingPct, lang, 1)}% (${
-                  preview.loadingPct > 100 ? ">100%" : preview.loadingPct > 85 ? "85-100%" : "<85%"
-                })`}
+                {`${formatNumber(preview.loadingPct, lang, 1)}%`}
               </strong>
             </div>
             <div className="elec-preview-item">
               <span className="elec-preview-label">
-                {tr(lang, "Estimated P0 / Pk", "Estimasi Rugi P0 / Pk", "無負荷損 P0 / 銅損 Pk")}
+                {tr(lang, "Estimated P0 / Pk", "Estimasi P0 / Pk", "P0 / Pk 概算")}
               </span>
               <strong className="elec-preview-val">
                 {`${formatNumber(preview.p0Kw, lang, 2)} kW / ${formatNumber(preview.pkKw, lang, 2)} kW`}
@@ -831,34 +1014,33 @@ export default function ElectricalInspector({
       (panel.capex ?? 0) > 0,
     ].filter(Boolean).length;
 
+    const isMainOutgoing = network.main_outgoing_node_id === panel.id;
+
     return (
       <section
         id="component-inspector-panel"
         tabIndex={-1}
-        className="card"
+        className="inspector-card-clean"
         aria-label={tr(lang, "Panel inspector", "Inspector panel", "分電盤インスペクタ")}
       >
         <div className="inspector-header">
-          <div>
+          <div style={{ flex: "1 1 200px", minWidth: 0 }}>
             <span className="inspector-eyebrow">{`${panel.category.toUpperCase()} | ${panel.voltage_v} V`}</span>
-            <h2>{panel.name}</h2>
-          </div>
-          <span className={chip.className}>{chip.label}</span>
-        </div>
-
-        {renderValidationBanner()}
-
-        <div className="inspector-section-grid">
-          <div className="field-row">
-            <label htmlFor="pnl-name">{tr(lang, "Panel Name", "Nama Panel", "盤名称")}</label>
             <input
-              id="pnl-name"
               type="text"
+              className="inspector-name-input"
+              aria-label={tr(lang, "Panel name", "Nama panel", "盤名称")}
               value={panel.name}
               onChange={(e) => updatePanel({ name: e.target.value })}
             />
           </div>
+          <span className={chip.className}>{chip.label}</span>
+        </div>
 
+        {renderActionStrip(panel.id)}
+        {renderValidationBanner()}
+
+        <div className="inspector-section-grid">
           <div className="field-row">
             <label htmlFor="pnl-cat">{tr(lang, "Category", "Kategori", "カテゴリ")}</label>
             <select
@@ -875,7 +1057,7 @@ export default function ElectricalInspector({
           </div>
 
           <div className="field-row">
-            <label htmlFor="pnl-volt">{tr(lang, "Voltage Level (V)", "Level Tegangan (V)", "電圧レベル (V)")}</label>
+            <label htmlFor="pnl-volt">{tr(lang, "Voltage Level (V)", "Tegangan (V)", "電圧レベル (V)")}</label>
             <input
               id="pnl-volt"
               type="number"
@@ -899,7 +1081,7 @@ export default function ElectricalInspector({
           </div>
 
           <div className="field-row">
-            <label htmlFor="pnl-phases">{tr(lang, "Phases", "Konfigurasi Fasa", "相構成")}</label>
+            <label htmlFor="pnl-phases">{tr(lang, "Phases", "Fasa", "相構成")}</label>
             <select
               id="pnl-phases"
               value={panel.phases}
@@ -908,6 +1090,29 @@ export default function ElectricalInspector({
               <option value="3P3W">3P3W</option>
               <option value="3P4W">3P4W</option>
             </select>
+          </div>
+
+          <div className="field-row" style={{ gridColumn: "1 / -1" }}>
+            <label className="checkbox-row" htmlFor="pnl-main-bus">
+              <input
+                id="pnl-main-bus"
+                type="checkbox"
+                checked={isMainOutgoing}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    onChangeNetwork({ ...network, main_outgoing_node_id: panel.id });
+                  }
+                }}
+              />
+              <span>
+                {tr(
+                  lang,
+                  "Set as Main Outgoing Bus",
+                  "Jadikan Bus Keluaran Utama",
+                  "主出力母線に設定",
+                )}
+              </span>
+            </label>
           </div>
         </div>
 
@@ -921,7 +1126,7 @@ export default function ElectricalInspector({
             </div>
             <div className="elec-preview-item">
               <span className="elec-preview-label">
-                {tr(lang, "Voltage Consistency", "Konsistensi Tegangan", "電圧整合性")}
+                {tr(lang, "Voltage Consistency", "Status Tegangan", "電圧整合性")}
               </span>
               <strong
                 className="elec-preview-val"
@@ -938,12 +1143,12 @@ export default function ElectricalInspector({
 
         <details className="inspector-accordion">
           <summary>
-            <span>{tr(lang, "Advanced Panel & Protection Parameters", "Parameter Lanjutan Panel & Proteksi", "盤・保護詳細設定")}</span>
+            <span>{tr(lang, "Advanced Panel & Protection", "Parameter Lanjutan Panel & Proteksi", "盤・保護詳細設定")}</span>
             <span className="chip">{advCount}</span>
           </summary>
           <div className="inspector-accordion-body inspector-section-grid">
             <div className="field-row">
-              <label htmlFor="pnl-isc">{tr(lang, "Short Circuit Rating (kA)", "Kapasitas Hubung Singkat (kA)", "短絡定格 (kA)")}</label>
+              <label htmlFor="pnl-isc">{tr(lang, "Fault Level (kA)", "Fault Level (kA)", "短絡定格 (kA)")}</label>
               <input
                 id="pnl-isc"
                 type="number"
@@ -981,7 +1186,7 @@ export default function ElectricalInspector({
             </div>
 
             <div className="field-row">
-              <label htmlFor="pnl-inc-at">{tr(lang, "Incomer Trip (AT)", "Setelan Trip Incomer (AT)", "主幹トリップ (AT)")}</label>
+              <label htmlFor="pnl-inc-at">{tr(lang, "Incomer Trip (AT)", "Trip Incomer (AT)", "主幹トリップ (AT)")}</label>
               <input
                 id="pnl-inc-at"
                 type="number"
@@ -993,7 +1198,7 @@ export default function ElectricalInspector({
             </div>
 
             <div className="field-row">
-              <label htmlFor="pnl-inc-icu">{tr(lang, "Incomer Icu (kA)", "Icu Incomer (kA)", "主幹遮断容量 Icu (kA)")}</label>
+              <label htmlFor="pnl-inc-icu">{tr(lang, "Incomer Icu (kA)", "Icu Incomer (kA)", "主幹Icu (kA)")}</label>
               <input
                 id="pnl-inc-icu"
                 type="number"
@@ -1005,7 +1210,7 @@ export default function ElectricalInspector({
             </div>
 
             <div className="field-row">
-              <label htmlFor="pnl-ct-pri">{tr(lang, "CT Primary (A)", "Rasio CT Primer (A)", "CT一次定格 (A)")}</label>
+              <label htmlFor="pnl-ct-pri">{tr(lang, "CT Primary (A)", "CT Primer (A)", "CT一次 (A)")}</label>
               <input
                 id="pnl-ct-pri"
                 type="number"
@@ -1018,7 +1223,7 @@ export default function ElectricalInspector({
             </div>
 
             <div className="field-row">
-              <label htmlFor="pnl-ct-sec">{tr(lang, "CT Secondary (A)", "CT Sekunder (A)", "CT二次定格 (A)")}</label>
+              <label htmlFor="pnl-ct-sec">{tr(lang, "CT Secondary (A)", "CT Sekunder (A)", "CT二次 (A)")}</label>
               <input
                 id="pnl-ct-sec"
                 type="number"
@@ -1042,7 +1247,7 @@ export default function ElectricalInspector({
             </div>
 
             <div className="field-row">
-              <label htmlFor="pnl-relay">{tr(lang, "Relay Codes", "Kode Relay (pisahkan koma)", "リレーコード")}</label>
+              <label htmlFor="pnl-relay">{tr(lang, "Relay Codes", "Kode Relay", "保護リレー")}</label>
               <input
                 id="pnl-relay"
                 type="text"
@@ -1060,7 +1265,7 @@ export default function ElectricalInspector({
                   checked={Boolean(panel.has_lightning_arrester)}
                   onChange={(e) => updatePanel({ has_lightning_arrester: e.target.checked })}
                 />
-                <span>{tr(lang, "Lightning Arrester", "Dilengkapi Lightning Arrester", "避雷器 (LA) 搭載")}</span>
+                <span>{tr(lang, "Lightning Arrester", "Lightning Arrester", "避雷器 (LA)")}</span>
               </label>
             </div>
 
@@ -1077,6 +1282,166 @@ export default function ElectricalInspector({
             </div>
           </div>
         </details>
+      </section>
+    );
+  }
+
+  if (selection.kind === "source") {
+    const unit = (network.source_nodes ?? []).find((s) => s.id === selection.id);
+    if (!unit) return null;
+
+    const sameKindUnits = (network.source_nodes ?? []).filter((s) => s.kind === unit.kind);
+    const totalKindRated = sameKindUnits.reduce((acc, u) => acc + (u.rated_kw ?? 0), 0);
+    const sharePct =
+      sameKindUnits.length > 1 && totalKindRated > 0 && (unit.rated_kw ?? 0) > 0
+        ? ((unit.rated_kw ?? 0) / totalKindRated) * 100
+        : 100 / Math.max(sameKindUnits.length, 1);
+
+    const connectedCount = previewMap.panelConnectedCounts[unit.id] ?? 0;
+    const status: "ok" | "warning" | "error" =
+      matchingIssues.errors.length > 0
+        ? "error"
+        : matchingIssues.warnings.length > 0
+          ? "warning"
+          : "ok";
+    const chip = statusChipInfo(status, lang);
+
+    const updateUnit = (patch: Partial<TerminalNodeConfig>) => {
+      onChangeNetwork({
+        ...network,
+        source_nodes: (network.source_nodes ?? []).map((s) =>
+          s.id === unit.id ? { ...s, ...patch } : s,
+        ),
+      });
+    };
+
+    const isComponentEnabled =
+      unit.kind === "pv"
+        ? project.components.pv.enabled
+        : unit.kind === "bess"
+          ? project.components.bess.enabled
+          : unit.kind === "biomass"
+            ? project.components.biomass.enabled
+            : unit.kind === "diesel"
+              ? Boolean(project.components.diesel?.enabled)
+              : true;
+
+    return (
+      <section
+        id="component-inspector-panel"
+        tabIndex={-1}
+        className="inspector-card-clean"
+        aria-label={tr(lang, "Unit terminal inspector", "Inspector unit pembangkit", "発電・負荷ユニット設定")}
+      >
+        {/* Zona 1: Header Editable */}
+        <div className="inspector-header">
+          <div style={{ flex: "1 1 200px", minWidth: 0 }}>
+            <span className="inspector-eyebrow">
+              {`${unit.kind.toUpperCase()} | ${unit.voltage_v} V`}
+            </span>
+            <input
+              type="text"
+              className="inspector-name-input"
+              aria-label={tr(lang, "Unit name", "Nama unit", "ユニット名")}
+              value={unit.name}
+              onChange={(e) => updateUnit({ name: e.target.value })}
+            />
+          </div>
+          <span className={chip.className}>{chip.label}</span>
+        </div>
+
+        {renderActionStrip(unit.id)}
+
+        {/* Zona 2: Banner Validasi */}
+        {renderValidationBanner()}
+
+        {/* Zona 3: Mode Simple + Live Preview */}
+        <div className="inspector-section-grid">
+          <div className="field-row">
+            <label htmlFor="src-rated-kw">
+              {tr(lang, "Unit Capacity (kW)", "Kapasitas Unit (kW)", "ユニット容量 (kW)")}
+            </label>
+            <input
+              id="src-rated-kw"
+              type="number"
+              min={0}
+              step={10}
+              value={unit.rated_kw ?? 0}
+              onChange={(e) =>
+                updateUnit({ rated_kw: Math.max(0, Number(e.target.value) || 0) })
+              }
+            />
+          </div>
+
+          <div className="field-row">
+            <label htmlFor="src-voltage">
+              {tr(lang, "Output Voltage (V)", "Tegangan Output (V)", "出力電圧 (V)")}
+            </label>
+            <input
+              id="src-voltage"
+              type="number"
+              min={100}
+              step={10}
+              value={unit.voltage_v}
+              onChange={(e) =>
+                updateUnit({ voltage_v: Math.max(100, Number(e.target.value) || 400) })
+              }
+            />
+          </div>
+        </div>
+
+        <div className="inspector-preview-box">
+          <div className="elec-preview-grid">
+            <div className="elec-preview-item">
+              <span className="elec-preview-label">
+                {tr(lang, "Distribution Share", "Porsi Aliran Daya", "出力配分比")}
+              </span>
+              <strong className="elec-preview-val">
+                {`${formatNumber(sharePct, lang, 1)}% (${sameKindUnits.length} unit)`}
+              </strong>
+            </div>
+            <div className="elec-preview-item">
+              <span className="elec-preview-label">
+                {tr(lang, "Connected Feeders", "Kabel Terhubung", "接続ケーブル数")}
+              </span>
+              <strong className="elec-preview-val">{connectedCount}</strong>
+            </div>
+            <div className="elec-preview-item">
+              <span className="elec-preview-label">
+                {tr(lang, "Component Status", "Status Mesin Proyek", "設備ステータス")}
+              </span>
+              <strong
+                className="elec-preview-val"
+                style={{ color: isComponentEnabled ? "var(--success)" : "var(--warntext)" }}
+              >
+                {isComponentEnabled
+                  ? tr(lang, "Active", "Aktif", "有効")
+                  : tr(lang, "Inactive", "Nonaktif", "無効")}
+              </strong>
+            </div>
+          </div>
+          <p className="inspector-preview-note">{previewNote}</p>
+        </div>
+
+        {/* Zona 4: Tautan ke Parameter Mesin Utama */}
+        <div style={{ marginTop: "1rem" }}>
+          <button
+            type="button"
+            className="sld-pill-btn is-primary"
+            style={{ width: "100%" }}
+            onClick={() => onOpenComponentSettings(unit.kind)}
+          >
+            <IconSliders size={15} />
+            <span>
+              {tr(
+                lang,
+                `Edit Main ${unit.kind.toUpperCase()} Parameters`,
+                `Edit Parameter Detail Mesin ${unit.kind.toUpperCase()}`,
+                `${unit.kind.toUpperCase()} 詳細パラメータを編集`,
+              )}
+            </span>
+          </button>
+        </div>
       </section>
     );
   }

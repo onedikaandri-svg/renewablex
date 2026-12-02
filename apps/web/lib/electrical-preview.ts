@@ -274,10 +274,15 @@ export function inferCableVoltageV(
 ): number {
   const panelById = new Map(network.panels.map((p) => [p.id, p]));
   const trafoById = new Map(network.transformers.map((t) => [t.id, t]));
+  const srcById = new Map((network.source_nodes ?? []).map((s) => [s.id, s]));
   const pSrc = panelById.get(cable.source_id);
   if (pSrc) return pSrc.voltage_v;
   const pDst = panelById.get(cable.target_id);
   if (pDst) return pDst.voltage_v;
+  const sSrc = srcById.get(cable.source_id);
+  if (sSrc) return sSrc.voltage_v;
+  const sDst = srcById.get(cable.target_id);
+  if (sDst) return sDst.voltage_v;
   const tSrc = trafoById.get(cable.source_id);
   if (tSrc) return tSrc.secondary_voltage_v;
   const tDst = trafoById.get(cable.target_id);
@@ -299,22 +304,46 @@ export function computeNetworkPreviewMap(
 ): NetworkPreviewMap {
   const cablePower = new Map<string, number>();
   const trafoPower = new Map<string, number>();
-  const panelCounts = new Map<string, number>();
+  const nodeCounts = new Map<string, number>();
 
   for (const c of network.cables) {
-    panelCounts.set(c.source_id, (panelCounts.get(c.source_id) ?? 0) + 1);
-    panelCounts.set(c.target_id, (panelCounts.get(c.target_id) ?? 0) + 1);
+    nodeCounts.set(c.source_id, (nodeCounts.get(c.source_id) ?? 0) + 1);
+    nodeCounts.set(c.target_id, (nodeCounts.get(c.target_id) ?? 0) + 1);
   }
 
+  const sourceNodes = network.source_nodes ?? [];
   for (const compKey of ["pv", "bess", "biomass", "diesel"] as const) {
     const pKw = componentPeakKw[compKey] ?? 0;
     if (pKw <= 0) continue;
-    const startNode = network.component_node_map[compKey] ?? compKey;
-    const path = findPathToMain(startNode, network.main_outgoing_node_id, network.cables);
-    if (!path) continue;
-    for (const step of path) {
-      cablePower.set(step.cable.id, (cablePower.get(step.cable.id) ?? 0) + pKw);
-      trafoPower.set(step.nextNode, (trafoPower.get(step.nextNode) ?? 0) + pKw);
+
+    const matchingUnits = sourceNodes.filter((sn) => sn.kind === compKey);
+    if (matchingUnits.length > 0) {
+      const totalRated = matchingUnits.reduce(
+        (acc, u) => acc + (u.rated_kw != null && u.rated_kw > 0 ? u.rated_kw : 0),
+        0,
+      );
+      for (const unit of matchingUnits) {
+        const share =
+          totalRated > 0
+            ? (unit.rated_kw != null && unit.rated_kw > 0 ? unit.rated_kw : 0) / totalRated
+            : 1 / matchingUnits.length;
+        const unitKw = pKw * share;
+        if (unitKw <= 0) continue;
+        const path = findPathToMain(unit.id, network.main_outgoing_node_id, network.cables);
+        if (!path) continue;
+        for (const step of path) {
+          cablePower.set(step.cable.id, (cablePower.get(step.cable.id) ?? 0) + unitKw);
+          trafoPower.set(step.nextNode, (trafoPower.get(step.nextNode) ?? 0) + unitKw);
+        }
+      }
+    } else {
+      const startNode = network.component_node_map[compKey] ?? compKey;
+      const path = findPathToMain(startNode, network.main_outgoing_node_id, network.cables);
+      if (!path) continue;
+      for (const step of path) {
+        cablePower.set(step.cable.id, (cablePower.get(step.cable.id) ?? 0) + pKw);
+        trafoPower.set(step.nextNode, (trafoPower.get(step.nextNode) ?? 0) + pKw);
+      }
     }
   }
 
@@ -345,8 +374,11 @@ export function computeNetworkPreviewMap(
   }
 
   const panelConnectedCounts: Record<string, number> = {};
+  for (const [id, count] of nodeCounts.entries()) {
+    panelConnectedCounts[id] = count;
+  }
   for (const p of network.panels) {
-    panelConnectedCounts[p.id] = panelCounts.get(p.id) ?? 0;
+    if (panelConnectedCounts[p.id] == null) panelConnectedCounts[p.id] = 0;
   }
 
   return {
@@ -457,9 +489,56 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
     bess: "bess",
     biomass: "biomass",
     diesel: "diesel",
-    load: "mv-outgoing",
+    load: "load",
     grid: "mv-outgoing",
   },
+  source_nodes: [
+    {
+      id: "pv",
+      name: "Solar PV Array",
+      kind: "pv",
+      voltage_v: 630,
+      rated_kw: 420,
+      x: 180,
+      y: 620,
+    },
+    {
+      id: "bess",
+      name: "BESS Inverter",
+      kind: "bess",
+      voltage_v: 630,
+      rated_kw: 300,
+      x: 440,
+      y: 620,
+    },
+    {
+      id: "diesel",
+      name: "Diesel Generator",
+      kind: "diesel",
+      voltage_v: 400,
+      rated_kw: 250,
+      x: 700,
+      y: 620,
+    },
+    {
+      id: "biomass",
+      name: "Biomass Generator",
+      kind: "biomass",
+      voltage_v: 400,
+      rated_kw: 250,
+      x: 960,
+      y: 620,
+    },
+    {
+      id: "load",
+      name: "Beban Utama 20kV",
+      kind: "load",
+      voltage_v: 20000,
+      rated_kw: 350,
+      x: 1220,
+      y: 100,
+    },
+  ],
   panels: [
     {
       id: "lv-panel-1",
@@ -468,6 +547,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       voltage_v: 630,
       busbar_rating_a: 1000,
       phases: "3P3W",
+      x: 180,
+      y: 460,
       short_circuit_ka: 25,
       incomer_breaker: { breaker_type: "ACB", frame_af: 1000, trip_at: 800, icu_ka: 50 },
       ct_primary_a: 1000,
@@ -483,6 +564,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       voltage_v: 630,
       busbar_rating_a: 1600,
       phases: "3P3W",
+      x: 440,
+      y: 460,
       short_circuit_ka: 35,
       incomer_breaker: { breaker_type: "ACB", frame_af: 1600, trip_at: 1250, icu_ka: 50 },
       ct_primary_a: 1500,
@@ -498,6 +581,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       voltage_v: 400,
       busbar_rating_a: 800,
       phases: "3P4W",
+      x: 700,
+      y: 460,
       short_circuit_ka: 25,
       incomer_breaker: { breaker_type: "MCCB", frame_af: 800, trip_at: 630, icu_ka: 36 },
       ct_primary_a: 800,
@@ -513,6 +598,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       voltage_v: 20000,
       busbar_rating_a: 630,
       phases: "3P3W",
+      x: 180,
+      y: 100,
       short_circuit_ka: 20,
       incomer_breaker: { breaker_type: "VCB", frame_af: 630, trip_at: 400, icu_ka: 25 },
       ct_primary_a: 100,
@@ -529,6 +616,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       voltage_v: 20000,
       busbar_rating_a: 630,
       phases: "3P3W",
+      x: 700,
+      y: 100,
       short_circuit_ka: 20,
       incomer_breaker: { breaker_type: "VCB", frame_af: 630, trip_at: 400, icu_ka: 25 },
       ct_primary_a: 100,
@@ -545,6 +634,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       voltage_v: 20000,
       busbar_rating_a: 1250,
       phases: "3P3W",
+      x: 440,
+      y: 100,
       short_circuit_ka: 25,
       incomer_breaker: { breaker_type: "VCB", frame_af: 1250, trip_at: 800, icu_ka: 25 },
       ct_primary_a: 200,
@@ -561,6 +652,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       voltage_v: 20000,
       busbar_rating_a: 630,
       phases: "3P3W",
+      x: 960,
+      y: 100,
       short_circuit_ka: 20,
       incomer_breaker: { breaker_type: "VCB", frame_af: 630, trip_at: 400, icu_ka: 25 },
       ct_primary_a: 200,
@@ -580,6 +673,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       primary_voltage_v: 630,
       secondary_voltage_v: 630,
       nominal_efficiency_pct: 98.5,
+      x: 180,
+      y: 280,
       impedance_z_pct: 5.0,
       vector_group: "Dyn11",
       cooling: "Dry",
@@ -595,6 +690,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       primary_voltage_v: 630,
       secondary_voltage_v: 20000,
       nominal_efficiency_pct: 98.8,
+      x: 440,
+      y: 280,
       impedance_z_pct: 6.0,
       vector_group: "Dyn11",
       cooling: "ONAN",
@@ -612,6 +709,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       primary_voltage_v: 400,
       secondary_voltage_v: 20000,
       nominal_efficiency_pct: 98.4,
+      x: 960,
+      y: 280,
       impedance_z_pct: 6.0,
       vector_group: "Dyn11",
       cooling: "ONAN",
@@ -629,6 +728,8 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       primary_voltage_v: 630,
       secondary_voltage_v: 400,
       nominal_efficiency_pct: 98.2,
+      x: 700,
+      y: 280,
       impedance_z_pct: 4.5,
       vector_group: "Dyn11",
       cooling: "Dry",
@@ -866,5 +967,152 @@ export const DEFAULT_HYBRID_20KV_PRESET: ElectricalNetworkConfig = {
       length_m: 25,
       capex_per_m: 1_550_000,
     },
+    {
+      id: "cbl-mvout-load",
+      name: "Feeder MV Switchgear Outgoing ke Beban Utama",
+      source_id: "mv-outgoing",
+      target_id: "load",
+      bidirectional: true,
+      conductor: "Cu",
+      insulation: "N2XSY",
+      voltage_class: "12/20kV",
+      cross_section_mm2: 150,
+      parallel_runs: 1,
+      length_m: 30,
+      capex_per_m: 1_550_000,
+    },
   ],
+};
+
+export const DEFAULT_LV_SIMPLE_PRESET: ElectricalNetworkConfig = {
+  id: "lv_simple",
+  name_id: "Arsitektur LV Sederhana (400V)",
+  name_en: "Simple LV Architecture (400V)",
+  main_outgoing_node_id: "lv-main-panel",
+  component_node_map: {
+    pv: "pv",
+    bess: "bess",
+    load: "load",
+  },
+  source_nodes: [
+    {
+      id: "pv",
+      name: "Solar PV Array",
+      kind: "pv",
+      voltage_v: 400,
+      rated_kw: 250,
+      x: 180,
+      y: 620,
+    },
+    {
+      id: "bess",
+      name: "BESS Inverter",
+      kind: "bess",
+      voltage_v: 400,
+      rated_kw: 150,
+      x: 440,
+      y: 620,
+    },
+    {
+      id: "load",
+      name: "Beban Utama 400V",
+      kind: "load",
+      voltage_v: 400,
+      rated_kw: 300,
+      x: 700,
+      y: 460,
+    },
+  ],
+  panels: [
+    {
+      id: "lv-main-panel",
+      name: "LV Main Distribution Panel (400V)",
+      category: "lv_panel",
+      voltage_v: 400,
+      busbar_rating_a: 1250,
+      phases: "3P4W",
+      x: 440,
+      y: 460,
+      short_circuit_ka: 35,
+      incomer_breaker: { breaker_type: "ACB", frame_af: 1250, trip_at: 1000, icu_ka: 50 },
+      ct_primary_a: 1200,
+      ct_secondary_a: 5,
+      relay_codes: ["50/51", "27/59"],
+      has_lightning_arrester: true,
+      capex: 95_000_000,
+    },
+  ],
+  transformers: [],
+  cables: [
+    {
+      id: "cbl-pv-lv",
+      name: "Feeder PV ke LV Main Panel",
+      source_id: "pv",
+      target_id: "lv-main-panel",
+      bidirectional: false,
+      conductor: "Cu",
+      insulation: "XLPE/PVC",
+      voltage_class: "0.6/1kV",
+      cross_section_mm2: 240,
+      parallel_runs: 2,
+      length_m: 30,
+      capex_per_m: 1_850_000,
+      protection: {
+        breaker_type: "MCCB",
+        frame_af: 800,
+        trip_at: 630,
+        icu_ka: 50,
+        ct_primary_a: 800,
+        relay_codes: ["50/51"],
+      },
+    },
+    {
+      id: "cbl-bess-lv",
+      name: "Feeder BESS ke LV Main Panel",
+      source_id: "bess",
+      target_id: "lv-main-panel",
+      bidirectional: true,
+      conductor: "Cu",
+      insulation: "XLPE/PVC",
+      voltage_class: "0.6/1kV",
+      cross_section_mm2: 185,
+      parallel_runs: 2,
+      length_m: 25,
+      capex_per_m: 1_450_000,
+      protection: {
+        breaker_type: "MCCB",
+        frame_af: 630,
+        trip_at: 500,
+        icu_ka: 50,
+        ct_primary_a: 600,
+        relay_codes: ["50/51"],
+      },
+    },
+    {
+      id: "cbl-lv-load",
+      name: "Feeder LV Main Panel ke Beban",
+      source_id: "lv-main-panel",
+      target_id: "load",
+      bidirectional: true,
+      conductor: "Cu",
+      insulation: "XLPE/PVC",
+      voltage_class: "0.6/1kV",
+      cross_section_mm2: 240,
+      parallel_runs: 2,
+      length_m: 25,
+      capex_per_m: 1_850_000,
+    },
+  ],
+};
+
+export const EMPTY_SLD_NETWORK: ElectricalNetworkConfig = {
+  id: "custom_empty",
+  name_id: "Kanvas SLD Kustom",
+  name_en: "Custom SLD Canvas",
+  main_outgoing_node_id: "",
+  component_node_map: {},
+  source_nodes: [],
+  panels: [],
+  transformers: [],
+  cables: [],
 };
