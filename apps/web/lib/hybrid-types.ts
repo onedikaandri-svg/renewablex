@@ -127,6 +127,176 @@ export interface TopologyValidationResult {
   warnings: TopologyIssue[];
 }
 
+export type TopologyMode = "simple" | "sld_detail";
+export type BreakerType = "MCCB" | "ACB" | "VCB" | "LBS";
+
+export interface IncomerBreakerConfig {
+  breaker_type: BreakerType;
+  frame_af: number;
+  trip_at: number;
+  icu_ka: number;
+}
+
+export interface FeederProtectionConfig {
+  breaker_type: BreakerType;
+  frame_af: number;
+  trip_at: number;
+  icu_ka: number;
+  ct_primary_a?: number | null;
+  relay_codes?: string[];
+}
+
+export interface PanelNodeConfig {
+  id: string;
+  name: string;
+  category: "lv_panel" | "mv_switchgear" | "aux_panel";
+  voltage_v: number;
+  busbar_rating_a: number;
+  phases: "3P3W" | "3P4W";
+  short_circuit_ka?: number;
+  incomer_breaker?: IncomerBreakerConfig | null;
+  ct_primary_a?: number | null;
+  ct_secondary_a?: number | null;
+  vt_ratio?: string | null;
+  relay_codes?: string[];
+  has_lightning_arrester?: boolean;
+  capex?: number;
+}
+
+export interface TransformerNodeConfig {
+  id: string;
+  name: string;
+  role: "isolation" | "step_up" | "auxiliary";
+  rating_kva: number;
+  primary_voltage_v: number;
+  secondary_voltage_v: number;
+  nominal_efficiency_pct?: number;
+  p0_kw?: number | null;
+  pk_kw?: number | null;
+  impedance_z_pct?: number;
+  vector_group?: string;
+  cooling?: "ONAN" | "Dry";
+  mechanical_protections?: string[];
+  ngr_ohm?: number | null;
+  ngr_ampere?: number | null;
+  capex?: number;
+  om_annual?: number;
+}
+
+export interface CableFeederConfig {
+  id: string;
+  name: string;
+  source_id: string;
+  target_id: string;
+  bidirectional?: boolean;
+  conductor: "Cu" | "Al";
+  insulation: string;
+  voltage_class: "0.6/1kV" | "12/20kV";
+  cross_section_mm2: number;
+  parallel_runs: number;
+  length_m: number;
+  r_ohm_per_km?: number | null;
+  x_ohm_per_km?: number | null;
+  base_ampacity_a?: number | null;
+  derating_factor?: number;
+  operating_temp_c?: number;
+  power_factor?: number;
+  max_voltage_drop_pct?: number;
+  capex_per_m?: number;
+  protection?: FeederProtectionConfig | null;
+}
+
+export interface ElectricalNetworkConfig {
+  id?: string | null;
+  name_id?: string | null;
+  name_en?: string | null;
+  main_outgoing_node_id: string;
+  component_node_map: Partial<Record<"pv" | "bess" | "biomass" | "diesel" | "load" | "grid", string>>;
+  panels: PanelNodeConfig[];
+  transformers: TransformerNodeConfig[];
+  cables: CableFeederConfig[];
+}
+
+export interface ElectricalValidationIssue {
+  code: string;
+  severity: "error" | "warning";
+  target_type: "node" | "edge" | "network";
+  target_id: string;
+  message: string;
+}
+
+export interface ElectricalValidationResult {
+  valid: boolean;
+  errors: ElectricalValidationIssue[];
+  warnings: ElectricalValidationIssue[];
+}
+
+export interface ElectricalTransformerSummary {
+  id: string;
+  name: string;
+  peak_kva: number;
+  peak_loading_pct: number;
+  annual_loss_kwh: number;
+  p0_loss_kwh: number;
+  pk_loss_kwh: number;
+  status: "ok" | "warning" | "error";
+}
+
+export interface ElectricalCableSummary {
+  id: string;
+  name: string;
+  peak_current_a: number;
+  effective_ampacity_a: number;
+  ampacity_utilization_pct: number;
+  peak_voltage_drop_pct: number;
+  annual_loss_kwh: number;
+  status: "ok" | "warning" | "error";
+}
+
+export interface ElectricalEquipmentSchedule {
+  panels: Array<PanelNodeConfig & { capex: number }>;
+  transformers: Array<TransformerNodeConfig & { capex: number; om_annual: number }>;
+  cables: Array<{
+    id: string;
+    name: string;
+    conductor: "Cu" | "Al";
+    insulation: string;
+    voltage_class: "0.6/1kV" | "12/20kV";
+    cross_section_mm2: number;
+    parallel_runs: number;
+    length_m: number;
+    total_cable_m: number;
+    protection?: FeederProtectionConfig | null;
+    capex: number;
+  }>;
+  total_electrical_capex: number;
+}
+
+export interface ElectricalSummary {
+  total_transformer_loss_kwh: number;
+  total_transformer_p0_loss_kwh: number;
+  total_transformer_pk_loss_kwh: number;
+  total_cable_loss_kwh: number;
+  total_distribution_loss_kwh: number;
+  distribution_loss_pct: number;
+  transformers: ElectricalTransformerSummary[];
+  cables: ElectricalCableSummary[];
+  validation: ElectricalValidationResult;
+  equipment_schedule: ElectricalEquipmentSchedule;
+}
+
+export interface ElectricalPresetsResponse {
+  engine_version?: string;
+  contract_version?: string;
+  presets: ElectricalNetworkConfig[];
+  cable_cross_sections_mm2: number[];
+}
+
+export interface ElectricalValidateResponse extends ElectricalSummary {
+  engine_version?: string;
+  contract_version?: string;
+}
+
 export interface HybridDieselComponentConfig {
   enabled: boolean;
   rated_capacity_kw: number;
@@ -184,6 +354,8 @@ export interface HybridProjectConfig {
     weather_source: "pvgis_tmy" | "custom_json";
     weather_data?: HybridCustomWeatherData | null;
     weather_filename?: string;
+    topology_mode?: TopologyMode;
+    electrical_network?: ElectricalNetworkConfig | null;
     dispatch_strategy: DispatchStrategyId;
     dispatch_params: {
       allow_grid_import: boolean;
@@ -786,6 +958,7 @@ export interface HybridSimulateResponse {
   };
   warnings: string[];
   warning_codes: string[];
+  electrical_summary?: ElectricalSummary | null;
 }
 
 export interface HybridJobStatusResponse {

@@ -1,6 +1,9 @@
 import { API_URL, ApiError, NetworkError, parseProblems } from "@/lib/api";
 import type { LangCode } from "@/lib/preferences";
 import type {
+  ElectricalNetworkConfig,
+  ElectricalPresetsResponse,
+  ElectricalValidateResponse,
   HybridEmsRuleSet,
   HybridEmsValidationResponse,
   HybridJobStatusResponse,
@@ -173,6 +176,12 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       leap_day_policy: cfg.simulation.leap_day_policy,
       weather_source: cfg.simulation.weather_source,
       ...(isCustomWeather && cfg.simulation.weather_data ? { weather_data: cfg.simulation.weather_data } : {}),
+      ...(cfg.simulation.topology_mode === "sld_detail" && cfg.simulation.electrical_network
+        ? {
+            topology_mode: "sld_detail",
+            electrical_network: cfg.simulation.electrical_network,
+          }
+        : {}),
       dispatch_strategy: cfg.simulation.dispatch_strategy,
       dispatch_params: {
         allow_grid_import: cfg.simulation.dispatch_params.allow_grid_import,
@@ -360,6 +369,34 @@ export async function validateHybridEmsRules(
   signal?: AbortSignal,
 ): Promise<HybridEmsValidationResponse> {
   return postJson<HybridEmsValidationResponse>("/v1/hybrid/ems/validate", { ems_rules: emsRules }, signal);
+}
+
+export async function fetchElectricalPresets(): Promise<ElectricalPresetsResponse> {
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/v1/hybrid/electrical/presets`);
+  } catch {
+    throw new NetworkError(`Tidak bisa terhubung ke mesin hitung di ${API_URL}.`);
+  }
+  if (!res.ok) {
+    throw new NetworkError(`Gagal memuat preset jaringan SLD (HTTP ${res.status}).`);
+  }
+  return res.json();
+}
+
+export async function validateElectricalNetwork(
+  electricalNetwork: ElectricalNetworkConfig,
+  componentPeakKw?: Record<string, number>,
+  signal?: AbortSignal,
+): Promise<ElectricalValidateResponse> {
+  return postJson<ElectricalValidateResponse>(
+    "/v1/hybrid/electrical/validate",
+    {
+      electrical_network: electricalNetwork,
+      ...(componentPeakKw ? { component_peak_kw: componentPeakKw } : {}),
+    },
+    signal,
+  );
 }
 
 export async function submitHybridJob(

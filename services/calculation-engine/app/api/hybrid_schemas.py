@@ -60,11 +60,107 @@ class HybridEMSValidateRequest(HybridStrictModel):
     ems_rules: dict[str, Any]
 
 
+class IncomerBreakerConfig(HybridStrictModel):
+    breaker_type: Literal["MCCB", "ACB", "VCB", "LBS"] = "ACB"
+    frame_af: float = Field(gt=0.0)
+    trip_at: float = Field(gt=0.0)
+    icu_ka: float = Field(gt=0.0)
+
+
+class PanelNodeConfig(HybridStrictModel):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=120)
+    category: Literal["lv_panel", "mv_switchgear", "aux_panel"]
+    voltage_v: float = Field(gt=0.0)
+    busbar_rating_a: float = Field(gt=0.0)
+    phases: Literal["3P3W", "3P4W"] = "3P4W"
+    short_circuit_ka: float = Field(default=25.0, gt=0.0)
+    incomer_breaker: IncomerBreakerConfig | None = None
+    ct_primary_a: float | None = Field(default=None, gt=0.0)
+    ct_secondary_a: float | None = Field(default=5.0, gt=0.0)
+    vt_ratio: str | None = Field(default=None, max_length=32)
+    relay_codes: list[str] = Field(default_factory=list)
+    has_lightning_arrester: bool = False
+    capex: float = Field(default=0.0, ge=0.0)
+
+
+class TransformerNodeConfig(HybridStrictModel):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=120)
+    role: Literal["isolation", "step_up", "auxiliary"]
+    rating_kva: float = Field(gt=0.0)
+    primary_voltage_v: float = Field(gt=0.0)
+    secondary_voltage_v: float = Field(gt=0.0)
+    nominal_efficiency_pct: float = Field(default=98.5, gt=50.0, le=100.0)
+    p0_kw: float | None = Field(default=None, ge=0.0)
+    pk_kw: float | None = Field(default=None, ge=0.0)
+    impedance_z_pct: float = Field(default=6.0, gt=0.0, le=25.0)
+    vector_group: str = Field(default="Dyn11", min_length=1, max_length=32)
+    cooling: Literal["ONAN", "Dry"] = "ONAN"
+    mechanical_protections: list[str] = Field(default_factory=lambda: ["OTI", "WTI", "PRD", "Buchholz"])
+    ngr_ohm: float | None = Field(default=None, ge=0.0)
+    ngr_ampere: float | None = Field(default=None, gt=0.0)
+    capex: float = Field(default=0.0, ge=0.0)
+    om_annual: float = Field(default=0.0, ge=0.0)
+
+
+class FeederProtectionConfig(HybridStrictModel):
+    breaker_type: Literal["MCCB", "ACB", "VCB", "LBS"] = "MCCB"
+    frame_af: float = Field(gt=0.0)
+    trip_at: float = Field(gt=0.0)
+    icu_ka: float = Field(gt=0.0)
+    ct_primary_a: float | None = Field(default=None, gt=0.0)
+    relay_codes: list[str] = Field(default_factory=list)
+
+
+class CableFeederConfig(HybridStrictModel):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=120)
+    source_id: str = Field(min_length=1, max_length=64)
+    target_id: str = Field(min_length=1, max_length=64)
+    bidirectional: bool = False
+    conductor: Literal["Cu", "Al"] = "Cu"
+    insulation: str = Field(default="XLPE/PVC", min_length=1, max_length=32)
+    voltage_class: Literal["0.6/1kV", "12/20kV"] = "0.6/1kV"
+    cross_section_mm2: float = Field(gt=0.0)
+    parallel_runs: int = Field(default=1, ge=1, le=20)
+    length_m: float = Field(ge=0.0)
+    r_ohm_per_km: float | None = Field(default=None, ge=0.0)
+    x_ohm_per_km: float | None = Field(default=None, ge=0.0)
+    base_ampacity_a: float | None = Field(default=None, gt=0.0)
+    derating_factor: float = Field(default=0.85, gt=0.0, le=1.2)
+    operating_temp_c: float = Field(default=90.0, gt=0.0, le=150.0)
+    power_factor: float = Field(default=0.95, gt=0.1, le=1.0)
+    max_voltage_drop_pct: float = Field(default=3.0, gt=0.0, le=20.0)
+    capex_per_m: float = Field(default=0.0, ge=0.0)
+    protection: FeederProtectionConfig | None = None
+
+
+class ElectricalNetworkConfig(HybridStrictModel):
+    id: str | None = Field(default=None, max_length=64)
+    name_id: str | None = Field(default=None, max_length=160)
+    name_en: str | None = Field(default=None, max_length=160)
+    main_outgoing_node_id: str = Field(min_length=1, max_length=64)
+    component_node_map: dict[Literal["pv", "bess", "biomass", "diesel", "load", "grid"], str] = Field(
+        default_factory=dict
+    )
+    panels: list[PanelNodeConfig] = Field(default_factory=list)
+    transformers: list[TransformerNodeConfig] = Field(default_factory=list)
+    cables: list[CableFeederConfig] = Field(default_factory=list)
+
+
+class HybridElectricalValidateRequest(HybridStrictModel):
+    electrical_network: ElectricalNetworkConfig
+    component_peak_kw: dict[Literal["pv", "bess", "biomass", "diesel", "load", "grid"], float] | None = None
+
+
 class HybridSimulationInput(HybridStrictModel):
     step_minutes: int = 60
     leap_day_policy: Literal["ignore_feb_29"] = "ignore_feb_29"
     weather_source: Literal["pvgis_tmy", "custom_json"] = "pvgis_tmy"
     weather_data: dict[str, Any] | None = None
+    topology_mode: Literal["simple", "sld_detail"] = "simple"
+    electrical_network: ElectricalNetworkConfig | None = None
     dispatch_strategy: Literal[
         "self_consumption",
         "load_following",
