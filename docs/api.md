@@ -1,6 +1,11 @@
-# Calculation Engine API (v0.4.0)
+# Calculation Engine API (engine 0.7.0)
 
-Preliminary, pre-tax, unlevered PV screening. Results are estimates from user-entered assumptions. Not bankable.
+The engine serves two groups of endpoints:
+
+- **Quick PV screening** (`/v1/pv/*`): preliminary, pre-tax, unlevered PV screening. Results are estimates from user-entered assumptions. Not bankable. Most of this document covers this group.
+- **Hybrid system design** (`/v1/hybrid/*`): hourly PV, BESS, biomass, diesel, and EMS simulation, with finance, sweeps, sensitivity, and export. See [Hybrid endpoints](#hybrid-endpoints) at the end.
+
+`GET /health` returns the running `engine_version`.
 
 ## Run one sample calculation
 
@@ -20,6 +25,8 @@ Interactive docs: `http://127.0.0.1:8000/docs`. The expected response for the sa
 To run the tests, install the test tools as well: `pip install -r requirements-dev.txt`, then `pytest`.
 
 ## Endpoints
+
+Quick PV screening endpoints. The hybrid endpoints are listed in [Hybrid endpoints](#hybrid-endpoints).
 
 | Method | Path | Purpose |
 |---|---|---|
@@ -125,3 +132,50 @@ Response matches v0.3.0, with the addition that if `base` uses `location_based`,
 - `resource_source: nasa` returns 422.
 - `revenue_method: self_consumption_savings` returns 422.
 - Discounted payback and equity IRR.
+
+
+## Hybrid endpoints
+
+All paths start with `/v1/hybrid`. Request models are in `services/calculation-engine/app/api/hybrid_schemas.py`, which is the source of truth. Like the PV endpoints, they reject unknown fields.
+
+| Method | Path | Request model | Purpose |
+|---|---|---|---|
+| GET | `/presets` | none | Fuel presets, sample generators, EMS strategies, and sample locations (`[REAL DATA]`) |
+| POST | `/weather/preview` | `HybridWeatherPreviewRequest` | Fetch hourly weather (`pvgis_tmy`) or validate uploaded weather (`custom_json`), and summarise it per year and month |
+| POST | `/load/preview` | `HybridLoadPreviewRequest` | Validate a synthetic or CSV load profile and return a summary plus the hourly series |
+| POST | `/ems/validate` | `HybridEMSValidateRequest` | Validate a custom EMS rule document (`ems_rules`) without running a simulation |
+| POST | `/simulate` | `HybridSimulateRequest` | Run one hybrid simulation and return the full result |
+| POST | `/jobs` | `HybridSimulateRequest` | Queue the same simulation as an async job (HTTP 202) |
+| GET | `/jobs/{job_id}` | none | Job status, progress, and result |
+| POST | `/sweep/jobs` | `HybridSweepJobRequest` | Queue a size sweep over PV, BESS, biomass, and diesel combinations (HTTP 202) |
+| GET | `/sweep/jobs/{job_id}` | none | Sweep status, progress, and ranked results |
+| POST | `/sweep/jobs/{job_id}/cancel` | none | Ask a running sweep to stop |
+| POST | `/sensitivity` | `HybridSensitivityRequest` | Tornado and 5 x 5 matrix sensitivity around a base case |
+| POST | `/export/excel` | `HybridExcelExportRequest` | Multi-sheet Excel workbook (`.xlsx`, sheet labels in `id` or `en`) |
+
+### Top-level request fields
+
+| Model | Fields |
+|---|---|
+| `HybridSimulateRequest` | `contract_version` (`"0.5"`, `"0.6"`, or `"0.7"`, default `"0.5"`), `project`, `simulation`, `load_profile`, `components`, optional `finance`, `output_options` |
+| `HybridSweepJobRequest` | `contract_version` (`"0.6"` or `"0.7"`), `base_request` (a `HybridSimulateRequest`), `sweep`, `constraints`, `ranking` |
+| `HybridSensitivityRequest` | `contract_version` (`"0.6"` or `"0.7"`), `base_request`, optional `variables`, `shifts`, `matrix` |
+| `HybridExcelExportRequest` | `contract_version` (`"0.6"` or `"0.7"`), `language`, `project_config`, `simulation_result`, optional `sweep_result` and `sensitivity_result` |
+
+Use `contract_version: "0.7"` to send a diesel generator. Older versions stay accepted for backward compatibility.
+
+### Contract documents
+
+Field-level definitions, units, defaults, and error codes for the hybrid endpoints are in the stage contracts:
+
+| Contract | Covers |
+|---|---|
+| [hybrid-engine-contract.md](hybrid-engine-contract.md) | Time grid, component interface, power balance, configuration file |
+| [stage-2-pv-bess-contract.md](stage-2-pv-bess-contract.md) | Detailed PV chain, BESS, built-in dispatch |
+| [stage-3-biomass-ems-contract.md](stage-3-biomass-ems-contract.md) | Biomass model, custom EMS rule format |
+| [stage-4-finance-lifetime-contract.md](stage-4-finance-lifetime-contract.md) | Cash flow, LCOE, NPV, IRR, lifetime, replacements, emissions |
+| [stage-5-ui-api-contract.md](stage-5-ui-api-contract.md) | Contract 0.5: simulate, jobs, previews, presets |
+| [stage-7-sweep-compare-export-contract.md](stage-7-sweep-compare-export-contract.md) | Contract 0.6: sweep, sensitivity, Excel export |
+| [stage-8-polish-accessibility-docs-component-contract.md](stage-8-polish-accessibility-docs-component-contract.md) | Contract 0.7: diesel generator |
+
+Async jobs are held in the engine's memory. A restart, including the Render free plan going to sleep, drops queued and finished jobs.
