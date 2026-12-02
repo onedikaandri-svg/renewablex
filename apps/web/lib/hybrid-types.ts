@@ -286,6 +286,10 @@ export interface ElectricalEquipmentSchedule {
     capex: number;
   }>;
   total_electrical_capex: number;
+  electrical_capex_panel?: number;
+  electrical_capex_transformer?: number;
+  electrical_capex_cable?: number;
+  total_electrical_om_annual?: number;
 }
 
 export interface ElectricalSummary {
@@ -697,6 +701,7 @@ export interface ProjectFinanceCapexBreakdown {
   contingency: number;
   non_recoverable_vat: number;
   idc: number;
+  electrical?: number;
 }
 
 export interface ProjectFinanceSummary {
@@ -935,6 +940,11 @@ export interface HybridSimulateResponse {
     total_undiscounted_opex_and_fuel: number;
     total_undiscounted_replacements: number;
     total_salvage_value: number;
+    electrical_capex_panel?: number;
+    electrical_capex_transformer?: number;
+    electrical_capex_cable?: number;
+    total_electrical_capex?: number;
+    total_electrical_om_annual?: number;
   } | null;
   lcoe_breakdown: Record<string, number> | null;
   emissions_summary: {

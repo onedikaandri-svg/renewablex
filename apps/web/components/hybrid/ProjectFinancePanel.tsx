@@ -73,7 +73,12 @@ export function ProjectFinanceKpiStrip({
       <div className="kpi">
         <span>Total CAPEX incl. IDC</span>
         <b>{formatCompactCurrency(summary.total_capex_incl_idc, curr, lang)}</b>
-        <span>IDC {formatCompactCurrency(summary.total_idc, curr, lang)}</span>
+        <span>
+          IDC {formatCompactCurrency(summary.total_idc, curr, lang)}
+          {(summary.capex_breakdown.electrical ?? 0) > 0
+            ? `, ${tr(lang, "Electrical", "Kelistrikan", "電気設備")} ${formatCompactCurrency(summary.capex_breakdown.electrical ?? 0, curr, lang)}`
+            : ""}
+        </span>
       </div>
       <div className="kpi">
         <span>Equity Commitment</span>

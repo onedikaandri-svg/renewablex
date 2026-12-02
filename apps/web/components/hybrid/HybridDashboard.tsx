@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { IconActivity, IconBarChart, IconGrid, IconWallet } from "@/components/Icons";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
+import ElectricalResultsSection from "@/components/hybrid/ElectricalResultsSection";
 import { ProjectFinanceKpiStrip, ProjectFinancePanel } from "@/components/hybrid/ProjectFinancePanel";
 import SystemSchematicSvg from "@/components/hybrid/SystemSchematicSvg";
 import { translateDetailText, translateWarning } from "@/lib/errors-id";
@@ -15,6 +16,11 @@ import {
   buildSankeyEnergyData,
 } from "@/lib/hybrid-charts";
 import { summarizeActiveEmsRuleSet } from "@/lib/hybrid-ems-utils";
+import {
+  buildElectricalBoqCsv,
+  buildExportFilenameSlug,
+  buildProjectSummaryCsv,
+} from "@/lib/hybrid-export";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 
@@ -841,6 +847,10 @@ export default function HybridDashboard({
       ["CAPEX BESS", result.lcoe_breakdown.capex_bess ?? 0],
       ["CAPEX Biomass", result.lcoe_breakdown.capex_biomass ?? 0],
       ["CAPEX Diesel", result.lcoe_breakdown.capex_diesel ?? 0],
+      [
+        tr(lang, "Electrical CAPEX", "CAPEX Kelistrikan", "電気設備CAPEX"),
+        result.lcoe_breakdown.capex_electrical ?? 0,
+      ],
       ["CAPEX BOS", result.lcoe_breakdown.capex_bos ?? 0],
       ["O&M", result.lcoe_breakdown.om ?? 0],
       [lang === "en" ? "Fuel & Logistics" : "Bahan Bakar", result.lcoe_breakdown.fuel_and_logistics ?? 0],
@@ -979,6 +989,31 @@ export default function HybridDashboard({
       { served: 0, rev: 0, opex: 0, repl: 0, net: 0 },
     );
   }, [result.cashflow_schedule]);
+
+  const elecSchedule = result.electrical_summary?.equipment_schedule;
+  const elecCapexPanel =
+    fin?.electrical_capex_panel ?? elecSchedule?.electrical_capex_panel ?? 0;
+  const elecCapexTrafo =
+    fin?.electrical_capex_transformer ?? elecSchedule?.electrical_capex_transformer ?? 0;
+  const elecCapexCable =
+    fin?.electrical_capex_cable ?? elecSchedule?.electrical_capex_cable ?? 0;
+  const totalElecCapex =
+    fin?.total_electrical_capex ?? elecSchedule?.total_electrical_capex ?? 0;
+  const totalElecOm =
+    fin?.total_electrical_om_annual ?? elecSchedule?.total_electrical_om_annual ?? 0;
+  const showElectricalFinance = totalElecCapex > 0 || totalElecOm > 0;
+  const slug = buildExportFilenameSlug(config.project.project_name);
+
+  function handleExportElectricalBoqCsv() {
+    const csv = buildElectricalBoqCsv(result, lang);
+    if (!csv) return;
+    downloadFile(`${slug}-boq-kelistrikan.csv`, csv, "text/csv;charset=utf-8");
+  }
+
+  function handleExportProjectSummaryCsv() {
+    const csv = buildProjectSummaryCsv(result, lang);
+    downloadFile(`${slug}-ringkasan-proyek.csv`, csv, "text/csv;charset=utf-8");
+  }
 
   const inspectStepIdx = Math.min(startStep + inspectHourOffset, (hourly?.steps_count ?? 1) - 1);
   const customEmsSummary = useMemo(
@@ -1525,6 +1560,14 @@ export default function HybridDashboard({
                 </div>
               </div>
             )}
+
+            {result.electrical_summary && (
+              <ElectricalResultsSection
+                result={result}
+                curr={curr}
+                projectName={config.project.project_name}
+              />
+            )}
           </div>
         )}
 
@@ -1819,6 +1862,63 @@ export default function HybridDashboard({
               </div>
             )}
 
+            {showElectricalFinance && (
+              <div className="sec card">
+                <div className="card-header">
+                  <div>
+                    <h3>
+                      {tr(
+                        lang,
+                        "Electrical System Cost Breakdown (Panels, Transformers, Cables)",
+                        "Rincian Biaya Sistem Kelistrikan (Panel, Trafo, Kabel)",
+                        "電気設備コスト内訳（盤・変圧器・ケーブル）",
+                      )}
+                    </h3>
+                    <p className="note" style={{ margin: "0.25rem 0 0" }}>
+                      {tr(
+                        lang,
+                        "Included in Year 0 CAPEX, annual OPEX, NPV, IRR, payback, and LCOE calculations.",
+                        "Sudah terintegrasi ke CAPEX Tahun 0, OPEX tahunan, NPV, IRR, payback, dan LCOE oleh mesin backend.",
+                        "0年目CAPEX、年間OPEX、NPV、IRR、回収期間、LCOEに反映済みです。",
+                      )}
+                    </p>
+                  </div>
+                  <span className="chip tabular-nums">
+                    {formatCurrency(totalElecCapex, curr, lang)}
+                  </span>
+                </div>
+                <div className="kpis">
+                  <div className="kpi">
+                    <span>{tr(lang, "Panels & Switchgear", "Panel & Switchgear", "盤・スイッチギア")}</span>
+                    <b className="tabular-nums">{formatCurrency(elecCapexPanel, curr, lang)}</b>
+                  </div>
+                  <div className="kpi">
+                    <span>{tr(lang, "Transformers", "Transformator", "変圧器")}</span>
+                    <b className="tabular-nums">{formatCurrency(elecCapexTrafo, curr, lang)}</b>
+                  </div>
+                  <div className="kpi">
+                    <span>{tr(lang, "Feeder Cables", "Kabel Feeder", "ケーブルフィーダ")}</span>
+                    <b className="tabular-nums">{formatCurrency(elecCapexCable, curr, lang)}</b>
+                  </div>
+                  <div className="kpi">
+                    <span>{tr(lang, "Total Electrical CAPEX", "Total CAPEX Kelistrikan", "電気設備CAPEX合計")}</span>
+                    <b className="accent tabular-nums">{formatCurrency(totalElecCapex, curr, lang)}</b>
+                    {fin && fin.gross_capex > 0 && (
+                      <span className="tabular-nums">
+                        {`${formatNumber((totalElecCapex / fin.gross_capex) * 100, lang, 1)}% Gross CAPEX`}
+                      </span>
+                    )}
+                  </div>
+                  {totalElecOm > 0 && (
+                    <div className="kpi">
+                      <span>{tr(lang, "Annual Electrical O&M", "O&M Kelistrikan Tahunan", "年間電気設備O&M")}</span>
+                      <b className="tabular-nums">{formatCurrency(totalElecOm, curr, lang)}</b>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
             <div className="sec actions-inline">
               <button type="button" className="btn ghost" onClick={handleExportJson}>
                 Ekspor Hasil JSON
@@ -1831,6 +1931,14 @@ export default function HybridDashboard({
                   Ekspor CSV 8.760 Jam
                 </button>
               )}
+              {result.electrical_summary && (
+                <button type="button" className="btn ghost" onClick={handleExportElectricalBoqCsv}>
+                  {tr(lang, "Export Electrical BoQ (CSV)", "Ekspor BoQ Kelistrikan (CSV)", "電気設備BoQ (CSV)")}
+                </button>
+              )}
+              <button type="button" className="btn ghost" onClick={handleExportProjectSummaryCsv}>
+                {tr(lang, "Export Project Summary (CSV)", "Ekspor Ringkasan Proyek (CSV)", "プロジェクト概要 (CSV)")}
+              </button>
             </div>
 
             <div className="sec tw" tabIndex={0} role="region" aria-label="Jadwal arus kas proyek multi-tahun">
