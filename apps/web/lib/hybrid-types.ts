@@ -129,6 +129,17 @@ export interface TopologyValidationResult {
 
 export type TopologyMode = "simple" | "sld_detail";
 export type BreakerType = "MCCB" | "ACB" | "VCB" | "LBS";
+export type TerminalNodeKind = "pv" | "bess" | "biomass" | "diesel" | "load" | "grid";
+
+export interface TerminalNodeConfig {
+  id: string;
+  name: string;
+  kind: TerminalNodeKind;
+  voltage_v: number;
+  rated_kw?: number | null;
+  x?: number | null;
+  y?: number | null;
+}
 
 export interface IncomerBreakerConfig {
   breaker_type: BreakerType;
@@ -153,6 +164,8 @@ export interface PanelNodeConfig {
   voltage_v: number;
   busbar_rating_a: number;
   phases: "3P3W" | "3P4W";
+  x?: number | null;
+  y?: number | null;
   short_circuit_ka?: number;
   incomer_breaker?: IncomerBreakerConfig | null;
   ct_primary_a?: number | null;
@@ -171,6 +184,8 @@ export interface TransformerNodeConfig {
   primary_voltage_v: number;
   secondary_voltage_v: number;
   nominal_efficiency_pct?: number;
+  x?: number | null;
+  y?: number | null;
   p0_kw?: number | null;
   pk_kw?: number | null;
   impedance_z_pct?: number;
@@ -212,6 +227,7 @@ export interface ElectricalNetworkConfig {
   name_en?: string | null;
   main_outgoing_node_id: string;
   component_node_map: Partial<Record<"pv" | "bess" | "biomass" | "diesel" | "load" | "grid", string>>;
+  source_nodes?: TerminalNodeConfig[];
   panels: PanelNodeConfig[];
   transformers: TransformerNodeConfig[];
   cables: CableFeederConfig[];
@@ -270,6 +286,10 @@ export interface ElectricalEquipmentSchedule {
     capex: number;
   }>;
   total_electrical_capex: number;
+  electrical_capex_panel?: number;
+  electrical_capex_transformer?: number;
+  electrical_capex_cable?: number;
+  total_electrical_om_annual?: number;
 }
 
 export interface ElectricalSummary {
@@ -681,6 +701,7 @@ export interface ProjectFinanceCapexBreakdown {
   contingency: number;
   non_recoverable_vat: number;
   idc: number;
+  electrical?: number;
 }
 
 export interface ProjectFinanceSummary {
@@ -919,6 +940,11 @@ export interface HybridSimulateResponse {
     total_undiscounted_opex_and_fuel: number;
     total_undiscounted_replacements: number;
     total_salvage_value: number;
+    electrical_capex_panel?: number;
+    electrical_capex_transformer?: number;
+    electrical_capex_cable?: number;
+    total_electrical_capex?: number;
+    total_electrical_om_annual?: number;
   } | null;
   lcoe_breakdown: Record<string, number> | null;
   emissions_summary: {

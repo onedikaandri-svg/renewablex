@@ -24,7 +24,7 @@ class ElectricalValidationIssue:
 
     code: str
     severity: str  # "error" | "warning"
-    target_type: str  # "node" | "edge" | "network"
+    target_type: str  # "node" | "edge"
     target_id: str
     message: str
 
@@ -50,17 +50,19 @@ def _build_graph_indices(net: dict[str, Any]) -> tuple[
     dict[str, dict[str, Any]],
     dict[str, dict[str, Any]],
     dict[str, dict[str, Any]],
+    dict[str, dict[str, Any]],
     set[str],
     list[ElectricalValidationIssue],
 ]:
     issues: list[ElectricalValidationIssue] = []
     panels: dict[str, dict[str, Any]] = {}
     transformers: dict[str, dict[str, Any]] = {}
+    source_nodes: dict[str, dict[str, Any]] = {}
     cables: dict[str, dict[str, Any]] = {}
 
     for p in net.get("panels", []):
         pid = str(p["id"])
-        if pid in panels or pid in transformers:
+        if pid in panels or pid in transformers or pid in source_nodes:
             issues.append(ElectricalValidationIssue(
                 code="duplicate_node_id",
                 severity="error",
@@ -73,7 +75,7 @@ def _build_graph_indices(net: dict[str, Any]) -> tuple[
 
     for tr in net.get("transformers", []):
         tid = str(tr["id"])
-        if tid in panels or tid in transformers:
+        if tid in panels or tid in transformers or tid in source_nodes:
             issues.append(ElectricalValidationIssue(
                 code="duplicate_node_id",
                 severity="error",
@@ -83,6 +85,19 @@ def _build_graph_indices(net: dict[str, Any]) -> tuple[
             ))
         else:
             transformers[tid] = tr
+
+    for sn in net.get("source_nodes", []):
+        sid = str(sn["id"])
+        if sid in panels or sid in transformers or sid in source_nodes:
+            issues.append(ElectricalValidationIssue(
+                code="duplicate_node_id",
+                severity="error",
+                target_type="node",
+                target_id=sid,
+                message=f"ID node '{sid}' digunakan lebih dari satu kali pada jaringan listrik.",
+            ))
+        else:
+            source_nodes[sid] = sn
 
     for c in net.get("cables", []):
         cid = str(c["id"])
@@ -98,11 +113,14 @@ def _build_graph_indices(net: dict[str, Any]) -> tuple[
             cables[cid] = c
 
     comp_map: dict[str, str] = net.get("component_node_map") or {}
-    terminal_ids: set[str] = {"pv", "bess", "biomass", "diesel", "load", "grid"}
-    for term in comp_map.values():
-        terminal_ids.add(str(term))
+    if source_nodes:
+        terminal_ids: set[str] = set(source_nodes.keys()) | {str(v) for v in comp_map.values()}
+    else:
+        terminal_ids = {"pv", "bess", "biomass", "diesel", "load", "grid"}
+        for term in comp_map.values():
+            terminal_ids.add(str(term))
 
-    return panels, transformers, cables, terminal_ids, issues
+    return panels, transformers, source_nodes, cables, terminal_ids, issues
 
 
 def _infer_edge_voltage_v(
@@ -110,6 +128,7 @@ def _infer_edge_voltage_v(
     panels: dict[str, dict[str, Any]],
     transformers: dict[str, dict[str, Any]],
     panel_voltages: dict[str, float],
+    source_node_voltages: dict[str, float] | None = None,
 ) -> float:
     src = str(cable["source_id"])
     dst = str(cable["target_id"])
@@ -117,6 +136,11 @@ def _infer_edge_voltage_v(
         return panel_voltages[src]
     if dst in panel_voltages:
         return panel_voltages[dst]
+    if source_node_voltages:
+        if src in source_node_voltages:
+            return source_node_voltages[src]
+        if dst in source_node_voltages:
+            return source_node_voltages[dst]
     if src in transformers:
         tr = transformers[src]
         return float(tr["secondary_voltage_v"])
@@ -286,10 +310,10 @@ def _build_equipment_schedule(
     cables_list: list[dict[str, Any]],
 ) -> dict[str, Any]:
     panel_items: list[dict[str, Any]] = []
-    total_capex = 0.0
+    panel_capex = 0.0
     for p in panels.values():
         capex = float(p.get("capex", 0.0))
-        total_capex += capex
+        panel_capex += capex
         panel_items.append({
             "id": p["id"],
             "name": p["name"],
@@ -308,9 +332,13 @@ def _build_equipment_schedule(
         })
 
     trafo_items: list[dict[str, Any]] = []
+    trafo_capex = 0.0
+    total_om_annual = 0.0
     for tr in transformers.values():
         capex = float(tr.get("capex", 0.0))
-        total_capex += capex
+        om_annual = float(tr.get("om_annual", 0.0))
+        trafo_capex += capex
+        total_om_annual += om_annual
         trafo_items.append({
             "id": tr["id"],
             "name": tr["name"],
@@ -324,16 +352,17 @@ def _build_equipment_schedule(
             "ngr_ohm": tr.get("ngr_ohm"),
             "ngr_ampere": tr.get("ngr_ampere"),
             "capex": round(capex, 2),
-            "om_annual": round(float(tr.get("om_annual", 0.0)), 2),
+            "om_annual": round(om_annual, 2),
         })
 
     cable_items: list[dict[str, Any]] = []
+    cable_capex = 0.0
     for c in cables_list:
         runs = int(c.get("parallel_runs", 1))
         length_m = float(c.get("length_m", 0.0))
         total_m = runs * length_m
         capex = float(c.get("capex_per_m", 0.0)) * total_m
-        total_capex += capex
+        cable_capex += capex
         cable_items.append({
             "id": c["id"],
             "name": c["name"],
@@ -348,12 +377,28 @@ def _build_equipment_schedule(
             "capex": round(capex, 2),
         })
 
+    total_capex = panel_capex + trafo_capex + cable_capex
     return {
         "panels": panel_items,
         "transformers": trafo_items,
         "cables": cable_items,
+        "electrical_capex_panel": round(panel_capex, 2),
+        "electrical_capex_transformer": round(trafo_capex, 2),
+        "electrical_capex_cable": round(cable_capex, 2),
         "total_electrical_capex": round(total_capex, 2),
+        "total_electrical_om_annual": round(total_om_annual, 2),
     }
+
+
+def _compute_unit_weights(units: list[dict[str, Any]]) -> list[tuple[str, float]]:
+    if len(units) == 1:
+        return [(str(units[0]["id"]), 1.0)]
+    weights = [float(u.get("rated_kw") or 0.0) for u in units]
+    total_w = sum(weights)
+    if total_w > 0.0:
+        return [(str(u["id"]), w / total_w) for u, w in zip(units, weights)]
+    equal_w = 1.0 / len(units)
+    return [(str(u["id"]), equal_w) for u in units]
 
 
 def evaluate_electrical_network(
@@ -368,11 +413,11 @@ def evaluate_electrical_network(
     simulasi penuh 8.760 jam (``component_hourly_kw``).
     """
     net = _as_dict(network_cfg)
-    panels, transformers, cables, terminal_ids, issues = _build_graph_indices(net)
+    panels, transformers, source_nodes, cables, terminal_ids, issues = _build_graph_indices(net)
     cables_list = list(net.get("cables", []))
     main_id = str(net.get("main_outgoing_node_id", ""))
 
-    if main_id not in panels:
+    if not main_id or main_id not in panels:
         issues.append(ElectricalValidationIssue(
             code="missing_main_outgoing_node",
             severity="error",
@@ -383,6 +428,11 @@ def evaluate_electrical_network(
 
     known_nodes = set(panels.keys()) | set(transformers.keys()) | terminal_ids
     panel_voltages: dict[str, float] = {pid: float(p["voltage_v"]) for pid, p in panels.items()}
+    source_node_voltages: dict[str, float] = {
+        sid: float(sn["voltage_v"])
+        for sid, sn in source_nodes.items()
+        if sn.get("voltage_v") is not None
+    }
 
     # Cek referensi edge & self-loop
     valid_cables: list[dict[str, Any]] = []
@@ -416,15 +466,22 @@ def evaluate_electrical_network(
         issues.append(ElectricalValidationIssue(
             code="network_cycle_detected",
             severity="error",
-            target_type="network",
+            target_type="node",
             target_id=cycle_node,
             message=f"Terdeteksi loop/siklus berarah pada jalur distribusi melalui node '{cycle_node}'.",
         ))
 
-    # Cek keterhubungan semua panel & trafo ke main_outgoing_node_id
+    # Cek keterhubungan semua panel, trafo, dan source_nodes terhadap main_outgoing_node_id
+    disconnected_reported: set[str] = set()
     if main_id in panels:
         for pid in panels:
-            if pid != main_id and _find_path_to_target(pid, main_id, valid_cables) is None:
+            if pid == main_id:
+                continue
+            if (
+                _find_path_to_target(pid, main_id, valid_cables) is None
+                and _find_path_to_target(main_id, pid, valid_cables) is None
+            ):
+                disconnected_reported.add(pid)
                 issues.append(ElectricalValidationIssue(
                     code="disconnected_node",
                     severity="error",
@@ -433,7 +490,11 @@ def evaluate_electrical_network(
                     message=f"Panel '{pid}' tidak terhubung ke panel outgoing utama '{main_id}'.",
                 ))
         for tid in transformers:
-            if _find_path_to_target(tid, main_id, valid_cables) is None:
+            if (
+                _find_path_to_target(tid, main_id, valid_cables) is None
+                and _find_path_to_target(main_id, tid, valid_cables) is None
+            ):
+                disconnected_reported.add(tid)
                 issues.append(ElectricalValidationIssue(
                     code="disconnected_node",
                     severity="error",
@@ -441,8 +502,28 @@ def evaluate_electrical_network(
                     target_id=tid,
                     message=f"Transformator '{tid}' tidak terhubung ke panel outgoing utama '{main_id}'.",
                 ))
+        for sid, sn in source_nodes.items():
+            if sid == main_id:
+                continue
+            kind = str(sn.get("kind", ""))
+            if kind in ("load", "grid"):
+                connected = (
+                    _find_path_to_target(main_id, sid, valid_cables) is not None
+                    or _find_path_to_target(sid, main_id, valid_cables) is not None
+                )
+            else:
+                connected = _find_path_to_target(sid, main_id, valid_cables) is not None
+            if not connected:
+                disconnected_reported.add(sid)
+                issues.append(ElectricalValidationIssue(
+                    code="disconnected_node",
+                    severity="error",
+                    target_type="node",
+                    target_id=sid,
+                    message=f"Titik komponen '{sn.get('name', sid)}' tidak terhubung ke panel outgoing utama '{main_id}'.",
+                ))
 
-    # Cek mismatch tegangan pada kabel langsung antar-panel dan sisi transformator
+    # Cek mismatch tegangan pada kabel langsung antar-panel, source_node-panel, dan sisi transformator
     trafo_side_voltages: dict[str, tuple[set[float], set[float]]] = {
         tid: (set(), set()) for tid in transformers
     }
@@ -464,13 +545,46 @@ def evaluate_electrical_network(
                         "secara langsung tanpa transformator."
                     ),
                 ))
+        elif u in source_node_voltages and v in panel_voltages:
+            vu = source_node_voltages[u]
+            vv = panel_voltages[v]
+            if not math.isclose(vu, vv, rel_tol=1e-6):
+                issues.append(ElectricalValidationIssue(
+                    code="voltage_mismatch",
+                    severity="error",
+                    target_type="edge",
+                    target_id=cid,
+                    message=(
+                        f"Kabel '{cid}' menghubungkan unit '{u}' ({vu:.0f} V) dan panel '{v}' ({vv:.0f} V) "
+                        "secara langsung tanpa transformator."
+                    ),
+                ))
+        elif u in panel_voltages and v in source_node_voltages:
+            vu = panel_voltages[u]
+            vv = source_node_voltages[v]
+            if not math.isclose(vu, vv, rel_tol=1e-6):
+                issues.append(ElectricalValidationIssue(
+                    code="voltage_mismatch",
+                    severity="error",
+                    target_type="edge",
+                    target_id=cid,
+                    message=(
+                        f"Kabel '{cid}' menghubungkan panel '{u}' ({vu:.0f} V) dan unit '{v}' ({vv:.0f} V) "
+                        "secara langsung tanpa transformator."
+                    ),
+                ))
+
         if u in panel_voltages and v in transformers:
             trafo_side_voltages[v][0].add(panel_voltages[u])
+        elif u in source_node_voltages and v in transformers:
+            trafo_side_voltages[v][0].add(source_node_voltages[u])
         if u in transformers and v in panel_voltages:
             trafo_side_voltages[u][1].add(panel_voltages[v])
+        elif u in transformers and v in source_node_voltages:
+            trafo_side_voltages[u][1].add(source_node_voltages[v])
 
-        # Cek kesesuaian kelas tegangan kabel vs panel
-        v_edge = _infer_edge_voltage_v(c, panels, transformers, panel_voltages)
+        # Cek kesesuaian kelas tegangan kabel vs panel/unit
+        v_edge = _infer_edge_voltage_v(c, panels, transformers, panel_voltages, source_node_voltages)
         v_class = str(c.get("voltage_class", "0.6/1kV"))
         if v_class == "0.6/1kV" and v_edge > 1000.0:
             issues.append(ElectricalValidationIssue(
@@ -548,7 +662,12 @@ def evaluate_electrical_network(
             if float(v) != 0.0
         }
 
-    # Alirkan daya tiap komponen menuju main_outgoing_node_id
+    # Kelompokkan unit pembangkit/penyimpanan/sink dari source_nodes
+    units_by_kind: dict[str, list[dict[str, Any]]] = {}
+    for sn in net.get("source_nodes", []):
+        units_by_kind.setdefault(str(sn["kind"]), []).append(sn)
+
+    # Alirkan daya tiap unit pembangkit/penyimpanan menuju main_outgoing_node_id
     comp_map: dict[str, str] = net.get("component_node_map") or {}
     cable_flows_kw: dict[str, np.ndarray] = {
         str(c["id"]): np.zeros(n_steps, dtype=np.float64) for c in valid_cables
@@ -565,36 +684,94 @@ def evaluate_electrical_network(
         for comp_key, p_series in hourly_sources.items():
             if comp_key in ("load", "grid"):
                 continue
-            start_node = str(comp_map.get(comp_key, comp_key))
-            if start_node not in known_nodes:
+            units = units_by_kind.get(comp_key)
+            if units:
+                unit_shares = _compute_unit_weights(units)
+            elif not source_nodes or comp_key in comp_map:
+                unit_shares = [(str(comp_map.get(comp_key, comp_key)), 1.0)]
+            else:
                 issues.append(ElectricalValidationIssue(
                     code="invalid_component_mapping",
                     severity="error",
                     target_type="node",
-                    target_id=start_node,
-                    message=f"Node awal komponen '{comp_key}' ('{start_node}') tidak ditemukan pada jaringan.",
+                    target_id=comp_key,
+                    message=f"Komponen '{comp_key}' tidak memiliki titik terminal pada daftar source_nodes.",
                 ))
                 continue
-            path = _find_path_to_target(start_node, main_id, valid_cables)
-            if path is None:
-                issues.append(ElectricalValidationIssue(
-                    code="disconnected_node",
-                    severity="error",
-                    target_type="node",
-                    target_id=start_node,
-                    message=f"Jalur komponen '{comp_key}' dari '{start_node}' tidak mencapai '{main_id}'.",
-                ))
+
+            for start_node, frac in unit_shares:
+                if start_node not in known_nodes:
+                    issues.append(ElectricalValidationIssue(
+                        code="invalid_component_mapping",
+                        severity="error",
+                        target_type="node",
+                        target_id=start_node,
+                        message=f"Node awal komponen '{comp_key}' ('{start_node}') tidak ditemukan pada jaringan.",
+                    ))
+                    continue
+                path = _find_path_to_target(start_node, main_id, valid_cables)
+                if path is None:
+                    if start_node not in disconnected_reported:
+                        disconnected_reported.add(start_node)
+                        issues.append(ElectricalValidationIssue(
+                            code="disconnected_node",
+                            severity="error",
+                            target_type="node",
+                            target_id=start_node,
+                            message=f"Jalur komponen '{comp_key}' dari '{start_node}' tidak mencapai '{main_id}'.",
+                        ))
+                    continue
+                unit_series = p_series * frac
+                component_paths[start_node] = path
+                if start_node in panels:
+                    panel_flows_kw[start_node] += unit_series
+                for c, next_node, sign in path:
+                    cid = str(c["id"])
+                    cable_flows_kw[cid] += sign * unit_series
+                    if next_node in transformers:
+                        trafo_flows_kw[next_node] += unit_series
+                    elif next_node in panels:
+                        panel_flows_kw[next_node] += unit_series
+
+        # Alirkan daya ke sink ("load" dan "grid") yang menjadi node terpisah dari main_id
+        for sink_kind in ("load", "grid"):
+            sink_units = [u for u in units_by_kind.get(sink_kind, []) if str(u["id"]) != main_id]
+            if not sink_units:
                 continue
-            component_paths[comp_key] = path
-            if start_node in panels:
-                panel_flows_kw[start_node] += p_series
-            for c, next_node, sign in path:
-                cid = str(c["id"])
-                cable_flows_kw[cid] += sign * p_series
-                if next_node in transformers:
-                    trafo_flows_kw[next_node] += p_series
-                elif next_node in panels:
-                    panel_flows_kw[next_node] += p_series
+            if sink_kind in hourly_sources:
+                sink_series = hourly_sources[sink_kind]
+            elif sink_kind == "load" and np.any(panel_flows_kw[main_id] != 0.0):
+                # Untuk pratinjau cepat bila load tidak dikirim terpisah, gunakan total daya di bus utama
+                sink_series = panel_flows_kw[main_id].copy()
+            else:
+                continue
+
+            for sink_id, frac in _compute_unit_weights(sink_units):
+                path_out = _find_path_to_target(main_id, sink_id, valid_cables)
+                if path_out is None:
+                    rev_path = _find_path_to_target(sink_id, main_id, valid_cables)
+                    if rev_path is not None:
+                        path_out = [(c, nxt, -sign) for c, nxt, sign in rev_path]
+                if path_out is None:
+                    if sink_id not in disconnected_reported:
+                        disconnected_reported.add(sink_id)
+                        issues.append(ElectricalValidationIssue(
+                            code="disconnected_node",
+                            severity="error",
+                            target_type="node",
+                            target_id=sink_id,
+                            message=f"Jalur keluar dari '{main_id}' ke '{sink_id}' tidak terhubung.",
+                        ))
+                    continue
+                unit_sink_series = sink_series * frac
+                component_paths[sink_id] = path_out
+                for c, next_node, sign in path_out:
+                    cid = str(c["id"])
+                    cable_flows_kw[cid] += sign * unit_sink_series
+                    if next_node in transformers and next_node != main_id:
+                        trafo_flows_kw[next_node] += unit_sink_series
+                    elif next_node in panels and next_node != main_id:
+                        panel_flows_kw[next_node] += unit_sink_series
 
     # Hitung metrik kabel dan validasi ampacity, voltage drop, serta proteksi
     cable_specs: dict[str, CableSpec] = {}
@@ -626,7 +803,7 @@ def evaluate_electrical_network(
             continue
 
         cable_specs[cid] = spec
-        v_ll = _infer_edge_voltage_v(c, panels, transformers, panel_voltages)
+        v_ll = _infer_edge_voltage_v(c, panels, transformers, panel_voltages, source_node_voltages)
         metrics = _compute_cable_metrics(c, spec, v_ll, cable_flows_kw[cid])
         cable_metrics[cid] = metrics
         total_cable_loss_series += metrics["loss_kw_series"]
@@ -751,7 +928,7 @@ def evaluate_electrical_network(
             issues.append(ElectricalValidationIssue(
                 code="cumulative_voltage_drop_exceeded",
                 severity="warning",
-                target_type="network",
+                target_type="node",
                 target_id=comp_key,
                 message=(
                     f"Jatuh tegangan kumulatif jalur '{comp_key}' menuju '{main_id}' ({cum_vdrop:.2f}%) "

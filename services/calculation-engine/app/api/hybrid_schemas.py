@@ -74,6 +74,8 @@ class PanelNodeConfig(HybridStrictModel):
     voltage_v: float = Field(gt=0.0)
     busbar_rating_a: float = Field(gt=0.0)
     phases: Literal["3P3W", "3P4W"] = "3P4W"
+    x: float | None = None
+    y: float | None = None
     short_circuit_ka: float = Field(default=25.0, gt=0.0)
     incomer_breaker: IncomerBreakerConfig | None = None
     ct_primary_a: float | None = Field(default=None, gt=0.0)
@@ -92,6 +94,8 @@ class TransformerNodeConfig(HybridStrictModel):
     primary_voltage_v: float = Field(gt=0.0)
     secondary_voltage_v: float = Field(gt=0.0)
     nominal_efficiency_pct: float = Field(default=98.5, gt=50.0, le=100.0)
+    x: float | None = None
+    y: float | None = None
     p0_kw: float | None = Field(default=None, ge=0.0)
     pk_kw: float | None = Field(default=None, ge=0.0)
     impedance_z_pct: float = Field(default=6.0, gt=0.0, le=25.0)
@@ -102,6 +106,16 @@ class TransformerNodeConfig(HybridStrictModel):
     ngr_ampere: float | None = Field(default=None, gt=0.0)
     capex: float = Field(default=0.0, ge=0.0)
     om_annual: float = Field(default=0.0, ge=0.0)
+
+
+class TerminalNodeConfig(HybridStrictModel):
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=120)
+    kind: Literal["pv", "bess", "biomass", "diesel", "load", "grid"]
+    voltage_v: float = Field(default=400.0, gt=0.0)
+    rated_kw: float | None = Field(default=None, ge=0.0)
+    x: float | None = None
+    y: float | None = None
 
 
 class FeederProtectionConfig(HybridStrictModel):
@@ -140,10 +154,11 @@ class ElectricalNetworkConfig(HybridStrictModel):
     id: str | None = Field(default=None, max_length=64)
     name_id: str | None = Field(default=None, max_length=160)
     name_en: str | None = Field(default=None, max_length=160)
-    main_outgoing_node_id: str = Field(min_length=1, max_length=64)
+    main_outgoing_node_id: str = Field(default="", max_length=64)
     component_node_map: dict[Literal["pv", "bess", "biomass", "diesel", "load", "grid"], str] = Field(
         default_factory=dict
     )
+    source_nodes: list[TerminalNodeConfig] = Field(default_factory=list)
     panels: list[PanelNodeConfig] = Field(default_factory=list)
     transformers: list[TransformerNodeConfig] = Field(default_factory=list)
     cables: list[CableFeederConfig] = Field(default_factory=list)

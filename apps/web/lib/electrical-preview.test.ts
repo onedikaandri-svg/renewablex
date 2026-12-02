@@ -5,10 +5,11 @@ import {
   computeNetworkPreviewMap,
   computeTransformerPreview,
   DEFAULT_HYBRID_20KV_PRESET,
+  DEFAULT_LV_SIMPLE_PRESET,
   deriveTransformerLossesPreview,
   IEC_CABLE_CATALOG,
 } from "./electrical-preview";
-import type { CableFeederConfig, TransformerNodeConfig } from "./hybrid-types";
+import type { CableFeederConfig, ElectricalNetworkConfig, TransformerNodeConfig } from "./hybrid-types";
 
 describe("electrical-preview", () => {
   it("computes cable ampacity, deltaV%, and halves losses when parallel_runs doubles", () => {
@@ -66,10 +67,11 @@ describe("electrical-preview", () => {
     expect(computeTransformerPreview(trafo, 1000).status).toBe("error");
   });
 
-  it("maps DEFAULT_HYBRID_20KV_PRESET completely and builds BoQ CSV", () => {
+  it("maps DEFAULT_HYBRID_20KV_PRESET and DEFAULT_LV_SIMPLE_PRESET and builds BoQ CSV", () => {
     expect(DEFAULT_HYBRID_20KV_PRESET.panels).toHaveLength(7);
     expect(DEFAULT_HYBRID_20KV_PRESET.transformers).toHaveLength(4);
-    expect(DEFAULT_HYBRID_20KV_PRESET.cables).toHaveLength(14);
+    expect(DEFAULT_HYBRID_20KV_PRESET.cables).toHaveLength(15);
+    expect(DEFAULT_HYBRID_20KV_PRESET.source_nodes).toHaveLength(5);
     expect(DEFAULT_HYBRID_20KV_PRESET.main_outgoing_node_id).toBe("mv-outgoing");
 
     const previewMap = computeNetworkPreviewMap(DEFAULT_HYBRID_20KV_PRESET, {
@@ -87,5 +89,64 @@ describe("electrical-preview", () => {
     expect(csv).toContain("Total Estimasi CAPEX Kelistrikan");
     expect(csv).toContain('"C1"');
     expect(csv).toContain("Feeder PV ke LV AC Panel 1");
+
+    expect(DEFAULT_LV_SIMPLE_PRESET.panels).toHaveLength(1);
+    expect(DEFAULT_LV_SIMPLE_PRESET.transformers).toHaveLength(0);
+    expect(DEFAULT_LV_SIMPLE_PRESET.cables).toHaveLength(3);
+    const lvPreview = computeNetworkPreviewMap(DEFAULT_LV_SIMPLE_PRESET, { pv: 250, bess: 150 });
+    expect(lvPreview.cables["cbl-pv-lv"]?.peakPowerKw).toBeCloseTo(250, 4);
+  });
+
+  it("distributes power proportionally across multi-unit source_nodes of the same kind", () => {
+    const multiPvNet: ElectricalNetworkConfig = {
+      main_outgoing_node_id: "lv-main",
+      component_node_map: { pv: "pv-1", load: "load-1" },
+      source_nodes: [
+        { id: "pv-1", name: "PV Unit 1", kind: "pv", voltage_v: 400, rated_kw: 400 },
+        { id: "pv-2", name: "PV Unit 2", kind: "pv", voltage_v: 400, rated_kw: 200 },
+        { id: "load-1", name: "Load", kind: "load", voltage_v: 400, rated_kw: 500 },
+      ],
+      panels: [
+        {
+          id: "lv-main",
+          name: "LV Main",
+          category: "lv_panel",
+          voltage_v: 400,
+          busbar_rating_a: 1600,
+          phases: "3P4W",
+        },
+      ],
+      transformers: [],
+      cables: [
+        {
+          id: "cbl-pv1",
+          name: "C1",
+          source_id: "pv-1",
+          target_id: "lv-main",
+          conductor: "Cu",
+          insulation: "XLPE/PVC",
+          voltage_class: "0.6/1kV",
+          cross_section_mm2: 240,
+          parallel_runs: 2,
+          length_m: 30,
+        },
+        {
+          id: "cbl-pv2",
+          name: "C2",
+          source_id: "pv-2",
+          target_id: "lv-main",
+          conductor: "Cu",
+          insulation: "XLPE/PVC",
+          voltage_class: "0.6/1kV",
+          cross_section_mm2: 185,
+          parallel_runs: 1,
+          length_m: 30,
+        },
+      ],
+    };
+
+    const map = computeNetworkPreviewMap(multiPvNet, { pv: 600 });
+    expect(map.cables["cbl-pv1"]?.peakPowerKw).toBeCloseTo(400, 4);
+    expect(map.cables["cbl-pv2"]?.peakPowerKw).toBeCloseTo(200, 4);
   });
 });

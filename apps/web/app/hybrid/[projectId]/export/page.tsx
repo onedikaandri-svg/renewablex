@@ -8,7 +8,15 @@ import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import { slowEngineNoteFor, downloadFile } from "@/lib/format";
 import { downloadHybridExcelReport } from "@/lib/hybrid-api";
-import { buildCashflowCsv, buildExportFilenameSlug, buildHourlyCsv, buildSweepCsv, downloadBlob } from "@/lib/hybrid-export";
+import {
+  buildCashflowCsv,
+  buildElectricalBoqCsv,
+  buildExportFilenameSlug,
+  buildHourlyCsv,
+  buildProjectSummaryCsv,
+  buildSweepCsv,
+  downloadBlob,
+} from "@/lib/hybrid-export";
 import { getSensitivityResult, getSweepResult } from "@/lib/hybrid-storage";
 import type { HybridSensitivityResponse, HybridSweepResult } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
@@ -134,6 +142,18 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
   function handleDownloadSweepCsv() {
     if (!sweepResult) return;
     downloadFile(`${slug}-sapuan-kombinasi.csv`, buildSweepCsv(sweepResult), "text/csv;charset=utf-8");
+  }
+
+  function handleDownloadElectricalBoqCsv() {
+    if (!result) return;
+    const csv = buildElectricalBoqCsv(result, lang);
+    if (!csv) return;
+    downloadFile(`${slug}-boq-kelistrikan.csv`, csv, "text/csv;charset=utf-8");
+  }
+
+  function handleDownloadProjectSummaryCsv() {
+    if (!result) return;
+    downloadFile(`${slug}-ringkasan-proyek.csv`, buildProjectSummaryCsv(result, lang), "text/csv;charset=utf-8");
   }
 
   function handleDownloadJson() {
@@ -359,6 +379,14 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
                     {tr(lang, "Download Sweep Combinations CSV", "Unduh CSV Hasil Sizing (Sweep)", "容量スイープ結果CSVをダウンロード")}
                   </button>
                 )}
+                {result.electrical_summary && (
+                  <button type="button" className="btn ghost" onClick={handleDownloadElectricalBoqCsv}>
+                    {tr(lang, "Download Electrical BoQ (CSV)", "Unduh BoQ Kelistrikan (CSV)", "電気設備BoQ (CSV) をダウンロード")}
+                  </button>
+                )}
+                <button type="button" className="btn ghost" onClick={handleDownloadProjectSummaryCsv}>
+                  {tr(lang, "Download Project Summary (CSV)", "Unduh Ringkasan Proyek (CSV)", "プロジェクト概要CSVをダウンロード")}
+                </button>
                 <button type="button" className="btn ghost" onClick={handleDownloadJson}>
                   {tr(lang, "Download Project & Result JSON Bundle", "Unduh Paket JSON Proyek & Hasil", "プロジェクト＆結果JSONバンドルを保存")}
                 </button>

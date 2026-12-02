@@ -340,6 +340,7 @@ class LCOEBreakdown:
     salvage_credit: float
     export_credit: float
     capex_diesel: float = 0.0
+    capex_electrical: float = 0.0
 
     @property
     def total(self) -> float:
@@ -349,6 +350,7 @@ class LCOEBreakdown:
             + self.capex_bess
             + self.capex_biomass
             + self.capex_diesel
+            + self.capex_electrical
             + self.capex_bos
             + self.om
             + self.fuel_and_logistics
@@ -399,6 +401,11 @@ class FinanceSummary:
     total_undiscounted_opex_and_fuel: float
     total_undiscounted_replacements: float
     total_salvage_value: float
+    electrical_capex_panel: float = 0.0
+    electrical_capex_transformer: float = 0.0
+    electrical_capex_cable: float = 0.0
+    total_electrical_capex: float = 0.0
+    total_electrical_om_annual: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -478,11 +485,23 @@ def run_financial_analysis_from_yearly(
     bess_capacity_kwh: float = 0.0,
     biomass_capacity_kw: float = 0.0,
     diesel_capacity_kw: float = 0.0,
+    electrical_capex_panel: float = 0.0,
+    electrical_capex_transformer: float = 0.0,
+    electrical_capex_cable: float = 0.0,
+    electrical_om_annual: float = 0.0,
 ) -> FinanceResult:
     """Menjalankan analisis arus kas, NPC, LCOE, IRR, payback, dan emisi dari hasil tahunan."""
     validate_finance_config(finance_config)
     if not yearly:
         raise EngineError("invalid_finance_config", "Daftar hasil tahunan tidak boleh kosong.")
+    for ename, eval_num in (
+        ("electrical_capex_panel", electrical_capex_panel),
+        ("electrical_capex_transformer", electrical_capex_transformer),
+        ("electrical_capex_cable", electrical_capex_cable),
+        ("electrical_om_annual", electrical_om_annual),
+    ):
+        if not math.isfinite(eval_num) or eval_num < 0.0:
+            raise EngineError("invalid_finance_config", f"{ename} harus >= 0 dan hingga.")
 
     fc = finance_config
     n_years = len(yearly)
@@ -493,7 +512,8 @@ def run_financial_analysis_from_yearly(
         biomass_capacity_kw,
         diesel_capacity_kw,
     )
-    gross_capex = pv_capex + bess_capex + bio_capex + diesel_capex + bos_capex
+    total_electrical_capex = electrical_capex_panel + electrical_capex_transformer + electrical_capex_cable
+    gross_capex = pv_capex + bess_capex + bio_capex + diesel_capex + total_electrical_capex + bos_capex
     grant_total = min(
         fc.capital_grant_amount + gross_capex * fc.capital_grant_fraction,
         gross_capex,
@@ -614,6 +634,7 @@ def run_financial_analysis_from_yearly(
             + diesel_fix
             + row.diesel_variable_om_cost
             + row.diesel_startup_cost
+            + electrical_om_annual
         ) * om_esc
         fuel_cost = (row.biomass_fuel_cost + row.biomass_logistics_cost + row.diesel_fuel_cost) * fuel_esc
         repl_cost = sum(ev.cost_amount for ev in row.lifecycle_events) * repl_esc
@@ -719,10 +740,11 @@ def run_financial_analysis_from_yearly(
             salvage_credit=-pv_salvage_total / pv_energy_denom,
             export_credit=-pv_export_total / pv_energy_denom,
             capex_diesel=(diesel_capex * net_capex_factor) / pv_energy_denom,
+            capex_electrical=(total_electrical_capex * net_capex_factor) / pv_energy_denom,
         )
     else:
         lcoe = 0.0
-        breakdown = LCOEBreakdown(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+        breakdown = LCOEBreakdown(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
     npv_val = cum_dcf
     irr_val, irr_status = compute_irr(cash_flows)
@@ -769,6 +791,11 @@ def run_financial_analysis_from_yearly(
         total_undiscounted_opex_and_fuel=undiscounted_opex_fuel,
         total_undiscounted_replacements=undiscounted_repl,
         total_salvage_value=total_salvage_value,
+        electrical_capex_panel=electrical_capex_panel,
+        electrical_capex_transformer=electrical_capex_transformer,
+        electrical_capex_cable=electrical_capex_cable,
+        total_electrical_capex=total_electrical_capex,
+        total_electrical_om_annual=electrical_om_annual,
     )
 
     project_finance_res: ProjectFinanceResult | None = None
@@ -782,6 +809,8 @@ def run_financial_analysis_from_yearly(
             diesel_capex=diesel_capex,
             pv_base_om=pv_base_om,
             bess_base_om=bess_base_om,
+            electrical_capex=total_electrical_capex,
+            electrical_om_annual=electrical_om_annual,
         )
 
     return FinanceResult(
@@ -790,6 +819,22 @@ def run_financial_analysis_from_yearly(
         emissions=emissions,
         schedule=tuple(schedule),
         project_finance=project_finance_res,
+    )
+
+
+def _extract_electrical_financials(sim_result: Any) -> tuple[float, float, float, float]:
+    """Mengambil CAPEX dan O&M kelistrikan dari SimulationResult jika mode sld_detail aktif."""
+    if getattr(sim_result.config, "topology_mode", "simple") != "sld_detail":
+        return 0.0, 0.0, 0.0, 0.0
+    elec_sum = getattr(sim_result, "electrical_summary", None)
+    if not isinstance(elec_sum, dict):
+        return 0.0, 0.0, 0.0, 0.0
+    sched = elec_sum.get("equipment_schedule") or {}
+    return (
+        float(sched.get("electrical_capex_panel", 0.0)),
+        float(sched.get("electrical_capex_transformer", 0.0)),
+        float(sched.get("electrical_capex_cable", 0.0)),
+        float(sched.get("total_electrical_om_annual", 0.0)),
     )
 
 
@@ -807,6 +852,7 @@ def run_financial_analysis(
     bess_kwh = sim_cfg.bess.nominal_capacity_kwh if sim_cfg.bess is not None else 0.0
     bio_kw = sim_cfg.biomass.rated_capacity_kw if sim_cfg.biomass is not None else 0.0
     diesel_kw = sim_cfg.diesel.rated_capacity_kw if sim_cfg.diesel is not None else 0.0
+    e_panel, e_trafo, e_cable, e_om = _extract_electrical_financials(lifetime_result.year_1_result)
     return run_financial_analysis_from_yearly(
         yearly=lifetime_result.yearly,
         finance_config=finance_config,
@@ -814,6 +860,10 @@ def run_financial_analysis(
         bess_capacity_kwh=bess_kwh,
         biomass_capacity_kw=bio_kw,
         diesel_capacity_kw=diesel_kw,
+        electrical_capex_panel=e_panel,
+        electrical_capex_transformer=e_trafo,
+        electrical_capex_cable=e_cable,
+        electrical_om_annual=e_om,
     )
 
 

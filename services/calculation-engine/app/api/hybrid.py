@@ -42,6 +42,7 @@ from app.hybrid.ems import (
 from app.hybrid.electrical_catalog import (
     STANDARD_CROSS_SECTIONS_MM2,
     build_hybrid_20kv_full_preset,
+    build_lv_simple_preset,
 )
 from app.hybrid.electrical_network import evaluate_electrical_network
 from app.hybrid.diesel import (
@@ -637,7 +638,7 @@ def get_electrical_presets() -> dict[str, Any]:
     return {
         "engine_version": ENGINE_VERSION,
         "contract_version": STAGE8B_CONTRACT_VERSION,
-        "presets": [build_hybrid_20kv_full_preset()],
+        "presets": [build_hybrid_20kv_full_preset(), build_lv_simple_preset()],
         "cable_cross_sections_mm2": list(STANDARD_CROSS_SECTIONS_MM2),
     }
 

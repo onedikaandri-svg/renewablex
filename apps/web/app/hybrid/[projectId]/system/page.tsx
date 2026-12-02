@@ -1,17 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, use } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { IconChevronLeft, IconMaximize } from "@/components/Icons";
 import ComponentInspector from "@/components/hybrid/ComponentInspector";
 import ElectricalInspector from "@/components/hybrid/ElectricalInspector";
 import EquipmentScheduleModal from "@/components/hybrid/EquipmentScheduleModal";
 import HybridShell from "@/components/hybrid/HybridShell";
 import SchematicCanvas from "@/components/hybrid/SchematicCanvas";
-import SldDetailCanvas, { type SldSelection } from "@/components/hybrid/SldDetailCanvas";
+import SldDetailCanvas, {
+  type SldSelection,
+  type SldTemplateId,
+} from "@/components/hybrid/SldDetailCanvas";
 import { useToast } from "@/components/Toast";
 import {
   computeComponentPeakKw,
   computeNetworkPreviewMap,
   DEFAULT_HYBRID_20KV_PRESET,
+  DEFAULT_LV_SIMPLE_PRESET,
+  EMPTY_SLD_NETWORK,
 } from "@/lib/electrical-preview";
 import { formatNumber } from "@/lib/format";
 import {
@@ -24,9 +30,14 @@ import type {
   ElectricalNetworkConfig,
   ElectricalValidateResponse,
   HybridPresetsResponse,
+  TerminalNodeKind,
   TopologyMode,
 } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
+import {
+  deleteSldElement,
+  ensureSourceNodes,
+} from "@/lib/sld-graph-utils";
 import {
   computeSystemSummaryMetrics,
   formatEnergyKwhOrMwh,
@@ -42,13 +53,19 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
   const [presets, setPresets] = useState<HybridPresetsResponse | null>(null);
   const [sldPresets, setSldPresets] = useState<ElectricalNetworkConfig[] | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState("node-pv");
-  const [sldSelection, setSldSelection] = useState<SldSelection>({
+  const [sldSelection, setSldSelection] = useState<SldSelection | null>({
     kind: "cable",
     id: "cbl-pv-lv1",
   });
+  const [editingSourceComponentKind, setEditingSourceComponentKind] =
+    useState<TerminalNodeKind | null>(null);
   const [electricalValidation, setElectricalValidation] =
     useState<ElectricalValidateResponse | null>(null);
   const [boqOpen, setBoqOpen] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [toolMode, setToolMode] = useState<"select" | "connect">("select");
+  const [connectSourceId, setConnectSourceId] = useState<string | null>(null);
   const inspectorContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -59,12 +76,14 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
   }, []);
 
   const topologyMode: TopologyMode = project?.simulation.topology_mode ?? "simple";
+
   const activeNetwork: ElectricalNetworkConfig = useMemo(() => {
-    if (project?.simulation.electrical_network) {
-      return project.simulation.electrical_network;
-    }
-    return sldPresets?.[0] ?? DEFAULT_HYBRID_20KV_PRESET;
-  }, [project?.simulation.electrical_network, sldPresets]);
+    const raw =
+      project?.simulation.electrical_network ??
+      sldPresets?.[0] ??
+      DEFAULT_HYBRID_20KV_PRESET;
+    return ensureSourceNodes(raw, project ?? undefined);
+  }, [project, sldPresets]);
 
   const componentPeakKw = useMemo(() => {
     if (!project) return {};
@@ -76,15 +95,15 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
     [activeNetwork, componentPeakKw],
   );
 
-  const hasModifiedPreset = useMemo(() => {
-    if (!project?.simulation.electrical_network) return false;
-    const baseline = sldPresets?.[0] ?? DEFAULT_HYBRID_20KV_PRESET;
-    return JSON.stringify(project.simulation.electrical_network) !== JSON.stringify(baseline);
-  }, [project?.simulation.electrical_network, sldPresets]);
+  const isNetworkEmpty =
+    activeNetwork.panels.length === 0 &&
+    activeNetwork.transformers.length === 0 &&
+    (activeNetwork.source_nodes?.length ?? 0) === 0 &&
+    activeNetwork.cables.length === 0;
 
   // Validasi kelistrikan otoritatif dari backend dengan debounce 350 ms saat Mode SLD Detail aktif.
   useEffect(() => {
-    if (!project || topologyMode !== "sld_detail") {
+    if (!project || topologyMode !== "sld_detail" || isNetworkEmpty) {
       setElectricalValidation(null);
       return;
     }
@@ -100,7 +119,101 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
       window.clearTimeout(timer);
       ctrl.abort();
     };
-  }, [project, topologyMode, activeNetwork, componentPeakKw]);
+  }, [project, topologyMode, activeNetwork, componentPeakKw, isNetworkEmpty]);
+
+  // Kunci body scroll saat editor layar penuh aktif
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isFullscreen]);
+
+  const handleChangeNetwork = useCallback(
+    (nextNetwork: ElectricalNetworkConfig) => {
+      updateProject((prev) => ({
+        ...prev,
+        simulation: {
+          ...prev.simulation,
+          topology_mode: "sld_detail",
+          electrical_network: nextNetwork,
+        },
+      }));
+    },
+    [updateProject],
+  );
+
+  // Pintasan keyboard global untuk Mode SLD Detail: F, Esc, Delete/Backspace
+  useEffect(() => {
+    if (topologyMode !== "sld_detail") return;
+    function onKeyDown(ev: KeyboardEvent) {
+      if (boqOpen) return;
+      const target = ev.target as HTMLElement | null;
+      const isEditingText =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isEditingText) return;
+
+      if (ev.key === "f" || ev.key === "F") {
+        ev.preventDefault();
+        setIsFullscreen((v) => !v);
+        return;
+      }
+
+      if (ev.key === "Escape") {
+        if (toolMode === "connect" || connectSourceId) {
+          ev.preventDefault();
+          setToolMode("select");
+          setConnectSourceId(null);
+          return;
+        }
+        if (isFullscreen) {
+          ev.preventDefault();
+          setIsFullscreen(false);
+          return;
+        }
+      }
+
+      if (
+        (ev.key === "Delete" || ev.key === "Backspace") &&
+        sldSelection &&
+        !editingSourceComponentKind
+      ) {
+        ev.preventDefault();
+        const nextNet = deleteSldElement(activeNetwork, sldSelection);
+        handleChangeNetwork(nextNet);
+        setSldSelection(null);
+        pushToast(
+          tr(
+            lang,
+            "Selected element removed.",
+            "Komponen atau kabel terpilih dihapus.",
+            "選択した要素を削除しました。",
+          ),
+          "info",
+        );
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    topologyMode,
+    boqOpen,
+    toolMode,
+    connectSourceId,
+    isFullscreen,
+    sldSelection,
+    editingSourceComponentKind,
+    activeNetwork,
+    handleChangeNetwork,
+    pushToast,
+    lang,
+  ]);
 
   const validation = useMemo(() => {
     if (!project) return { valid: true, errors: [], warnings: [] };
@@ -119,7 +232,6 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
     return computeSystemSummaryMetrics(project, validation, lang);
   }, [project, validation, lang]);
 
-  // Hanya tampilkan banner global untuk error tingkat skema yang tidak terikat ke node spesifik.
   const globalErrors = useMemo(
     () => validation.errors.filter((err) => !err.nodeId),
     [validation.errors],
@@ -128,8 +240,10 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
   function handleSwitchMode(nextMode: TopologyMode) {
     if (!project || nextMode === topologyMode) return;
     if (nextMode === "sld_detail") {
-      const presetToLoad =
-        project.simulation.electrical_network ?? sldPresets?.[0] ?? DEFAULT_HYBRID_20KV_PRESET;
+      const presetToLoad = ensureSourceNodes(
+        project.simulation.electrical_network ?? sldPresets?.[0] ?? DEFAULT_HYBRID_20KV_PRESET,
+        project,
+      );
       updateProject((prev) => ({
         ...prev,
         simulation: {
@@ -150,6 +264,8 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
         );
       }
     } else {
+      setIsFullscreen(false);
+      setEditingSourceComponentKind(null);
       updateProject((prev) => ({
         ...prev,
         simulation: {
@@ -160,39 +276,48 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
     }
   }
 
-  function handleApplySldPreset() {
-    const template = sldPresets?.[0] ?? DEFAULT_HYBRID_20KV_PRESET;
-    updateProject((prev) => ({
-      ...prev,
-      simulation: {
-        ...prev.simulation,
-        topology_mode: "sld_detail",
-        electrical_network: JSON.parse(JSON.stringify(template)) as ElectricalNetworkConfig,
-      },
-    }));
+  function handleApplyTemplate(templateId: SldTemplateId) {
+    let rawTemplate: ElectricalNetworkConfig;
+    if (templateId === "empty") {
+      rawTemplate = EMPTY_SLD_NETWORK;
+    } else if (templateId === "lv_simple") {
+      rawTemplate =
+        sldPresets?.find((p) => p.id === "lv_simple") ?? DEFAULT_LV_SIMPLE_PRESET;
+    } else {
+      rawTemplate =
+        sldPresets?.find((p) => p.id === "hybrid_20kv_full") ?? DEFAULT_HYBRID_20KV_PRESET;
+    }
+
+    const cloned = ensureSourceNodes(
+      JSON.parse(JSON.stringify(rawTemplate)) as ElectricalNetworkConfig,
+      project ?? undefined,
+    );
+    handleChangeNetwork(cloned);
+    setEditingSourceComponentKind(null);
+    setToolMode("select");
+    setConnectSourceId(null);
+
+    if (cloned.cables[0]) {
+      setSldSelection({ kind: "cable", id: cloned.cables[0].id });
+    } else if (cloned.panels[0]) {
+      setSldSelection({ kind: "panel", id: cloned.panels[0].id });
+    } else {
+      setSldSelection(null);
+    }
+
     pushToast(
-      tr(
-        lang,
-        "20 kV Hybrid template applied.",
-        "Templat Hybrid 20 kV berhasil diterapkan.",
-        "20 kVハイブリッドテンプレートを適用しました。",
-      ),
-      "success",
+      templateId === "empty"
+        ? tr(lang, "SLD canvas cleared.", "Kanvas SLD dikosongkan.", "SLDキャンバスを空にしました。")
+        : templateId === "lv_simple"
+          ? tr(lang, "Simple LV template loaded.", "Templat LV Sederhana dimuat.", "低圧シンプルテンプレートを適用しました。")
+          : tr(lang, "20 kV Hybrid template loaded.", "Templat Hybrid 20 kV dimuat.", "20 kVハイブリッドテンプレートを適用しました。"),
+      templateId === "empty" ? "info" : "success",
     );
   }
 
-  function handleChangeNetwork(nextNetwork: ElectricalNetworkConfig) {
-    updateProject((prev) => ({
-      ...prev,
-      simulation: {
-        ...prev.simulation,
-        topology_mode: "sld_detail",
-        electrical_network: nextNetwork,
-      },
-    }));
-  }
-
   function scrollToInspector() {
+    setInspectorOpen(true);
+    if (isFullscreen) return;
     const reduceMotion =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -206,6 +331,7 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
 
   function handleFocusFirstIssue() {
     if (!summary) return;
+    setEditingSourceComponentKind(null);
     if (topologyMode === "sld_detail") {
       const firstElecIssue =
         electricalValidation?.validation.errors[0] ??
@@ -226,16 +352,19 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
           scrollToInspector();
           return;
         }
+        if ((activeNetwork.source_nodes ?? []).some((s) => s.id === firstElecIssue.target_id)) {
+          setSldSelection({ kind: "source", id: firstElecIssue.target_id });
+          scrollToInspector();
+          return;
+        }
       }
       if (validation.errors.length > 0 || validation.warnings.length > 0) {
-        const compKey = summary.firstIssueNodeId.replace(/^node-/, "") as
-          | "pv"
-          | "bess"
-          | "biomass"
-          | "diesel"
-          | "load"
-          | "grid";
-        setSldSelection({ kind: "component", id: compKey });
+        const compKey = summary.firstIssueNodeId.replace(/^node-/, "") as TerminalNodeKind;
+        const unit = (activeNetwork.source_nodes ?? []).find((s) => s.kind === compKey);
+        if (unit) {
+          setSldSelection({ kind: "source", id: unit.id });
+          setEditingSourceComponentKind(compKey);
+        }
       }
     }
     setSelectedNodeId(summary.firstIssueNodeId);
@@ -258,13 +387,73 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
   const errorCount = validation.errors.length + elecErrorCount;
   const warningCount = validation.warnings.length + elecWarningCount;
 
-  const showElectricalInspector =
-    topologyMode === "sld_detail" && sldSelection.kind !== "component";
+  const totalGenerationLabel = formatPowerKwOrMw(summary.totalGenerationKw, lang);
 
-  const componentSelectedNodeId =
-    topologyMode === "sld_detail" && sldSelection.kind === "component"
-      ? `node-${sldSelection.id}`
-      : activeSelectedNodeId;
+  const sldInspectorElement = editingSourceComponentKind ? (
+    <div>
+      <div style={{ marginBottom: "0.75rem" }}>
+        <button
+          type="button"
+          className="sld-pill-btn"
+          onClick={() => setEditingSourceComponentKind(null)}
+        >
+          <IconChevronLeft size={14} />
+          <span>
+            {tr(
+              lang,
+              "Back to SLD Unit",
+              "Kembali ke Unit SLD",
+              "SLDユニット設定に戻る",
+            )}
+          </span>
+        </button>
+      </div>
+      <ComponentInspector
+        project={project}
+        selectedNodeId={`node-${editingSourceComponentKind}`}
+        presets={presets}
+        validation={validation}
+        onChangeProject={(next) => updateProject(() => next)}
+        onSelectNode={(nodeId) => {
+          setSelectedNodeId(nodeId);
+          const stripped = nodeId.replace(/^node-/, "") as TerminalNodeKind;
+          setEditingSourceComponentKind(stripped);
+        }}
+        onNotify={(msg, tone) => pushToast(msg, tone)}
+      />
+    </div>
+  ) : (
+    <ElectricalInspector
+      project={project}
+      network={activeNetwork}
+      selection={sldSelection}
+      validationResult={electricalValidation}
+      previewMap={previewMap}
+      onChangeNetwork={handleChangeNetwork}
+      onSelect={(sel) => {
+        setSldSelection(sel);
+        if (sel) setInspectorOpen(true);
+      }}
+      onStartConnectFrom={(nodeId) => {
+        setToolMode("connect");
+        setConnectSourceId(nodeId);
+        pushToast(
+          tr(
+            lang,
+            "Select target node on the canvas to complete cable connection.",
+            "Pilih node tujuan di kanvas untuk menyambungkan kabel.",
+            "キャンバス上で接続先のノードを選択してください。",
+          ),
+          "info",
+        );
+      }}
+      onOpenComponentSettings={(kind) => {
+        setEditingSourceComponentKind(kind);
+        setSelectedNodeId(`node-${kind}`);
+      }}
+      onNotify={(msg, tone) => pushToast(msg, tone)}
+    />
+  );
 
   return (
     <HybridShell
@@ -278,13 +467,13 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
       )}
       subtitle={tr(
         lang,
-        "Arrange components on the schematic canvas, connect them to the AC Bus, and select any component to tune its technical parameters.",
-        "Susun komponen pada kanvas skema, hubungkan ke AC Bus, lalu pilih komponen untuk mengatur kapasitas dan parameter teknisnya.",
-        "キャンバス上にコンポーネントを配置してACバスへ接続し、各設備を選択して容量や技術パラメータを設定します。",
+        "Arrange components on the schematic canvas, connect them cleanly, and select any item to configure its technical parameters.",
+        "Susun komponen pada kanvas skema, sambungkan jalur listrik, lalu pilih komponen atau kabel untuk mengatur parameter teknisnya.",
+        "キャンバス上に機器を配置・配線し、各機器を選択して技術パラメータを設定します。",
       )}
       result={result}
     >
-      {/* Dual-Mode Topology Switcher */}
+      {/* Header Aksi Atas: Segmented Control Mode & Aksi Cepat */}
       <div className="topology-mode-bar">
         <div
           className="topology-mode-switcher"
@@ -297,12 +486,7 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
             aria-pressed={topologyMode === "simple"}
             onClick={() => handleSwitchMode("simple")}
           >
-            {tr(
-              lang,
-              "Compact Mode (1 AC Bus)",
-              "Mode Ringkas (1 AC Bus)",
-              "簡易モード (単一ACバス)",
-            )}
+            {tr(lang, "Compact Mode", "Mode Ringkas", "簡易モード")}
           </button>
           <button
             type="button"
@@ -310,43 +494,48 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
             aria-pressed={topologyMode === "sld_detail"}
             onClick={() => handleSwitchMode("sld_detail")}
           >
-            {tr(
-              lang,
-              "Detailed SLD Mode (Multi-Voltage)",
-              "Mode SLD Detail (Multi-Tegangan)",
-              "詳細SLDモード (マルチ電圧)",
-            )}
+            {tr(lang, "Detailed SLD Mode", "Mode SLD Detail", "詳細SLDモード")}
           </button>
         </div>
 
         {topologyMode === "sld_detail" && (
-          <button
-            type="button"
-            className="btn-secondary btn-compact"
-            onClick={() => setBoqOpen(true)}
-          >
-            {tr(
-              lang,
-              "Equipment & Cable Schedule (BoQ)",
-              "Jadwal Peralatan & Kabel (BoQ)",
-              "機器・ケーブル一覧 (BoQ)",
-            )}
-          </button>
+          <div className="topology-mode-actions">
+            <button
+              type="button"
+              className="sld-pill-btn"
+              onClick={() => setBoqOpen(true)}
+            >
+              {tr(
+                lang,
+                "BoQ Schedule",
+                "Jadwal BoQ",
+                "機器・ケーブル仕様 (BoQ)",
+              )}
+            </button>
+            <button
+              type="button"
+              className="sld-pill-btn is-primary"
+              onClick={() => setIsFullscreen(true)}
+            >
+              <IconMaximize size={14} />
+              <span>{tr(lang, "Edit Fullscreen", "Edit Layar Penuh", "全画面で編集")}</span>
+            </button>
+          </div>
         )}
       </div>
 
       {/* System Summary Strip */}
       <section
-        className="system-summary-strip"
+        className={`system-summary-strip ${
+          topologyMode === "sld_detail" ? "system-summary-strip--5" : ""
+        }`}
         aria-label={tr(lang, "System capacity summary", "Ringkasan kapasitas sistem", "システム容量サマリー")}
       >
         <div className="summary-metric-item">
           <span className="summary-metric-label">
             {tr(lang, "Generation", "Pembangkit", "発電設備")}
           </span>
-          <span className="summary-metric-value">
-            {formatPowerKwOrMw(summary.totalGenerationKw, lang)}
-          </span>
+          <span className="summary-metric-value">{totalGenerationLabel}</span>
           <span className="summary-metric-sub">{summary.generationBreakdown}</span>
         </div>
 
@@ -366,35 +555,37 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
           </span>
         </div>
 
-        {topologyMode === "sld_detail" ? (
+        <div className="summary-metric-item">
+          <span className="summary-metric-label">
+            {tr(lang, "Peak Load", "Beban Puncak", "ピーク負荷")}
+          </span>
+          <span className="summary-metric-value">{summary.peakLoadLabel}</span>
+          <span className="summary-metric-sub">
+            {project.load_profile.mode === "csv"
+              ? tr(lang, "From uploaded CSV profile", "Dari profil CSV terunggah", "CSV負荷プロファイル")
+              : tr(lang, "From synthetic load profile", "Dari profil beban sintetis", "合成負荷プロファイル")}
+          </span>
+        </div>
+
+        {topologyMode === "sld_detail" && (
           <div className="summary-metric-item">
             <span className="summary-metric-label">
-              {tr(lang, "Est. Distribution Loss", "Rugi Distribusi Estimasi", "配電損失概算")}
+              {tr(lang, "Est. Distribution Loss", "Estimasi Rugi Distribusi", "配電損失概算")}
             </span>
             <span className="summary-metric-value">
               {`${formatNumber(previewMap.totalPeakLossKw, lang, 2)} kW`}
             </span>
             <span className="summary-metric-sub">
-              {electricalValidation
-                ? tr(
-                    lang,
-                    `${electricalValidation.transformers.length} trafos, ${electricalValidation.cables.length} feeders`,
-                    `${electricalValidation.transformers.length} trafo, ${electricalValidation.cables.length} feeder`,
-                    `変圧器 ${electricalValidation.transformers.length}台・フィーダ ${electricalValidation.cables.length}本`,
-                  )
-                : tr(lang, "Validating SLD...", "Memvalidasi SLD...", "SLD検証中...")}
-            </span>
-          </div>
-        ) : (
-          <div className="summary-metric-item">
-            <span className="summary-metric-label">
-              {tr(lang, "Peak Load", "Beban Puncak", "ピーク負荷")}
-            </span>
-            <span className="summary-metric-value">{summary.peakLoadLabel}</span>
-            <span className="summary-metric-sub">
-              {project.load_profile.mode === "csv"
-                ? tr(lang, "From uploaded CSV profile", "Dari profil CSV terunggah", "CSV負荷プロファイル")
-                : tr(lang, "From synthetic load profile", "Dari profil beban sintetis", "合成負荷プロファイル")}
+              {isNetworkEmpty
+                ? tr(lang, "Empty canvas", "Kanvas kosong", "キャンバス空")
+                : electricalValidation
+                  ? tr(
+                      lang,
+                      `${electricalValidation.transformers.length} trafos, ${electricalValidation.cables.length} feeders`,
+                      `${electricalValidation.transformers.length} trafo, ${electricalValidation.cables.length} feeder`,
+                      `変圧器 ${electricalValidation.transformers.length}台・フィーダ ${electricalValidation.cables.length}本`,
+                    )
+                  : tr(lang, "Validating SLD...", "Memvalidasi SLD...", "SLD検証中...")}
             </span>
           </div>
         )}
@@ -439,7 +630,7 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
         </div>
       </section>
 
-      {globalErrors.length > 0 && (
+      {globalErrors.length > 0 && topologyMode === "simple" && (
         <div className="state bad" role="alert" style={{ marginBottom: "1rem" }}>
           <h3>
             {tr(
@@ -457,7 +648,11 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
         </div>
       )}
 
-      <div className="grid-canvas">
+      <div
+        className={`grid-canvas ${
+          topologyMode === "sld_detail" ? "grid-canvas--sld" : ""
+        }`}
+      >
         {topologyMode === "sld_detail" ? (
           <SldDetailCanvas
             project={project}
@@ -465,15 +660,28 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
             selection={sldSelection}
             validationResult={electricalValidation}
             previewMap={previewMap}
-            hasModifiedPreset={hasModifiedPreset}
+            isFullscreen={isFullscreen}
+            inspectorOpen={inspectorOpen}
+            toolMode={toolMode}
+            connectSourceId={connectSourceId}
+            errorCount={errorCount}
+            warningCount={warningCount}
+            totalGenerationLabel={totalGenerationLabel}
             onSelect={(sel) => {
               setSldSelection(sel);
-              if (sel.kind === "component") {
-                setSelectedNodeId(`node-${sel.id}`);
-              }
+              setEditingSourceComponentKind(null);
+              if (sel) setInspectorOpen(true);
             }}
-            onApplyPreset={handleApplySldPreset}
+            onChangeNetwork={handleChangeNetwork}
+            onToolModeChange={setToolMode}
+            onConnectSourceChange={setConnectSourceId}
+            onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+            onToggleInspector={() => setInspectorOpen((v) => !v)}
             onOpenBoq={() => setBoqOpen(true)}
+            onFocusFirstIssue={handleFocusFirstIssue}
+            onApplyTemplate={handleApplyTemplate}
+            onNotify={(msg, tone) => pushToast(msg, tone)}
+            inspectorSlot={isFullscreen ? sldInspectorElement : undefined}
           />
         ) : (
           <SchematicCanvas
@@ -487,37 +695,16 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
         )}
 
         <div ref={inspectorContainerRef}>
-          {showElectricalInspector ? (
-            <ElectricalInspector
-              network={activeNetwork}
-              selection={sldSelection}
-              validationResult={electricalValidation}
-              previewMap={previewMap}
-              onChangeNetwork={handleChangeNetwork}
-            />
+          {topologyMode === "sld_detail" ? (
+            !isFullscreen && sldInspectorElement
           ) : (
             <ComponentInspector
               project={project}
-              selectedNodeId={componentSelectedNodeId}
+              selectedNodeId={activeSelectedNodeId}
               presets={presets}
               validation={validation}
               onChangeProject={(next) => updateProject(() => next)}
-              onSelectNode={(nodeId) => {
-                setSelectedNodeId(nodeId);
-                if (topologyMode === "sld_detail") {
-                  const stripped = nodeId.replace(/^node-/, "");
-                  if (
-                    stripped === "pv" ||
-                    stripped === "bess" ||
-                    stripped === "biomass" ||
-                    stripped === "diesel" ||
-                    stripped === "load" ||
-                    stripped === "grid"
-                  ) {
-                    setSldSelection({ kind: "component", id: stripped });
-                  }
-                }
-              }}
+              onSelectNode={setSelectedNodeId}
               onNotify={(msg, tone) => pushToast(msg, tone)}
             />
           )}

@@ -248,6 +248,66 @@ export function IconClipboard(props: IconProps) {
   );
 }
 
+export function IconMaximize(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+    </SvgIcon>
+  );
+}
+
+export function IconMinimize(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />
+    </SvgIcon>
+  );
+}
+
+export function IconCursor(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M5 3l14 7-6 2-2 6-6-15z" />
+    </SvgIcon>
+  );
+}
+
+export function IconLink(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </SvgIcon>
+  );
+}
+
+export function IconLayoutGrid(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect x="3" y="3" width="7" height="7" rx="1" />
+      <rect x="14" y="3" width="7" height="7" rx="1" />
+      <rect x="3" y="14" width="18" height="7" rx="1" />
+    </SvgIcon>
+  );
+}
+
+export function IconPanelRight(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <path d="M15 3v18" />
+    </SvgIcon>
+  );
+}
+
+export function IconChevronDown(props: IconProps) {
+  return (
+    <SvgIcon {...props}>
+      <path d="M6 9l6 6 6-6" />
+    </SvgIcon>
+  );
+}
+
 export const COMPONENT_ICON_PATHS: Record<TopologyNodeKind, string[]> = {
   pv: [
     "M3 5h18v11H3z",
