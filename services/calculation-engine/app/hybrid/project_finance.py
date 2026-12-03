@@ -22,6 +22,8 @@ def _sign_changes(flows: list[float]) -> int:
 
 
 def _compute_irr(flows: list[float]) -> tuple[float | None, IRRStatus]:
+    if not flows or any(not math.isfinite(cf) for cf in flows):
+        return None, "not_found"
     changes = _sign_changes(flows)
     if changes == 0:
         return None, "no_sign_change"
@@ -606,11 +608,17 @@ def _simulate_project_finance_scenario(
             )
         )
 
-    project_irr, project_irr_status = _compute_irr(fcff_list)
+    if total_capex_excl_idc <= 0.0:
+        project_irr, project_irr_status = None, "no_sign_change"
+    else:
+        project_irr, project_irr_status = _compute_irr(fcff_list)
     project_npv = _compute_npv_t0(wacc_nominal, fcff_list)
     project_payback, _ = _compute_payback_from_start(fcff_list)
 
-    equity_irr, equity_irr_status = _compute_irr(fcfe_list)
+    if total_equity_commitment <= 0.0:
+        equity_irr, equity_irr_status = None, "no_sign_change"
+    else:
+        equity_irr, equity_irr_status = _compute_irr(fcfe_list)
     equity_npv = _compute_npv_t0(cost_of_equity_nominal, fcfe_list)
     equity_payback, _ = _compute_payback_from_start(fcfe_list)
 

@@ -156,6 +156,18 @@ class PackageSummaryData:
 
 
 @dataclass(frozen=True)
+class CapexWarning:
+    """Peringatan lembut non-blocking untuk anomali nilai CAPEX (mis. 0 atau salah skala)."""
+
+    code: Literal["zero_capex_active_component", "low_unit_rate_warning"]
+    severity: Literal["warning"]
+    component: Literal["pv", "bess", "biomass", "diesel"]
+    current_value_idr: float
+    suggested_min_idr: float | None = None
+    suggested_multiplier: int | None = None
+
+
+@dataclass(frozen=True)
 class CapexCalculationResult:
     """Hasil terpadu perhitungan CAPEX multi-mode."""
 
@@ -171,6 +183,7 @@ class CapexCalculationResult:
     total_capex_pre_idc_idr: float
     total_capex_incl_vat_idr: float
     package_summaries: tuple[PackageSummaryData, ...] = field(default_factory=tuple)
+    warnings: tuple[CapexWarning, ...] = field(default_factory=tuple)
 
 
 def convert_to_idr(amount: float, currency: str, fx_idr_per_usd: float, fx_jpy_to_idr: float) -> float:
@@ -227,13 +240,25 @@ def calculate_capex(
     package_summaries: list[PackageSummaryData] = []
 
     if capex_input_mode == "unit_rate":
-        cat_totals["pv"] = float(pv_capex) if pv_capex is not None else float(pv_kwp) * float(pv_capex_per_kwp)
-        cat_totals["bess"] = float(bess_capex) if bess_capex is not None else float(bess_kwh) * float(bess_capex_per_kwh)
+        cat_totals["pv"] = (
+            (float(pv_capex) if pv_capex is not None else float(pv_kwp) * float(pv_capex_per_kwp))
+            if pv_kwp > 0.0
+            else 0.0
+        )
+        cat_totals["bess"] = (
+            (float(bess_capex) if bess_capex is not None else float(bess_kwh) * float(bess_capex_per_kwh))
+            if bess_kwh > 0.0
+            else 0.0
+        )
         cat_totals["biomass"] = (
-            float(biomass_capex) if biomass_capex is not None else float(biomass_kwe) * float(biomass_capex_per_kw)
+            (float(biomass_capex) if biomass_capex is not None else float(biomass_kwe) * float(biomass_capex_per_kw))
+            if biomass_kwe > 0.0
+            else 0.0
         )
         cat_totals["diesel"] = (
-            float(diesel_capex) if diesel_capex is not None else float(diesel_kwe) * float(diesel_capex_per_kw)
+            (float(diesel_capex) if diesel_capex is not None else float(diesel_kwe) * float(diesel_capex_per_kw))
+            if diesel_kwe > 0.0
+            else 0.0
         )
         cat_totals["electrical_bos"] = float(electrical_bos_capex) + float(bos_and_other_capex)
         cat_totals["non_epc"] = float(land_and_site_capex) + float(development_and_consultancy_capex)
@@ -249,23 +274,31 @@ def calculate_capex(
                 + float(bd.bos_install_idr_per_kwp)
             )
             + float(bd.other_fixed_idr)
+            if pv_kwp > 0.0
+            else 0.0
         )
         cat_totals["bess"] = (
             float(bess_kwh) * float(bd.battery_pack_idr_per_kwh)
             + float(bess_kw) * float(bd.pcs_idr_per_kw)
             + float(bd.ems_bms_fixed_idr)
             + float(bd.install_civil_fixed_idr)
+            if (bess_kwh > 0.0 or bess_kw > 0.0)
+            else 0.0
         )
         cat_totals["biomass"] = (
             float(biomass_kwe) * (float(bd.boiler_gasifier_idr_per_kwe) + float(bd.turbine_gen_idr_per_kwe))
             + float(bd.fuel_handling_fixed_idr)
             + float(bd.civil_mechanical_fixed_idr)
             + float(bd.electrical_interconnection_fixed_idr)
+            if biomass_kwe > 0.0
+            else 0.0
         )
         cat_totals["diesel"] = (
             float(diesel_kwe) * float(bd.genset_idr_per_kwe)
             + float(bd.fuel_system_fixed_idr)
             + float(bd.install_sync_fixed_idr)
+            if diesel_kwe > 0.0
+            else 0.0
         )
         cat_totals["electrical_bos"] = (
             float(bd.electrical_bos_fixed_idr) + float(electrical_bos_capex) + float(bos_and_other_capex)
@@ -348,6 +381,40 @@ def calculate_capex(
         "diesel_idr_per_kwe": (cat_totals["diesel"] / diesel_kwe) if diesel_kwe > 0.0 else 0.0,
     }
 
+    warnings: list[CapexWarning] = []
+    min_rate_thresholds: tuple[tuple[Literal["pv", "bess", "biomass", "diesel"], float, float, float], ...] = (
+        ("pv", float(pv_kwp), effective_rates["pv_idr_per_kwp"], 3_000_000.0),
+        ("bess", float(bess_kwh), effective_rates["bess_idr_per_kwh"], 1_000_000.0),
+        ("biomass", float(biomass_kwe), effective_rates["biomass_idr_per_kwe"], 10_000_000.0),
+        ("diesel", float(diesel_kwe), effective_rates["diesel_idr_per_kwe"], 1_000_000.0),
+    )
+    for comp, cap_val, rate_val, min_thresh in min_rate_thresholds:
+        if cap_val <= 0.0:
+            continue
+        if rate_val <= 0.0:
+            warnings.append(
+                CapexWarning(
+                    code="zero_capex_active_component",
+                    severity="warning",
+                    component=comp,
+                    current_value_idr=0.0,
+                    suggested_min_idr=min_thresh,
+                    suggested_multiplier=None,
+                )
+            )
+        elif rate_val < min_thresh:
+            mult = 100 if (rate_val * 100.0 >= min_thresh and rate_val < (min_thresh / 10.0)) else None
+            warnings.append(
+                CapexWarning(
+                    code="low_unit_rate_warning",
+                    severity="warning",
+                    component=comp,
+                    current_value_idr=round(rate_val, 2),
+                    suggested_min_idr=min_thresh,
+                    suggested_multiplier=mult,
+                )
+            )
+
     return CapexCalculationResult(
         capex_input_mode=capex_input_mode,
         category_totals_idr=cat_totals,
@@ -361,6 +428,7 @@ def calculate_capex(
         total_capex_pre_idc_idr=total_capex_pre_idc,
         total_capex_incl_vat_idr=total_capex_incl_vat,
         package_summaries=tuple(package_summaries),
+        warnings=tuple(warnings),
     )
 
 

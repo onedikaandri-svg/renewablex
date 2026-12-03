@@ -388,21 +388,43 @@ def run_simulation(
     else:
         sim_year = 1
 
-    pv_component: PVWattsComponent | PVDetailedComponent
+    pv_component: PVWattsComponent | PVDetailedComponent | None = None
     if isinstance(config.pv, PVDetailedConfig):
-        pv_component = PVDetailedComponent(config.pv)
         pv_cap_kwp = config.pv.effective_dc_capacity_kwp
+        if pv_cap_kwp > 0.0:
+            pv_component = PVDetailedComponent(config.pv)
     else:
-        pv_component = PVWattsComponent(config.pv)
         pv_cap_kwp = config.pv.capacity_kwp
+        if pv_cap_kwp > 0.0:
+            pv_component = PVWattsComponent(config.pv)
 
-    cache_key = (config.pv, sim_year)
-    if pv_output_cache is not None and cache_key in pv_output_cache:
-        pv_output = pv_component.set_precomputed_output(weather, pv_output_cache[cache_key])
+    if pv_component is None:
+        zeros = np.zeros(config.time_config.steps_per_year, dtype=np.float64)
+        pv_output = PVHourlyOutput(
+            poa_w_m2=zeros,
+            cell_temp_c=weather.temp_air_c,
+            dc_nominal_kw=zeros,
+            dc_after_temp_kw=zeros,
+            dc_after_system_loss_kw=zeros,
+            ac_before_clip_kw=zeros,
+            ac_net_kw=zeros,
+            loss_breakdown_kwh={
+                "dc_nominal_kwh": 0.0,
+                "temperature_loss_kwh": 0.0,
+                "system_loss_kwh": 0.0,
+                "inverter_loss_kwh": 0.0,
+                "clipping_loss_kwh": 0.0,
+                "ac_net_kwh": 0.0,
+            },
+        )
     else:
-        pv_output = pv_component.prepare(weather)
-        if pv_output_cache is not None:
-            pv_output_cache[cache_key] = pv_output
+        cache_key = (config.pv, sim_year)
+        if pv_output_cache is not None and cache_key in pv_output_cache:
+            pv_output = pv_component.set_precomputed_output(weather, pv_output_cache[cache_key])
+        else:
+            pv_output = pv_component.prepare(weather)
+            if pv_output_cache is not None:
+                pv_output_cache[cache_key] = pv_output
 
     bess_component: BESSComponent | None = None
     bess_state: dict[str, Any] = {}
@@ -508,25 +530,35 @@ def run_simulation(
     pv_state: dict[str, Any] = {}
     if is_stage_1_loop:
         for t in range(n):
-            avail = pv_component.available_power_kw(t, weather, pv_state)
-            demand = float(load_kw[t])
-            served = min(avail, demand)
-            step_res = pv_component.step(t, served, weather, pv_state)
-            pv_state = step_res.state_out
+            if pv_component is not None:
+                avail = pv_component.available_power_kw(t, weather, pv_state)
+                demand = float(load_kw[t])
+                served = min(avail, demand)
+                step_res = pv_component.step(t, served, weather, pv_state)
+                pv_state = step_res.state_out
+                pv_avail_val = step_res.available_kw
+                pv_gen_val = step_res.generation_kw
+                pv_loss_val = step_res.losses_kw
+            else:
+                demand = float(load_kw[t])
+                served = 0.0
+                pv_avail_val = 0.0
+                pv_gen_val = 0.0
+                pv_loss_val = 0.0
 
-            pv_available[t] = step_res.available_kw
-            pv_generation_kw[t] = step_res.generation_kw
-            generation_kw[t] = step_res.generation_kw
+            pv_available[t] = pv_avail_val
+            pv_generation_kw[t] = pv_gen_val
+            generation_kw[t] = pv_gen_val
             served_load_kw[t] = served
             unmet_load_kw[t] = max(demand - served, 0.0)
-            curtailment_kw[t] = max(step_res.generation_kw - served, 0.0)
-            losses_kw[t] = step_res.losses_kw
+            curtailment_kw[t] = max(pv_gen_val - served, 0.0)
+            losses_kw[t] = pv_loss_val
     else:
         assert strategy is not None
         for t in range(n):
-            avail = pv_component.available_power_kw(t, weather, pv_state)
+            avail = pv_component.available_power_kw(t, weather, pv_state) if pv_component is not None else 0.0
             demand = float(load_kw[t])
-            pv_night_tare = pv_component.night_tare_power_kw(t, weather)
+            pv_night_tare = pv_component.night_tare_power_kw(t, weather) if pv_component is not None else 0.0
             bess_aux = bess_component.config.aux_load_kw if bess_component is not None else 0.0
             parasitic = pv_night_tare + bess_aux
 
@@ -606,9 +638,16 @@ def run_simulation(
             )
             decision = strategy.decide(ctx)
 
-            pv_step = pv_component.step(t, demand, weather, pv_state)
-            pv_state = pv_step.state_out
-            pv_gen = pv_step.generation_kw
+            if pv_component is not None:
+                pv_step = pv_component.step(t, demand, weather, pv_state)
+                pv_state = pv_step.state_out
+                pv_gen = pv_step.generation_kw
+                pv_avail_t = pv_step.available_kw
+                pv_losses_t = pv_step.losses_kw
+            else:
+                pv_gen = 0.0
+                pv_avail_t = 0.0
+                pv_losses_t = 0.0
 
             bio_gen = 0.0
             bio_losses = 0.0
@@ -727,7 +766,7 @@ def run_simulation(
             if bess_aux_served_kw is not None and parasitic > 0.0:
                 bess_aux_served_kw[t] = served_parasitic * (bess_aux / parasitic)
 
-            pv_available[t] = pv_step.available_kw
+            pv_available[t] = pv_avail_t
             pv_generation_kw[t] = pv_gen
             biomass_generation_kw[t] = bio_gen
             diesel_generation_kw[t] = diesel_gen
@@ -739,7 +778,7 @@ def run_simulation(
             served_load_kw[t] = served
             unmet_load_kw[t] = max(demand - served, 0.0)
             curtailment_kw[t] = curtail
-            losses_kw[t] = pv_step.losses_kw + bio_losses + diesel_losses + served_parasitic
+            losses_kw[t] = pv_losses_t + bio_losses + diesel_losses + served_parasitic
 
     electrical_summary: dict[str, Any] | None = None
     if config.topology_mode == "sld_detail" and config.electrical_network is not None:
@@ -876,8 +915,8 @@ def run_simulation(
     else:
         renewable_fraction = 0.0
     total_hours = n * h
-    capacity_factor = pv_gen_kwh / (pv_cap_kwp * total_hours)
-    specific_yield = pv_gen_kwh / pv_cap_kwp
+    capacity_factor = (pv_gen_kwh / (pv_cap_kwp * total_hours)) if (pv_cap_kwp > 0.0 and total_hours > 0.0) else 0.0
+    specific_yield = (pv_gen_kwh / pv_cap_kwp) if pv_cap_kwp > 0.0 else 0.0
 
     pv_curtailed_series_kw = np.minimum(curtailment_kw, pv_generation_kw)
     pv_potential_kwh = pv_gen_kwh

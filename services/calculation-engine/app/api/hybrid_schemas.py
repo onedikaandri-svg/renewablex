@@ -213,8 +213,8 @@ class HybridSimulationInput(HybridStrictModel):
 class HybridPVInput(HybridStrictModel):
     enabled: bool = True
     model: Literal["pvwatts_v1", "detailed_v1"] = "detailed_v1"
-    capacity_kwp: float = Field(gt=0.0, le=10_000_000.0)
-    inverter_ac_kw: float | None = Field(default=None, gt=0.0)
+    capacity_kwp: float = Field(default=0.0, ge=0.0, le=10_000_000.0)
+    inverter_ac_kw: float | None = Field(default=None, ge=0.0)
     decompose_ghi_if_missing: bool = True
     transposition_model: Literal["isotropic", "hay_davies", "perez"] = "perez"
     albedo: float = 0.2
@@ -344,7 +344,7 @@ class HybridDieselInput(HybridStrictModel):
 
 
 class HybridComponentsInput(HybridStrictModel):
-    pv: HybridPVInput
+    pv: HybridPVInput | None = None
     bess: HybridBESSInput | None = None
     biomass: HybridBiomassInput | None = None
     diesel: HybridDieselInput | None = None

@@ -56,6 +56,8 @@ def _sign_changes(flows: list[float] | tuple[float, ...]) -> int:
 
 def compute_irr(cash_flows: list[float] | tuple[float, ...]) -> tuple[float | None, IRRStatus]:
     """Menghitung IRR dengan bisection terkurung [-0.99, 100.0] tanpa mengembalikan NaN."""
+    if not cash_flows or any(not math.isfinite(cf) for cf in cash_flows):
+        return None, "not_found"
     changes = _sign_changes(cash_flows)
     if changes == 0:
         return None, "no_sign_change"
@@ -704,24 +706,40 @@ def _resolve_component_capex(
     diesel_capacity_kw: float,
 ) -> tuple[float, float, float, float, float]:
     pv_cap = (
-        float(finance_config.pv_capex)
-        if finance_config.pv_capex is not None
-        else pv_capacity_kwp * finance_config.pv_capex_per_kwp
+        (
+            float(finance_config.pv_capex)
+            if finance_config.pv_capex is not None
+            else pv_capacity_kwp * finance_config.pv_capex_per_kwp
+        )
+        if pv_capacity_kwp > 0.0
+        else 0.0
     )
     bess_cap = (
-        float(finance_config.bess_capex)
-        if finance_config.bess_capex is not None
-        else bess_capacity_kwh * finance_config.bess_capex_per_kwh
+        (
+            float(finance_config.bess_capex)
+            if finance_config.bess_capex is not None
+            else bess_capacity_kwh * finance_config.bess_capex_per_kwh
+        )
+        if bess_capacity_kwh > 0.0
+        else 0.0
     )
     bio_cap = (
-        float(finance_config.biomass_capex)
-        if finance_config.biomass_capex is not None
-        else biomass_capacity_kw * finance_config.biomass_capex_per_kw
+        (
+            float(finance_config.biomass_capex)
+            if finance_config.biomass_capex is not None
+            else biomass_capacity_kw * finance_config.biomass_capex_per_kw
+        )
+        if biomass_capacity_kw > 0.0
+        else 0.0
     )
     diesel_cap = (
-        float(finance_config.diesel_capex)
-        if finance_config.diesel_capex is not None
-        else diesel_capacity_kw * finance_config.diesel_capex_per_kw
+        (
+            float(finance_config.diesel_capex)
+            if finance_config.diesel_capex is not None
+            else diesel_capacity_kw * finance_config.diesel_capex_per_kw
+        )
+        if diesel_capacity_kw > 0.0
+        else 0.0
     )
     bos_cap = float(finance_config.bos_and_other_capex)
     return pv_cap, bess_cap, bio_cap, diesel_cap, bos_cap
@@ -1115,7 +1133,7 @@ def run_financial_analysis_from_yearly(
         breakdown = LCOEBreakdown(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
 
     npv_val = cum_dcf
-    irr_val, irr_status = compute_irr(cash_flows)
+    irr_val, irr_status = (None, "no_sign_change") if net_capex <= 0.0 else compute_irr(cash_flows)
     spb_val, spb_status = compute_simple_payback(cash_flows)
     dpb_val, dpb_status = compute_discounted_payback(discounted_cfs)
 
