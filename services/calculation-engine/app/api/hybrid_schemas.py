@@ -58,6 +58,8 @@ class HybridDispatchParamsInput(HybridStrictModel):
     off_peak_hours: list[int] = Field(default_factory=lambda: [0, 1, 2, 3, 4, 5])
     tou_charge_soc_target: float = 0.90
     tou_discharge_soc_floor: float = 0.25
+    wbp_start_hour: int = Field(default=18, ge=0, le=23)
+    wbp_end_hour: int = Field(default=22, ge=1, le=24)
     ems_rules: dict[str, Any] | None = None
 
 
@@ -193,6 +195,7 @@ class HybridSimulationInput(HybridStrictModel):
         "cycle_charging",
         "peak_shaving",
         "time_of_use_arbitrage",
+        "wbp_peak_shaving",
         "custom_ems",
     ] = "load_following"
     dispatch_params: HybridDispatchParamsInput = Field(default_factory=HybridDispatchParamsInput)
@@ -417,6 +420,16 @@ class HybridFinanceInput(HybridStrictModel):
     tax_exempt_years: int = Field(default=0, ge=0, le=40)
     reduced_tax_years: int = Field(default=0, ge=0, le=40)
     reduced_tax_rate: float = Field(default=0.0, ge=0.0, lt=1.0)
+
+    tariff_mode: Literal["flat", "pln_tou"] = "flat"
+    lwbp_tariff_idr_per_kwh: float | None = Field(default=None, ge=0.0)
+    wbp_multiplier_k: float = Field(default=1.4, gt=0.0)
+    wbp_tariff_idr_per_kwh: float | None = Field(default=None, ge=0.0)
+    wbp_start_hour: int = Field(default=18, ge=0, le=23)
+    wbp_end_hour: int = Field(default=22, ge=1, le=24)
+    apply_minimum_charge: bool = False
+    contracted_power_kva: float | None = Field(default=None, ge=0.0)
+    minimum_charge_hours: float = Field(default=40.0, ge=0.0)
 
 
 class HybridOutputOptions(HybridStrictModel):

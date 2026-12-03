@@ -13,6 +13,7 @@ StrategyName = Literal[
     "cycle_charging",
     "peak_shaving",
     "time_of_use_arbitrage",
+    "wbp_peak_shaving",
     "custom_ems",
 ]
 
@@ -86,6 +87,8 @@ class DispatchConfig:
     off_peak_hours: tuple[int, ...] = (0, 1, 2, 3, 4, 5)
     tou_charge_soc_target: float = 0.90
     tou_discharge_soc_floor: float = 0.25
+    wbp_start_hour: int = 18
+    wbp_end_hour: int = 22
     ems_rules: dict[str, Any] | None = None
 
 
@@ -677,6 +680,114 @@ class TimeOfUseArbitrageStrategy(DispatchStrategy):
         return _balance_after_bess(ctx, 0.0, "tou_arbitrage: BESS diam", bio_cmd, bio_start, bio_stop, diesel_cmd)
 
 
+class WbpPeakShavingStrategy(DispatchStrategy):
+    """Prioritas pangkas WBP PLN: simpan energi sebelum WBP dan discharge utama saat jam WBP."""
+
+    def __init__(
+        self,
+        wbp_start_hour: int = 18,
+        wbp_end_hour: int = 22,
+        tou_charge_soc_target: float = 0.95,
+    ):
+        self.wbp_start_hour = wbp_start_hour
+        self.wbp_end_hour = wbp_end_hour
+        self.tou_charge_soc_target = tou_charge_soc_target
+
+    def _is_wbp(self, hour_of_day: int) -> bool:
+        return self.wbp_start_hour <= hour_of_day < self.wbp_end_hour
+
+    def _is_pre_wbp_topup(self, hour_of_day: int) -> bool:
+        topup_start = max(0, self.wbp_start_hour - 4)
+        return topup_start <= hour_of_day < self.wbp_start_hour
+
+    def decide(self, ctx: DispatchContext) -> DispatchDecision:
+        total_demand = ctx.load_kw + ctx.parasitic_load_kw
+        surplus = ctx.pv_available_kw - total_demand
+        in_wbp = self._is_wbp(ctx.hour_of_day)
+
+        if in_wbp:
+            if surplus > 1e-12:
+                bio_cmd, bio_start, bio_stop, diesel_cmd = _plan_generators_for_deficit(ctx, 0.0)
+                chg = min(surplus + bio_cmd + diesel_cmd, ctx.bess_max_charge_kw)
+                return _balance_after_bess(
+                    ctx,
+                    chg,
+                    "wbp_peak_shaving: jam WBP dengan surplus PV mengisi BESS",
+                    bio_cmd,
+                    bio_start,
+                    bio_stop,
+                    diesel_cmd,
+                )
+            deficit = max(-surplus, 0.0)
+            dis = min(deficit, ctx.bess_max_discharge_kw)
+            rem_def = max(deficit - dis, 0.0)
+            bio_cmd, bio_start, bio_stop, diesel_cmd = _plan_generators_for_deficit(ctx, rem_def)
+            if dis > 1e-12:
+                reason = "wbp_peak_shaving: jam WBP, BESS discharge memangkas impor grid"
+            elif bio_cmd > 0.0 or diesel_cmd > 0.0:
+                reason = "wbp_peak_shaving: jam WBP, pembangkit menutup sisa defisit"
+            else:
+                reason = "wbp_peak_shaving: jam WBP, BESS pada SOC minimum"
+            return _balance_after_bess(ctx, -dis, reason, bio_cmd, bio_start, bio_stop, diesel_cmd)
+
+        # Jam LWBP: prioritaskan mengisi BESS dari surplus PV atau sisa daya murah sebelum WBP.
+        if surplus > 1e-12:
+            bio_cmd, bio_start, bio_stop, diesel_cmd = _plan_generators_for_deficit(ctx, 0.0)
+            chg = min(surplus + bio_cmd + diesel_cmd, ctx.bess_max_charge_kw)
+            return _balance_after_bess(
+                ctx,
+                chg,
+                "wbp_peak_shaving: jam LWBP, simpan surplus PV ke BESS untuk WBP",
+                bio_cmd,
+                bio_start,
+                bio_stop,
+                diesel_cmd,
+            )
+
+        if (
+            ctx.allow_grid_import
+            and self._is_pre_wbp_topup(ctx.hour_of_day)
+            and ctx.bess_soc < self.tou_charge_soc_target - 1e-9
+            and ctx.bess_max_charge_kw > 0.0
+        ):
+            bio_cmd, bio_start, bio_stop, diesel_cmd = _plan_generators_for_deficit(ctx, 0.0)
+            return _balance_after_bess(
+                ctx,
+                ctx.bess_max_charge_kw,
+                "wbp_peak_shaving: pra-WBP, isi BESS dari daya LWBP menuju target SOC",
+                bio_cmd,
+                bio_start,
+                bio_stop,
+                diesel_cmd,
+            )
+
+        deficit = max(-surplus, 0.0)
+        if ctx.allow_grid_import:
+            bio_cmd, bio_start, bio_stop, diesel_cmd = _plan_generators_for_deficit(ctx, 0.0)
+            return _balance_after_bess(
+                ctx,
+                0.0,
+                "wbp_peak_shaving: jam LWBP, tahan SOC BESS untuk jam WBP",
+                bio_cmd,
+                bio_start,
+                bio_stop,
+                diesel_cmd,
+            )
+
+        dis = min(deficit, ctx.bess_max_discharge_kw)
+        rem_def = max(deficit - dis, 0.0)
+        bio_cmd, bio_start, bio_stop, diesel_cmd = _plan_generators_for_deficit(ctx, rem_def)
+        return _balance_after_bess(
+            ctx,
+            -dis,
+            "wbp_peak_shaving: jam LWBP tanpa impor grid, BESS/pembangkit tutup beban",
+            bio_cmd,
+            bio_start,
+            bio_stop,
+            diesel_cmd,
+        )
+
+
 def create_dispatch_strategy(config: DispatchConfig) -> DispatchStrategy:
     """Memvalidasi DispatchConfig dan membangun strategi dispatch yang sesuai."""
     if not (0.0 <= config.target_soc_fraction <= 1.0):
@@ -712,6 +823,21 @@ def create_dispatch_strategy(config: DispatchConfig) -> DispatchStrategy:
             off_peak_hours=config.off_peak_hours,
             tou_charge_soc_target=config.tou_charge_soc_target,
             tou_discharge_soc_floor=config.tou_discharge_soc_floor,
+        )
+    if config.strategy == "wbp_peak_shaving":
+        if (
+            isinstance(config.wbp_start_hour, bool)
+            or isinstance(config.wbp_end_hour, bool)
+            or not (0 <= config.wbp_start_hour < config.wbp_end_hour <= 24)
+        ):
+            raise EngineError(
+                "invalid_dispatch_config",
+                "Rentang jam WBP harus memenuhi 0 <= wbp_start_hour < wbp_end_hour <= 24.",
+            )
+        return WbpPeakShavingStrategy(
+            wbp_start_hour=config.wbp_start_hour,
+            wbp_end_hour=config.wbp_end_hour,
+            tou_charge_soc_target=max(config.tou_charge_soc_target, 0.95),
         )
     if config.strategy == "custom_ems":
         from app.hybrid.ems import CustomEMSStrategy

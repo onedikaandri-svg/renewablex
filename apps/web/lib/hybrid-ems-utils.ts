@@ -310,6 +310,10 @@ const STRATEGY_JA: Record<DispatchStrategyId, { name: string; description: strin
     name: "時間帯別料金裁定 (Time-of-Use)",
     description: "オフピーク時間帯やPV余剰時に充電し、ピーク料金時間帯に優先放電します。",
   },
+  wbp_peak_shaving: {
+    name: "WBPピークカット優先 (18:00-22:00)",
+    description: "18:00前にPV余剰またはLWBP電力で充電し、高単価のWBP時間帯(18:00-22:00)に優先放電します。",
+  },
   custom_ems: {
     name: "カスタム監視EMSルール (Supervisory Controller)",
     description:

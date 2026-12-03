@@ -4,6 +4,8 @@ from dataclasses import asdict, dataclass
 import math
 from typing import Any, Literal
 
+import numpy as np
+
 from app.errors import EngineError
 from app.hybrid.components import PVWattsConfig
 from app.hybrid.lifetime import (
@@ -13,10 +15,12 @@ from app.hybrid.lifetime import (
     validate_lifetime_config,
 )
 from app.hybrid.project_finance import ProjectFinanceResult, run_project_finance_analysis
+from app.hybrid.time_grid import TimeConfig
 
 FinanceMode = Literal["simple", "project_finance"]
 TaxModel = Literal["pre_tax", "after_tax"]
 RevenueMode = Literal["avoided_cost", "ppa_generation"]
+TariffMode = Literal["flat", "pln_tou"]
 IRRStatus = Literal["ok", "no_sign_change", "ambiguous", "not_found"]
 PaybackStatus = Literal["recovered", "not_recovered"]
 ViabilityStatus = Literal["viable", "marginal", "unviable"]
@@ -170,6 +174,17 @@ class FinanceConfig:
     reduced_tax_years: int = 0
     reduced_tax_rate: float = 0.0
 
+    # Konfigurasi tarif PLN (Flat vs WBP/LWBP) dan Rekening Minimum (opsional, default flat)
+    tariff_mode: TariffMode = "flat"
+    lwbp_tariff_idr_per_kwh: float | None = None
+    wbp_multiplier_k: float = 1.4
+    wbp_tariff_idr_per_kwh: float | None = None
+    wbp_start_hour: int = 18
+    wbp_end_hour: int = 22
+    apply_minimum_charge: bool = False
+    contracted_power_kva: float | None = None
+    minimum_charge_hours: float = 40.0
+
 
 def validate_finance_config(config: FinanceConfig) -> None:
     """Memvalidasi seluruh parameter masukan FinanceConfig."""
@@ -296,6 +311,29 @@ def validate_finance_config(config: FinanceConfig) -> None:
     if config.main_equipment_useful_life_years < 1 or config.other_assets_useful_life_years < 1:
         raise EngineError("invalid_finance_config", "Masa manfaat depresiasi harus >= 1 tahun.")
 
+    if config.tariff_mode not in ("flat", "pln_tou"):
+        raise EngineError("invalid_finance_config", f"tariff_mode tidak dikenal: {config.tariff_mode}.")
+    if not math.isfinite(config.wbp_multiplier_k) or config.wbp_multiplier_k <= 0.0:
+        raise EngineError("invalid_finance_config", "wbp_multiplier_k harus > 0 dan hingga.")
+    for name, opt_val in (
+        ("lwbp_tariff_idr_per_kwh", config.lwbp_tariff_idr_per_kwh),
+        ("wbp_tariff_idr_per_kwh", config.wbp_tariff_idr_per_kwh),
+        ("contracted_power_kva", config.contracted_power_kva),
+    ):
+        if opt_val is not None and (not math.isfinite(opt_val) or opt_val < 0.0):
+            raise EngineError("invalid_finance_config", f"{name} harus >= 0 dan hingga.")
+    if not math.isfinite(config.minimum_charge_hours) or config.minimum_charge_hours < 0.0:
+        raise EngineError("invalid_finance_config", "minimum_charge_hours harus >= 0 dan hingga.")
+    if (
+        isinstance(config.wbp_start_hour, bool)
+        or isinstance(config.wbp_end_hour, bool)
+        or not (0 <= config.wbp_start_hour < config.wbp_end_hour <= 24)
+    ):
+        raise EngineError(
+            "invalid_finance_config",
+            "Rentang jam WBP harus memenuhi 0 <= wbp_start_hour < wbp_end_hour <= 24.",
+        )
+
 
 @dataclass(frozen=True)
 class YearlyCashFlowRow:
@@ -409,6 +447,164 @@ class FinanceSummary:
 
 
 @dataclass(frozen=True)
+class TariffBreakdown:
+    """Rincian biaya listrik PLN (WBP vs LWBP) dan Rekening Minimum pada Tahun 1."""
+
+    tariff_mode: TariffMode
+    lwbp_tariff_idr_per_kwh: float
+    wbp_tariff_idr_per_kwh: float
+    wbp_multiplier_k: float
+    wbp_start_hour: int
+    wbp_end_hour: int
+    apply_minimum_charge: bool
+    contracted_power_kva: float | None
+    minimum_charge_hours: float
+    baseline_wbp_cost_idr: float
+    baseline_lwbp_cost_idr: float
+    baseline_total_cost_idr: float
+    hybrid_wbp_cost_idr: float
+    hybrid_lwbp_cost_idr: float
+    hybrid_rm_penalty_idr: float
+    hybrid_total_cost_idr: float
+    wbp_savings_idr: float
+    lwbp_savings_idr: float
+    total_annual_savings_idr: float
+    wbp_import_reduction_pct: float
+
+
+def _resolve_pln_tariff_rates(fc: FinanceConfig) -> tuple[float, float]:
+    lwbp = (
+        float(fc.lwbp_tariff_idr_per_kwh)
+        if fc.lwbp_tariff_idr_per_kwh is not None
+        else float(fc.grid_import_tariff_per_kwh)
+    )
+    wbp = (
+        float(fc.wbp_tariff_idr_per_kwh)
+        if fc.wbp_tariff_idr_per_kwh is not None
+        else lwbp * float(fc.wbp_multiplier_k)
+    )
+    return lwbp, wbp
+
+
+def _compute_pln_monthly_and_breakdown(
+    load_kw: np.ndarray,
+    grid_import_kw: np.ndarray,
+    time_config: TimeConfig,
+    finance_config: FinanceConfig,
+) -> tuple[TariffBreakdown, tuple[float, ...], float]:
+    validate_finance_config(finance_config)
+    fc = finance_config
+    h = time_config.step_hours
+    hod = np.floor(time_config.hour_of_day()).astype(np.int64)
+    month_idx = time_config.month_indices()
+
+    if fc.tariff_mode == "flat":
+        lwbp = float(fc.grid_import_tariff_per_kwh)
+        wbp = lwbp
+        is_wbp = np.zeros_like(hod, dtype=bool)
+    else:
+        lwbp, wbp = _resolve_pln_tariff_rates(fc)
+        is_wbp = (hod >= fc.wbp_start_hour) & (hod < fc.wbp_end_hour)
+
+    grid_price = np.where(is_wbp, wbp, lwbp)
+    load_arr = np.asarray(load_kw, dtype=np.float64)
+    imp_arr = np.asarray(grid_import_kw, dtype=np.float64)
+
+    rm_active = bool(
+        fc.apply_minimum_charge
+        and fc.contracted_power_kva is not None
+        and fc.contracted_power_kva > 0.0
+    )
+    rm_monthly = (
+        float(fc.minimum_charge_hours) * float(fc.contracted_power_kva or 0.0) * lwbp
+        if rm_active
+        else 0.0
+    )
+
+    base_wbp_cost = 0.0
+    base_lwbp_cost = 0.0
+    base_total_cost = 0.0
+    hyb_wbp_cost = 0.0
+    hyb_lwbp_cost = 0.0
+    hyb_rm_penalty = 0.0
+    hyb_total_cost = 0.0
+    monthly_hyb_energy: list[float] = []
+
+    for m in range(1, 13):
+        m_mask = month_idx == m
+        m_wbp = m_mask & is_wbp
+        m_lwbp = m_mask & (~is_wbp)
+
+        b_wbp_m = float(np.sum(load_arr[m_wbp] * h * grid_price[m_wbp]))
+        b_lwbp_m = float(np.sum(load_arr[m_lwbp] * h * grid_price[m_lwbp]))
+        b_energy_m = b_wbp_m + b_lwbp_m
+        b_bill_m = max(b_energy_m, rm_monthly) if rm_active else b_energy_m
+
+        h_wbp_m = float(np.sum(imp_arr[m_wbp] * h * grid_price[m_wbp]))
+        h_lwbp_m = float(np.sum(imp_arr[m_lwbp] * h * grid_price[m_lwbp]))
+        h_energy_m = h_wbp_m + h_lwbp_m
+        rm_pen_m = max(rm_monthly - h_energy_m, 0.0) if rm_active else 0.0
+        h_bill_m = h_energy_m + rm_pen_m
+
+        base_wbp_cost += b_wbp_m
+        base_lwbp_cost += b_lwbp_m
+        base_total_cost += b_bill_m
+        hyb_wbp_cost += h_wbp_m
+        hyb_lwbp_cost += h_lwbp_m
+        hyb_rm_penalty += rm_pen_m
+        hyb_total_cost += h_bill_m
+        monthly_hyb_energy.append(h_energy_m)
+
+    base_wbp_kwh = float(np.sum(load_arr[is_wbp]) * h)
+    hyb_wbp_kwh = float(np.sum(imp_arr[is_wbp]) * h)
+    wbp_reduction_pct = (
+        ((base_wbp_kwh - hyb_wbp_kwh) / base_wbp_kwh) * 100.0
+        if base_wbp_kwh > 1e-12
+        else 0.0
+    )
+
+    breakdown = TariffBreakdown(
+        tariff_mode=fc.tariff_mode,
+        lwbp_tariff_idr_per_kwh=lwbp,
+        wbp_tariff_idr_per_kwh=wbp,
+        wbp_multiplier_k=float(fc.wbp_multiplier_k),
+        wbp_start_hour=int(fc.wbp_start_hour),
+        wbp_end_hour=int(fc.wbp_end_hour),
+        apply_minimum_charge=rm_active,
+        contracted_power_kva=fc.contracted_power_kva,
+        minimum_charge_hours=float(fc.minimum_charge_hours),
+        baseline_wbp_cost_idr=base_wbp_cost,
+        baseline_lwbp_cost_idr=base_lwbp_cost,
+        baseline_total_cost_idr=base_total_cost,
+        hybrid_wbp_cost_idr=hyb_wbp_cost,
+        hybrid_lwbp_cost_idr=hyb_lwbp_cost,
+        hybrid_rm_penalty_idr=hyb_rm_penalty,
+        hybrid_total_cost_idr=hyb_total_cost,
+        wbp_savings_idr=base_wbp_cost - hyb_wbp_cost,
+        lwbp_savings_idr=base_lwbp_cost - hyb_lwbp_cost,
+        total_annual_savings_idr=base_total_cost - hyb_total_cost,
+        wbp_import_reduction_pct=wbp_reduction_pct,
+    )
+    return breakdown, tuple(monthly_hyb_energy), rm_monthly
+
+
+def compute_pln_tariff_breakdown(
+    load_kw: np.ndarray,
+    grid_import_kw: np.ndarray,
+    time_config: TimeConfig,
+    finance_config: FinanceConfig,
+) -> TariffBreakdown:
+    """Menghitung rincian biaya listrik PLN (WBP vs LWBP) dan Rekening Minimum dari profil 8760 jam."""
+    breakdown, _, _ = _compute_pln_monthly_and_breakdown(
+        load_kw=load_kw,
+        grid_import_kw=grid_import_kw,
+        time_config=time_config,
+        finance_config=finance_config,
+    )
+    return breakdown
+
+
+@dataclass(frozen=True)
 class FinanceResult:
     """Keluaran lengkap analisis keuangan, LCOE breakdown, emisi, dan jadwal arus kas."""
 
@@ -417,6 +613,7 @@ class FinanceResult:
     emissions: EmissionsSummary
     schedule: tuple[YearlyCashFlowRow, ...]
     project_finance: ProjectFinanceResult | None = None
+    tariff_breakdown: TariffBreakdown | None = None
 
     def to_summary_dict(self) -> dict[str, Any]:
         """Mengembalikan ringkasan keuangan, LCOE breakdown, dan emisi siap JSON."""
@@ -426,6 +623,8 @@ class FinanceResult:
             "emissions_summary": asdict(self.emissions),
             "cashflow_schedule": [asdict(row) for row in self.schedule],
         }
+        if self.tariff_breakdown is not None:
+            out["tariff_breakdown"] = asdict(self.tariff_breakdown)
         if self.project_finance is not None:
             out["project_finance_summary"] = asdict(self.project_finance.summary)
             out["income_statement_schedule"] = [asdict(r) for r in self.project_finance.income_statement_schedule]
@@ -489,6 +688,9 @@ def run_financial_analysis_from_yearly(
     electrical_capex_transformer: float = 0.0,
     electrical_capex_cable: float = 0.0,
     electrical_om_annual: float = 0.0,
+    tariff_breakdown: TariffBreakdown | None = None,
+    monthly_hybrid_energy_costs: tuple[float, ...] | None = None,
+    rm_monthly: float = 0.0,
 ) -> FinanceResult:
     """Menjalankan analisis arus kas, NPC, LCOE, IRR, payback, dan emisi dari hasil tahunan."""
     validate_finance_config(finance_config)
@@ -597,6 +799,10 @@ def run_financial_analysis_from_yearly(
 
     residual_salvage = fc.residual_salvage_fraction_of_capex * gross_capex
 
+    y1_imp_kwh = max(yearly[0].grid_import_kwh, 0.0)
+    y1_self_kwh = max(yearly[0].served_load_kwh - yearly[0].grid_import_kwh, 0.0)
+    tou_active = fc.tariff_mode == "pln_tou" and tariff_breakdown is not None
+
     for row in yearly:
         y = row.year
         tariff_esc = (1.0 + fc.tariff_escalation_rate) ** (y - 1)
@@ -605,14 +811,34 @@ def run_financial_analysis_from_yearly(
         repl_esc = (1.0 + fc.replacement_escalation_rate) ** (y - 1)
         disc_factor = 1.0 / ((1.0 + fc.discount_rate) ** y)
 
-        if fc.revenue_mode == "avoided_cost":
+        if tou_active and tariff_breakdown is not None:
             self_served_kwh = max(row.served_load_kwh - row.grid_import_kwh, 0.0)
-            gross_rev = self_served_kwh * fc.electricity_tariff_per_kwh * tariff_esc
+            self_ratio = (self_served_kwh / y1_self_kwh) if y1_self_kwh > 1e-9 else 0.0
+            imp_ratio = (row.grid_import_kwh / y1_imp_kwh) if y1_imp_kwh > 1e-9 else 0.0
+            if fc.revenue_mode == "avoided_cost":
+                base_energy_y1 = tariff_breakdown.baseline_wbp_cost_idr + tariff_breakdown.baseline_lwbp_cost_idr
+                hyb_energy_y1 = tariff_breakdown.hybrid_wbp_cost_idr + tariff_breakdown.hybrid_lwbp_cost_idr
+                avoided_y1 = max(base_energy_y1 - hyb_energy_y1, 0.0)
+                gross_rev = avoided_y1 * self_ratio * tariff_esc
+            else:
+                gross_rev = row.served_load_kwh * fc.electricity_tariff_per_kwh * tariff_esc
+
+            if monthly_hybrid_energy_costs is not None and rm_monthly > 0.0:
+                hyb_bill_y = sum(max(m_cost * imp_ratio, rm_monthly) for m_cost in monthly_hybrid_energy_costs)
+            else:
+                hyb_bill_y = (
+                    (tariff_breakdown.hybrid_wbp_cost_idr + tariff_breakdown.hybrid_lwbp_cost_idr) * imp_ratio
+                )
+            grid_imp_cost = hyb_bill_y * tariff_esc
         else:
-            gross_rev = row.served_load_kwh * fc.electricity_tariff_per_kwh * tariff_esc
+            if fc.revenue_mode == "avoided_cost":
+                self_served_kwh = max(row.served_load_kwh - row.grid_import_kwh, 0.0)
+                gross_rev = self_served_kwh * fc.electricity_tariff_per_kwh * tariff_esc
+            else:
+                gross_rev = row.served_load_kwh * fc.electricity_tariff_per_kwh * tariff_esc
+            grid_imp_cost = row.grid_import_kwh * fc.grid_import_tariff_per_kwh * tariff_esc
 
         export_rev = row.grid_export_kwh * fc.grid_export_tariff_per_kwh * tariff_esc
-        grid_imp_cost = row.grid_import_kwh * fc.grid_import_tariff_per_kwh * tariff_esc
         unmet_pen = row.unmet_load_kwh * fc.unmet_load_penalty_per_kwh * tariff_esc
 
         bio_fix = (
@@ -819,6 +1045,7 @@ def run_financial_analysis_from_yearly(
         emissions=emissions,
         schedule=tuple(schedule),
         project_finance=project_finance_res,
+        tariff_breakdown=tariff_breakdown if fc.tariff_mode == "pln_tou" else None,
     )
 
 
@@ -853,6 +1080,17 @@ def run_financial_analysis(
     bio_kw = sim_cfg.biomass.rated_capacity_kw if sim_cfg.biomass is not None else 0.0
     diesel_kw = sim_cfg.diesel.rated_capacity_kw if sim_cfg.diesel is not None else 0.0
     e_panel, e_trafo, e_cable, e_om = _extract_electrical_financials(lifetime_result.year_1_result)
+    tariff_breakdown: TariffBreakdown | None = None
+    monthly_hyb_energy: tuple[float, ...] | None = None
+    rm_monthly = 0.0
+    if finance_config.tariff_mode == "pln_tou":
+        y1 = lifetime_result.year_1_result
+        tariff_breakdown, monthly_hyb_energy, rm_monthly = _compute_pln_monthly_and_breakdown(
+            load_kw=y1.balance.load_kw,
+            grid_import_kw=y1.balance.grid_import_kw,
+            time_config=y1.config.time_config,
+            finance_config=finance_config,
+        )
     return run_financial_analysis_from_yearly(
         yearly=lifetime_result.yearly,
         finance_config=finance_config,
@@ -864,6 +1102,9 @@ def run_financial_analysis(
         electrical_capex_transformer=e_trafo,
         electrical_capex_cable=e_cable,
         electrical_om_annual=e_om,
+        tariff_breakdown=tariff_breakdown,
+        monthly_hybrid_energy_costs=monthly_hyb_energy,
+        rm_monthly=rm_monthly,
     )
 
 

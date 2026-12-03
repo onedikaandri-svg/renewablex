@@ -11,7 +11,7 @@ import {
   resolveFinanceCurrency,
   resolveOperationYears,
 } from "@/lib/economics-helpers";
-import { formatCompactCurrency, formatPercent } from "@/lib/format";
+import { formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import type { HybridCurrencyCode, HybridProjectConfig } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
@@ -386,6 +386,221 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
         <div id="econ-panel-tariffs" role="tabpanel" aria-labelledby="econ-tab-tariffs">
           <section className="card" aria-labelledby="h-econ-tariffs">
             <div className="card-header"><h2 id="h-econ-tariffs">{tabLabels.tariffs}</h2></div>
+
+            <div className="fld" style={{ marginBottom: "1rem" }}>
+              <span className="lbl" style={{ display: "block", marginBottom: "0.35rem" }}>
+                {tr(lang, "Grid Tariff Mode", "Mode Tarif Listrik PLN", "系統電力料金モード")}
+              </span>
+              <div className="seg" role="group" aria-label={tr(lang, "Grid Tariff Mode", "Mode Tarif Listrik PLN", "系統電力料金モード")}>
+                <button
+                  type="button"
+                  className={`seg-btn ${(fin.tariff_mode ?? "flat") === "flat" ? "active" : ""}`}
+                  aria-pressed={(fin.tariff_mode ?? "flat") === "flat"}
+                  onClick={() => patchFinance({ tariff_mode: "flat" })}
+                >
+                  {tr(lang, "Flat Tariff (1 Price)", "Tarif Flat (1 Harga)", "フラット料金（単一）")}
+                </button>
+                <button
+                  type="button"
+                  className={`seg-btn ${fin.tariff_mode === "pln_tou" ? "active" : ""}`}
+                  aria-pressed={fin.tariff_mode === "pln_tou"}
+                  onClick={() =>
+                    patchFinance({
+                      tariff_mode: "pln_tou",
+                      lwbp_tariff_idr_per_kwh: fin.lwbp_tariff_idr_per_kwh ?? fin.grid_import_tariff_per_kwh,
+                      wbp_multiplier_k: fin.wbp_multiplier_k ?? 1.4,
+                      wbp_start_hour: fin.wbp_start_hour ?? 18,
+                      wbp_end_hour: fin.wbp_end_hour ?? 22,
+                      minimum_charge_hours: fin.minimum_charge_hours ?? 40,
+                    })
+                  }
+                >
+                  {tr(lang, "PLN TOU Tariff (WBP & LWBP)", "Tarif TOU PLN (WBP & LWBP)", "PLN時間帯別料金（WBP・LWBP）")}
+                </button>
+              </div>
+            </div>
+
+            {fin.tariff_mode === "pln_tou" && (() => {
+              const lwbpVal = fin.lwbp_tariff_idr_per_kwh ?? fin.grid_import_tariff_per_kwh;
+              const kVal = fin.wbp_multiplier_k ?? 1.4;
+              const computedWbp = fin.wbp_tariff_idr_per_kwh ?? lwbpVal * kVal;
+              const wbpStart = fin.wbp_start_hour ?? 18;
+              const wbpEnd = fin.wbp_end_hour ?? 22;
+              const rmHours = fin.minimum_charge_hours ?? 40;
+              const rmKva = fin.contracted_power_kva ?? 500;
+              return (
+                <div className="card" style={{ marginBottom: "1rem", padding: "0.9rem", background: "var(--surface-subtle)" }}>
+                  <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", marginBottom: "0.75rem" }}>
+                    <strong style={{ fontSize: "0.9rem" }}>
+                      {tr(lang, "Quick PLN Tariff Templates [REAL DATA]", "Templat Golongan PLN Cepat [REAL DATA]", "PLN契約種別テンプレート [REAL DATA]")}
+                    </strong>
+                    <div className="actions-inline">
+                      <button
+                        type="button"
+                        className="btn btn-sm ghost"
+                        onClick={() =>
+                          patchFinance({
+                            lwbp_tariff_idr_per_kwh: 1444.7,
+                            wbp_multiplier_k: 1.4,
+                            wbp_tariff_idr_per_kwh: null,
+                            wbp_start_hour: 18,
+                            wbp_end_hour: 22,
+                            minimum_charge_hours: 40,
+                            electricity_tariff_per_kwh: 1444.7,
+                            grid_import_tariff_per_kwh: 1444.7,
+                          })
+                        }
+                      >
+                        B-2 / I-2 (TR)
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm ghost"
+                        onClick={() =>
+                          patchFinance({
+                            lwbp_tariff_idr_per_kwh: 1035.78,
+                            wbp_multiplier_k: 1.5,
+                            wbp_tariff_idr_per_kwh: null,
+                            wbp_start_hour: 18,
+                            wbp_end_hour: 22,
+                            minimum_charge_hours: 40,
+                            electricity_tariff_per_kwh: 1035.78,
+                            grid_import_tariff_per_kwh: 1035.78,
+                          })
+                        }
+                      >
+                        B-3 / I-3 (TM &gt; 200 kVA)
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm ghost"
+                        onClick={() =>
+                          patchFinance({
+                            lwbp_tariff_idr_per_kwh: 996.74,
+                            wbp_multiplier_k: 1.4,
+                            wbp_tariff_idr_per_kwh: null,
+                            wbp_start_hour: 18,
+                            wbp_end_hour: 22,
+                            minimum_charge_hours: 40,
+                            electricity_tariff_per_kwh: 996.74,
+                            grid_import_tariff_per_kwh: 996.74,
+                          })
+                        }
+                      >
+                        I-4 (TT &gt;= 30 MVA)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid-2">
+                    {numField(
+                      "econ-lwbp-tariff",
+                      tr(lang, `LWBP Tariff (${curr}/kWh)`, `Tarif LWBP (${curr}/kWh)`, `LWBP単価 (${curr}/kWh)`),
+                      lwbpVal,
+                      (v) => patchFinance({ lwbp_tariff_idr_per_kwh: v }),
+                      { min: 0, step: 1 },
+                    )}
+                    {numField(
+                      "econ-wbp-k",
+                      tr(lang, "PLN K-Factor (WBP Multiplier)", "Faktor K PLN (Pengali WBP)", "PLN K係数（WBP倍率）"),
+                      kVal,
+                      (v) => patchFinance({ wbp_multiplier_k: Math.max(0.1, v) }),
+                      { min: 0.1, max: 5, step: 0.05 },
+                    )}
+                  </div>
+
+                  <div className="grid-2">
+                    <div className="fld">
+                      <label htmlFor="econ-wbp-effective">{tr(lang, "Effective WBP Tariff (LWBP x K)", "Tarif WBP Efektif (LWBP x K)", "実効WBP単価（LWBP x K）")}</label>
+                      <input
+                        id="econ-wbp-effective"
+                        type="text"
+                        readOnly
+                        className="tabular-nums"
+                        value={`${formatCurrency(computedWbp, curr, lang, 2)}/kWh`}
+                      />
+                    </div>
+                    {nullableNumField(
+                      "econ-wbp-manual",
+                      tr(lang, `Manual WBP Tariff Override (${curr}/kWh)`, `Tarif WBP Manual, opsional (${curr}/kWh)`, `手動WBP単価上書き (${curr}/kWh)`),
+                      fin.wbp_tariff_idr_per_kwh ?? null,
+                      (v) => patchFinance({ wbp_tariff_idr_per_kwh: v }),
+                      tr(lang, "Auto (LWBP x K)", "Otomatis (LWBP x K)", "自動（LWBP x K）"),
+                      { min: 0, step: 1 },
+                    )}
+                  </div>
+
+                  <div className="grid-2">
+                    {numField(
+                      "econ-wbp-start",
+                      tr(lang, "WBP Start Hour (0-23)", "Jam Mulai WBP (0-23)", "WBP開始時刻 (0-23)"),
+                      wbpStart,
+                      (v) => patchFinance({ wbp_start_hour: Math.max(0, Math.min(23, Math.trunc(v))) }),
+                      { min: 0, max: 23, step: 1 },
+                    )}
+                    {numField(
+                      "econ-wbp-end",
+                      tr(lang, "WBP End Hour (1-24)", "Jam Selesai WBP (1-24)", "WBP終了時刻 (1-24)"),
+                      wbpEnd,
+                      (v) => patchFinance({ wbp_end_hour: Math.max(1, Math.min(24, Math.trunc(v))) }),
+                      { min: 1, max: 24, step: 1 },
+                    )}
+                  </div>
+                  <p className="note tabular-nums" style={{ marginTop: "0.25rem" }}>
+                    {tr(
+                      lang,
+                      `Peak window: ${String(wbpStart).padStart(2, "0")}:00 - ${String(wbpEnd).padStart(2, "0")}:00.`,
+                      `Rentang Jam WBP aktif: ${String(wbpStart).padStart(2, "0")}:00 sampai ${String(wbpEnd).padStart(2, "0")}:00.`,
+                      `ピーク時間帯: ${String(wbpStart).padStart(2, "0")}:00 - ${String(wbpEnd).padStart(2, "0")}:00`,
+                    )}
+                  </p>
+
+                  <details className="inspector-accordion" style={{ marginTop: "0.75rem" }} open={Boolean(fin.apply_minimum_charge)}>
+                    <summary>
+                      <span>{tr(lang, "PLN Minimum Charge (RM 40 Hours)", "Rekening Minimum PLN (RM 40 Jam Nyala)", "PLN最低料金（RM 40時間）")}</span>
+                      <span className="unit">{fin.apply_minimum_charge ? tr(lang, "Active", "Aktif", "有効") : tr(lang, "Optional", "Opsional", "任意")}</span>
+                    </summary>
+                    <div className="inspector-accordion-body">
+                      <label className="chk" style={{ marginBottom: "0.65rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                        <input
+                          type="checkbox"
+                          checked={Boolean(fin.apply_minimum_charge)}
+                          onChange={(e) => patchFinance({ apply_minimum_charge: e.target.checked })}
+                        />
+                        <span>{tr(lang, "Apply PLN Minimum Charge (40 x kVA x LWBP)", "Aktifkan Rekening Minimum PLN (RM = Jam Nyala x kVA x Tarif LWBP)", "PLN最低料金を適用する")}</span>
+                      </label>
+                      <div className="grid-2">
+                        {numField(
+                          "econ-rm-kva",
+                          tr(lang, "Contracted Power (kVA)", "Daya Tersambung (kVA)", "契約電力 (kVA)"),
+                          rmKva,
+                          (v) => patchFinance({ contracted_power_kva: v }),
+                          { min: 0, step: 10 },
+                        )}
+                        {numField(
+                          "econ-rm-hours",
+                          tr(lang, "Minimum Operating Hours", "Jam Nyala Minimum", "最低稼働時間"),
+                          rmHours,
+                          (v) => patchFinance({ minimum_charge_hours: v }),
+                          { min: 0, step: 1 },
+                        )}
+                      </div>
+                      {fin.apply_minimum_charge && (
+                        <p className="note tabular-nums">
+                          {tr(
+                            lang,
+                            `Monthly RM floor: ${formatCurrency(rmHours * rmKva * lwbpVal, curr, lang, 0)} / month.`,
+                            `Batas Rekening Minimum bulanan: ${formatCurrency(rmHours * rmKva * lwbpVal, curr, lang, 0)} / bulan.`,
+                            `月額最低料金下限: ${formatCurrency(rmHours * rmKva * lwbpVal, curr, lang, 0)} / 月`,
+                          )}
+                        </p>
+                      )}
+                    </div>
+                  </details>
+                </div>
+              );
+            })()}
+
             <div className="grid-2">
               <div className="fld">
                 <label htmlFor="econ-rev">{tr(lang, "Revenue Mode", "Mode Pendapatan", "収益モード")}</label>

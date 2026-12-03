@@ -202,6 +202,12 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
         off_peak_hours: cfg.simulation.dispatch_params.off_peak_hours,
         tou_charge_soc_target: cfg.simulation.dispatch_params.tou_charge_soc_target,
         tou_discharge_soc_floor: cfg.simulation.dispatch_params.tou_discharge_soc_floor,
+        ...(cfg.simulation.dispatch_params.wbp_start_hour != null
+          ? { wbp_start_hour: cfg.simulation.dispatch_params.wbp_start_hour }
+          : {}),
+        ...(cfg.simulation.dispatch_params.wbp_end_hour != null
+          ? { wbp_end_hour: cfg.simulation.dispatch_params.wbp_end_hour }
+          : {}),
         ...(cfg.simulation.dispatch_strategy === "custom_ems" && cfg.simulation.dispatch_params.ems_rules
           ? { ems_rules: cfg.simulation.dispatch_params.ems_rules }
           : {}),
@@ -343,6 +349,21 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       tax_exempt_years: cfg.finance.tax_exempt_years ?? 0,
       reduced_tax_years: cfg.finance.reduced_tax_years ?? 0,
       reduced_tax_rate: cfg.finance.reduced_tax_rate ?? 0.0,
+      tariff_mode: cfg.finance.tariff_mode ?? "flat",
+      ...(cfg.finance.lwbp_tariff_idr_per_kwh != null
+        ? { lwbp_tariff_idr_per_kwh: cfg.finance.lwbp_tariff_idr_per_kwh }
+        : {}),
+      wbp_multiplier_k: cfg.finance.wbp_multiplier_k ?? 1.4,
+      ...(cfg.finance.wbp_tariff_idr_per_kwh != null
+        ? { wbp_tariff_idr_per_kwh: cfg.finance.wbp_tariff_idr_per_kwh }
+        : {}),
+      wbp_start_hour: cfg.finance.wbp_start_hour ?? 18,
+      wbp_end_hour: cfg.finance.wbp_end_hour ?? 22,
+      apply_minimum_charge: cfg.finance.apply_minimum_charge ?? false,
+      ...(cfg.finance.contracted_power_kva != null
+        ? { contracted_power_kva: cfg.finance.contracted_power_kva }
+        : {}),
+      minimum_charge_hours: cfg.finance.minimum_charge_hours ?? 40.0,
     },
     output_options: {
       include_hourly: true,

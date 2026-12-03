@@ -152,6 +152,20 @@ DISPATCH_STRATEGIES: list[dict[str, Any]] = [
         },
     },
     {
+        "id": "wbp_peak_shaving",
+        "name_id": "Prioritas Pangkas WBP (18:00-22:00)",
+        "name_en": "PLN WBP Peak Shaving (18:00-22:00)",
+        "description_id": "Baterai memprioritaskan penyimpanan dari surplus PV atau daya LWBP sebelum 18:00, lalu discharge pada jam WBP (18:00-22:00).",
+        "description_en": "BESS prioritizes charging from PV surplus or cheap LWBP power before 18:00 and discharges during WBP hours (18:00-22:00).",
+        "default_params": {
+            "allow_grid_import": True,
+            "allow_grid_export": False,
+            "wbp_start_hour": 18,
+            "wbp_end_hour": 22,
+            "tou_charge_soc_target": 0.95,
+        },
+    },
+    {
         "id": "custom_ems",
         "name_id": "Aturan EMS Kustom (Supervisory Controller)",
         "name_en": "Custom Supervisory EMS Rules",
@@ -332,6 +346,11 @@ def _build_simulation_response(
         "diesel_summary": asdict(result.diesel_summary) if result.diesel_summary is not None else None,
         "lifetime_summary": lifetime_result.to_summary_dict(),
         "finance_summary": asdict(finance_result.summary) if finance_result is not None else None,
+        "tariff_breakdown": (
+            asdict(finance_result.tariff_breakdown)
+            if (finance_result is not None and finance_result.tariff_breakdown is not None)
+            else None
+        ),
         "lcoe_breakdown": asdict(finance_result.lcoe_breakdown) if finance_result is not None else None,
         "emissions_summary": asdict(finance_result.emissions) if finance_result is not None else None,
         "cashflow_schedule": [asdict(row) for row in finance_result.schedule] if finance_result is not None else [],
@@ -462,6 +481,21 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
     fin_raw = req.finance.model_dump(exclude_none=True) if req.finance is not None else None
     lifetime_cfg = resolve_lifetime_config(sim_raw, fin_raw)
     finance_cfg = resolve_finance_config(fin_raw, currency_code=req.project.currency_code) if fin_raw is not None else None
+
+    if (
+        dispatch_config is not None
+        and dispatch_config.strategy == "wbp_peak_shaving"
+        and finance_cfg is not None
+        and finance_cfg.tariff_mode == "pln_tou"
+    ):
+        from dataclasses import replace as _dc_replace
+
+        dispatch_config = _dc_replace(
+            dispatch_config,
+            wbp_start_hour=finance_cfg.wbp_start_hour,
+            wbp_end_hour=finance_cfg.wbp_end_hour,
+        )
+        sim_config = _dc_replace(sim_config, dispatch=dispatch_config)
 
     weather = _resolve_weather(
         latitude=req.project.latitude,

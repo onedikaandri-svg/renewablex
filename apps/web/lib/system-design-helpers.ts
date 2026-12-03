@@ -69,6 +69,13 @@ export function formatDispatchStrategyLabel(
         "EMS: Arbitrase TOU",
         "EMS: 時間帯裁定",
       );
+    case "wbp_peak_shaving":
+      return tr(
+        lang,
+        short ? "EMS: WBP Shave" : "EMS: WBP Peak Shaving",
+        short ? "EMS: Pangkas WBP" : "EMS: Prioritas Pangkas WBP",
+        "EMS: WBPピークカット",
+      );
     case "custom_ems":
       return tr(
         lang,

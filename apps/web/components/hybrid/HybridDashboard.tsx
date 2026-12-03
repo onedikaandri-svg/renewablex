@@ -1091,6 +1091,74 @@ export default function HybridDashboard({
 
       {pfSummary && <ProjectFinanceKpiStrip summary={pfSummary} curr={curr} lang={lang} />}
 
+      {result.tariff_breakdown && (
+        <section className="card" style={{ marginTop: "1rem" }} aria-labelledby="h-pln-tariff-breakdown">
+          <div className="card-header">
+            <h2 id="h-pln-tariff-breakdown">
+              {tr(
+                lang,
+                "PLN TOU Bill & Savings Breakdown (Year 1)",
+                "Rincian Penghematan Tarif PLN WBP vs LWBP (Tahun 1)",
+                "PLN時間帯別料金・削減内訳（1年目）",
+              )}
+            </h2>
+            <span className="chip tabular-nums">
+              {`WBP ${String(result.tariff_breakdown.wbp_start_hour).padStart(2, "0")}:00-${String(result.tariff_breakdown.wbp_end_hour).padStart(2, "0")}:00 (K=${formatNumber(result.tariff_breakdown.wbp_multiplier_k, lang, 2)})`}
+            </span>
+          </div>
+          <div className="kpis" style={{ marginTop: "0.5rem" }}>
+            <div className="kpi">
+              <span>{tr(lang, "WBP Hours Savings", "Penghematan Jam WBP", "WBP時間帯削減額")}</span>
+              <b className="pos tabular-nums">
+                {formatCompactCurrency(result.tariff_breakdown.wbp_savings_idr, curr, lang)}
+              </b>
+              <span className="tabular-nums">
+                {`${tr(lang, "Baseline", "Baseline", "基準")}: ${formatCompactCurrency(result.tariff_breakdown.baseline_wbp_cost_idr, curr, lang)}`}
+              </span>
+            </div>
+            <div className="kpi">
+              <span>{tr(lang, "LWBP Hours Savings", "Penghematan Jam LWBP", "LWBP時間帯削減額")}</span>
+              <b className="pos tabular-nums">
+                {formatCompactCurrency(result.tariff_breakdown.lwbp_savings_idr, curr, lang)}
+              </b>
+              <span className="tabular-nums">
+                {`${tr(lang, "Baseline", "Baseline", "基準")}: ${formatCompactCurrency(result.tariff_breakdown.baseline_lwbp_cost_idr, curr, lang)}`}
+              </span>
+            </div>
+            <div className="kpi">
+              <span>{tr(lang, "WBP Import Reduction", "Pengurangan Impor WBP", "WBP買電削減率")}</span>
+              <b className="accent tabular-nums">
+                {`${formatNumber(result.tariff_breakdown.wbp_import_reduction_pct, lang, 1)}%`}
+              </b>
+              <span className="tabular-nums">
+                {`${tr(lang, "Total Savings", "Total Hemat", "年間削減合計")}: ${formatCompactCurrency(result.tariff_breakdown.total_annual_savings_idr, curr, lang)}/thn`}
+              </span>
+            </div>
+            <div className="kpi">
+              <span>{tr(lang, "Annual PLN Bill (Hybrid vs Baseline)", "Tagihan PLN Tahunan (Hybrid vs Baseline)", "年間PLN電気料金（導入後 vs 基準）")}</span>
+              <b className="tabular-nums">
+                {formatCompactCurrency(result.tariff_breakdown.hybrid_total_cost_idr, curr, lang)}
+              </b>
+              <span className="tabular-nums">
+                {`${tr(lang, "Without RE", "Tanpa EBT", "再エネなし")}: ${formatCompactCurrency(result.tariff_breakdown.baseline_total_cost_idr, curr, lang)}`}
+              </span>
+            </div>
+          </div>
+          {result.tariff_breakdown.hybrid_rm_penalty_idr > 0 && (
+            <div className="warn" role="note" style={{ marginTop: "0.75rem" }}>
+              <p className="tabular-nums">
+                {tr(
+                  lang,
+                  `Note: Some months hit the PLN Minimum Charge (RM ${formatNumber(result.tariff_breakdown.minimum_charge_hours, lang, 0)} hrs), adding ${formatCompactCurrency(result.tariff_breakdown.hybrid_rm_penalty_idr, curr, lang)}/yr. Consider re-optimizing PV or Biomass capacity.`,
+                  `Catatan: Beberapa bulan terkena batas Rekening Minimum (RM ${formatNumber(result.tariff_breakdown.minimum_charge_hours, lang, 0)} jam nyala) sebesar ${formatCompactCurrency(result.tariff_breakdown.hybrid_rm_penalty_idr, curr, lang)}/thn. Kapasitas PV atau Biomass dapat dioptimasi ulang.`,
+                  `注記: 一部の月でPLN最低料金下限に達し、年間 ${formatCompactCurrency(result.tariff_breakdown.hybrid_rm_penalty_idr, curr, lang)} が加算されました。PVまたはバイオマス容量の再最適化をご検討ください。`,
+                )}
+              </p>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Tab Navigasi Hasil */}
       <div className="sec">
         <div className="tabs" role="tablist" aria-label={tr(lang, "Dashboard sections", "Bagian dasbor hasil", "ダッシュボード表示切替")}>
