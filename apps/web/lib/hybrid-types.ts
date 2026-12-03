@@ -93,6 +93,15 @@ export interface CapexPreviewPackageSummary {
   item_count: number;
 }
 
+export interface CapexWarning {
+  code: "zero_capex_active_component" | "low_unit_rate_warning";
+  severity: "warning";
+  component: "pv" | "bess" | "biomass" | "diesel";
+  current_value_idr: number;
+  suggested_min_idr: number | null;
+  suggested_multiplier: number | null;
+}
+
 export interface CapexPreviewResponse {
   capex_input_mode: CapexInputMode;
   category_totals_idr: Record<CapexCategory, number>;
@@ -111,6 +120,7 @@ export interface CapexPreviewResponse {
   total_capex_pre_idc_idr: number;
   total_capex_incl_vat_idr: number;
   package_summaries: CapexPreviewPackageSummary[];
+  warnings?: CapexWarning[];
 }
 
 export type DispatchStrategyId =

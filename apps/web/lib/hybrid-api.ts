@@ -128,7 +128,12 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
   const lp = cfg.load_profile;
   const isCustomWeather = cfg.simulation.weather_source === "custom_json";
 
-  const bioPayload: Record<string, unknown> = biomass.enabled
+  const pvActive = pv.enabled && pv.capacity_kwp > 0;
+  const bessActive = bess.enabled && bess.nominal_capacity_kwh > 0;
+  const bioActive = biomass.enabled && biomass.rated_capacity_kw > 0;
+  const dieselActive = Boolean(diesel?.enabled && diesel.rated_capacity_kw > 0);
+
+  const bioPayload: Record<string, unknown> = bioActive
     ? {
         enabled: true,
         plant_sample: biomass.plant_sample,
@@ -152,7 +157,7 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       }
     : { enabled: false };
 
-  const dieselPayload: Record<string, unknown> = diesel?.enabled
+  const dieselPayload: Record<string, unknown> = dieselActive && diesel
     ? {
         enabled: true,
         rated_capacity_kw: diesel.rated_capacity_kw,
@@ -230,44 +235,51 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
     },
     load_profile: buildLoadProfilePayload(lp),
     components: {
-      pv: {
-        enabled: pv.enabled,
-        model: pv.model,
-        capacity_kwp: pv.capacity_kwp,
-        inverter_ac_kw: pv.inverter_ac_kw,
-        transposition_model: pv.transposition_model,
-        albedo: pv.albedo ?? 0.2,
-        tracking_mode: pv.tracking_mode,
-        tilt_degrees: pv.tilt_degrees,
-        azimuth_degrees: pv.azimuth_degrees,
-        iam_b0: pv.iam_b0 ?? 0.05,
-        ...(Array.isArray(pv.soiling_monthly) && pv.soiling_monthly.length === 12
-          ? { soiling_monthly: pv.soiling_monthly }
-          : {}),
-        cell_temp_model: pv.cell_temp_model,
-        noct_c: pv.noct_c ?? 45.0,
-        faiman_u0: pv.faiman_u0 ?? 25.0,
-        faiman_u1: pv.faiman_u1 ?? 6.84,
-        dc_model: pv.dc_model,
-        temp_coeff_per_c: pv.temp_coeff_per_c ?? -0.004,
-        i_sc: pv.i_sc ?? 13.8,
-        v_oc: pv.v_oc ?? 49.5,
-        i_mp: pv.i_mp ?? 13.0,
-        v_mp: pv.v_mp ?? 41.5,
-        alpha_sc: pv.alpha_sc ?? 0.0069,
-        beta_voc: pv.beta_voc ?? -0.1386,
-        cells_in_series: pv.cells_in_series ?? 72,
-        system_loss_fraction: pv.system_loss_fraction,
-        mismatch_fraction: pv.mismatch_fraction ?? 0.02,
-        dc_wiring_fraction: pv.dc_wiring_fraction ?? 0.02,
-        shading_fraction: pv.shading_fraction ?? 0.0,
-        availability_fraction: pv.availability_fraction ?? 0.01,
-        lid_fraction: pv.lid_fraction ?? 0.015,
-        annual_degradation_fraction: pv.annual_degradation_fraction,
-        inverter_efficiency: pv.inverter_efficiency,
-        night_tare_kw: pv.night_tare_kw ?? 0.0,
-      },
-      bess: bess.enabled
+      pv: pvActive
+        ? {
+            enabled: true,
+            model: pv.model,
+            capacity_kwp: pv.capacity_kwp,
+            inverter_ac_kw: pv.inverter_ac_kw,
+            transposition_model: pv.transposition_model,
+            albedo: pv.albedo ?? 0.2,
+            tracking_mode: pv.tracking_mode,
+            tilt_degrees: pv.tilt_degrees,
+            azimuth_degrees: pv.azimuth_degrees,
+            iam_b0: pv.iam_b0 ?? 0.05,
+            ...(Array.isArray(pv.soiling_monthly) && pv.soiling_monthly.length === 12
+              ? { soiling_monthly: pv.soiling_monthly }
+              : {}),
+            cell_temp_model: pv.cell_temp_model,
+            noct_c: pv.noct_c ?? 45.0,
+            faiman_u0: pv.faiman_u0 ?? 25.0,
+            faiman_u1: pv.faiman_u1 ?? 6.84,
+            dc_model: pv.dc_model,
+            temp_coeff_per_c: pv.temp_coeff_per_c ?? -0.004,
+            i_sc: pv.i_sc ?? 13.8,
+            v_oc: pv.v_oc ?? 49.5,
+            i_mp: pv.i_mp ?? 13.0,
+            v_mp: pv.v_mp ?? 41.5,
+            alpha_sc: pv.alpha_sc ?? 0.0069,
+            beta_voc: pv.beta_voc ?? -0.1386,
+            cells_in_series: pv.cells_in_series ?? 72,
+            system_loss_fraction: pv.system_loss_fraction,
+            mismatch_fraction: pv.mismatch_fraction ?? 0.02,
+            dc_wiring_fraction: pv.dc_wiring_fraction ?? 0.02,
+            shading_fraction: pv.shading_fraction ?? 0.0,
+            availability_fraction: pv.availability_fraction ?? 0.01,
+            lid_fraction: pv.lid_fraction ?? 0.015,
+            annual_degradation_fraction: pv.annual_degradation_fraction,
+            inverter_efficiency: pv.inverter_efficiency,
+            night_tare_kw: pv.night_tare_kw ?? 0.0,
+          }
+        : {
+            enabled: false,
+            model: pv.model,
+            capacity_kwp: 0,
+            inverter_ac_kw: 0,
+          },
+      bess: bessActive
         ? {
             enabled: true,
             nominal_capacity_kwh: bess.nominal_capacity_kwh,
@@ -302,18 +314,18 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       electricity_tariff_per_kwh: cfg.finance.electricity_tariff_per_kwh,
       grid_import_tariff_per_kwh: cfg.finance.grid_import_tariff_per_kwh,
       grid_export_tariff_per_kwh: cfg.finance.grid_export_tariff_per_kwh,
-      pv_capex_per_kwp: cfg.finance.pv_capex_per_kwp,
-      bess_capex_per_kwh: cfg.finance.bess_capex_per_kwh,
-      biomass_capex_per_kw: cfg.finance.biomass_capex_per_kw,
-      diesel_capex_per_kw: cfg.finance.diesel_capex_per_kw ?? 4_500_000.0,
+      pv_capex_per_kwp: pvActive ? cfg.finance.pv_capex_per_kwp : 0.0,
+      bess_capex_per_kwh: bessActive ? cfg.finance.bess_capex_per_kwh : 0.0,
+      biomass_capex_per_kw: bioActive ? cfg.finance.biomass_capex_per_kw : 0.0,
+      diesel_capex_per_kw: dieselActive ? (cfg.finance.diesel_capex_per_kw ?? 4_500_000.0) : 0.0,
       bos_and_other_capex: cfg.finance.bos_and_other_capex,
       pv_om_fraction_of_capex: cfg.finance.pv_om_fraction_of_capex,
       bess_fixed_om_per_kwh_year: cfg.finance.bess_fixed_om_per_kwh_year,
       capital_grant_amount: cfg.finance.capital_grant_amount,
       tax_credit_fraction: cfg.finance.tax_credit_fraction,
       corporate_tax_rate: cfg.finance.corporate_tax_rate,
-      inverter_replacement_year: cfg.finance.inverter_replacement_year,
-      inverter_replacement_cost: cfg.finance.inverter_replacement_cost,
+      inverter_replacement_year: pvActive ? cfg.finance.inverter_replacement_year : null,
+      inverter_replacement_cost: pvActive ? cfg.finance.inverter_replacement_cost : 0.0,
       bess_design_life_years: cfg.finance.bess_design_life_years,
       inverter_design_life_years: cfg.finance.inverter_design_life_years,
       biomass_overhaul_life_years: cfg.finance.biomass_overhaul_life_years,
@@ -322,10 +334,10 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       ...(cfg.finance.unmet_load_penalty_per_kwh != null
         ? { unmet_load_penalty_per_kwh: cfg.finance.unmet_load_penalty_per_kwh }
         : {}),
-      ...(cfg.finance.pv_capex != null ? { pv_capex: cfg.finance.pv_capex } : {}),
-      ...(cfg.finance.bess_capex != null ? { bess_capex: cfg.finance.bess_capex } : {}),
-      ...(cfg.finance.biomass_capex != null ? { biomass_capex: cfg.finance.biomass_capex } : {}),
-      ...(cfg.finance.diesel_capex != null ? { diesel_capex: cfg.finance.diesel_capex } : {}),
+      ...(pvActive && cfg.finance.pv_capex != null ? { pv_capex: cfg.finance.pv_capex } : {}),
+      ...(bessActive && cfg.finance.bess_capex != null ? { bess_capex: cfg.finance.bess_capex } : {}),
+      ...(bioActive && cfg.finance.biomass_capex != null ? { biomass_capex: cfg.finance.biomass_capex } : {}),
+      ...(dieselActive && cfg.finance.diesel_capex != null ? { diesel_capex: cfg.finance.diesel_capex } : {}),
       ...(cfg.finance.capital_grant_fraction != null
         ? { capital_grant_fraction: cfg.finance.capital_grant_fraction }
         : {}),
@@ -570,26 +582,30 @@ export async function previewHybridCapex(
 ): Promise<CapexPreviewResponse> {
   const f = cfg.finance;
   const c = cfg.components;
-  const bessKw = c.bess.enabled
+  const pvActive = c.pv.enabled && c.pv.capacity_kwp > 0;
+  const bessActive = c.bess.enabled && c.bess.nominal_capacity_kwh > 0;
+  const bioActive = c.biomass.enabled && c.biomass.rated_capacity_kw > 0;
+  const dieselActive = c.diesel.enabled && c.diesel.rated_capacity_kw > 0;
+  const bessKw = bessActive
     ? Math.max(c.bess.max_charge_kw ?? 0, c.bess.max_discharge_kw ?? 0)
     : 0;
   return postJson<CapexPreviewResponse>(
     "/v1/hybrid/capex/preview",
     {
-      pv_kwp: c.pv.enabled ? c.pv.capacity_kwp : 0,
-      bess_kwh: c.bess.enabled ? c.bess.nominal_capacity_kwh : 0,
+      pv_kwp: pvActive ? c.pv.capacity_kwp : 0,
+      bess_kwh: bessActive ? c.bess.nominal_capacity_kwh : 0,
       bess_kw: bessKw,
-      biomass_kwe: c.biomass.enabled ? c.biomass.rated_capacity_kw : 0,
-      diesel_kwe: c.diesel.enabled ? c.diesel.rated_capacity_kw : 0,
+      biomass_kwe: bioActive ? c.biomass.rated_capacity_kw : 0,
+      diesel_kwe: dieselActive ? c.diesel.rated_capacity_kw : 0,
       capex_input_mode: f.capex_input_mode ?? "unit_rate",
-      pv_capex: f.pv_capex ?? null,
-      pv_capex_per_kwp: f.pv_capex_per_kwp,
-      bess_capex: f.bess_capex ?? null,
-      bess_capex_per_kwh: f.bess_capex_per_kwh,
-      biomass_capex: f.biomass_capex ?? null,
-      biomass_capex_per_kw: f.biomass_capex_per_kw,
-      diesel_capex: f.diesel_capex ?? null,
-      diesel_capex_per_kw: f.diesel_capex_per_kw,
+      pv_capex: pvActive ? (f.pv_capex ?? null) : 0,
+      pv_capex_per_kwp: pvActive ? f.pv_capex_per_kwp : 0,
+      bess_capex: bessActive ? (f.bess_capex ?? null) : 0,
+      bess_capex_per_kwh: bessActive ? f.bess_capex_per_kwh : 0,
+      biomass_capex: bioActive ? (f.biomass_capex ?? null) : 0,
+      biomass_capex_per_kw: bioActive ? f.biomass_capex_per_kw : 0,
+      diesel_capex: dieselActive ? (f.diesel_capex ?? null) : 0,
+      diesel_capex_per_kw: dieselActive ? f.diesel_capex_per_kw : 0,
       bos_and_other_capex: f.bos_and_other_capex,
       land_and_site_capex: f.land_and_site_capex,
       development_and_consultancy_capex: f.development_and_consultancy_capex,

@@ -165,7 +165,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
           <div className="actions-inline" role="group" aria-label={tr(lang, "Finance mode", "Mode keuangan", "財務モード")}>
             <button
               type="button"
-              className="btn ghost"
+              className={`btn ${fin.finance_mode === "simple" ? "primary" : "ghost"}`}
               aria-pressed={fin.finance_mode === "simple"}
               onClick={() => patchFinance({ finance_mode: "simple" })}
             >
@@ -173,7 +173,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
             </button>
             <button
               type="button"
-              className="btn ghost"
+              className={`btn ${fin.finance_mode === "project_finance" ? "primary" : "ghost"}`}
               aria-pressed={fin.finance_mode === "project_finance"}
               onClick={() => patchFinance({ finance_mode: "project_finance" })}
             >
@@ -193,16 +193,16 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
           </b>
           <span className="tabular-nums">
             {[
-              (capexPreview?.category_totals_idr.pv ?? capex.pv) > 0 || project.components.pv.enabled
+              project.components.pv.enabled && project.components.pv.capacity_kwp > 0
                 ? `PV ${formatCompactCurrency(capexPreview?.category_totals_idr.pv ?? capex.pv, curr, lang)}`
                 : null,
-              (capexPreview?.category_totals_idr.bess ?? capex.bess) > 0 || project.components.bess.enabled
+              project.components.bess.enabled && project.components.bess.nominal_capacity_kwh > 0
                 ? `BESS ${formatCompactCurrency(capexPreview?.category_totals_idr.bess ?? capex.bess, curr, lang)}`
                 : null,
-              (capexPreview?.category_totals_idr.biomass ?? capex.biomass) > 0 || project.components.biomass.enabled
+              project.components.biomass.enabled && project.components.biomass.rated_capacity_kw > 0
                 ? `Biomass ${formatCompactCurrency(capexPreview?.category_totals_idr.biomass ?? capex.biomass, curr, lang)}`
                 : null,
-              (capexPreview?.category_totals_idr.diesel ?? capex.diesel) > 0 || project.components.diesel.enabled
+              project.components.diesel?.enabled && project.components.diesel.rated_capacity_kw > 0
                 ? `Diesel ${formatCompactCurrency(capexPreview?.category_totals_idr.diesel ?? capex.diesel, curr, lang)}`
                 : null,
               (capexPreview?.non_epc_subtotal_idr ?? (fin.land_and_site_capex + fin.development_and_consultancy_capex)) > 0
