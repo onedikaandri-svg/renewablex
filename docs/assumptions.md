@@ -108,3 +108,15 @@ Seluruh angka di bawah ini bersifat **sampel ilustratif sementara** untuk contoh
 
 ### 3.3 Catatan Kasus Uji Pembanding `docs/reference/kiyo.html`
 Berdasarkan `AGENTS.md` bagian 9.4, nilai bawaan di prototipe `kiyo.html` **tidak boleh disalin sebagai angka default tanpa sumber**, tetapi konfigurasi bawaannya (500 kWp, Jakarta 1.450 kWh/kWp/tahun, degradasi 0,55%/tahun, CAPEX Rp 11.500.000/kWp, O&M 1,5% CAPEX dengan inflasi 2%/tahun, tarif Rp 1.445/kWh dengan eskalasi 2%/tahun, WACC 9,5%, umur 25 tahun) akan digunakan sebagai **kasus uji pembanding** terhadap mesin backend Python dan dicatat selisihnya (misalnya perbedaan perlakuan inflasi O&M serta metode payback terdiskonto yang belum ada di mode cepat).
+
+### 3.4 Struktur CAPEX Multi-Mode & 9 Kategori EPC (`capex_boq.py`)
+Mesin mendukung 3 mode masukan CAPEX (`unit_rate` sebagai default backward-compatible, `component_breakdown`, dan `boq_upload` multi-paket) dengan 9 kategori baku EPC:
+- **8 Kategori EPC:** `pv` (modul, inverter, mounting, kabel PV), `bess` (battery rack, PCS inverter, kabel BESS), `biomass` (boiler/gasifier, turbin-generator, fuel handling), `diesel` (genset/diesel), `electrical_bos` (jaringan MV/SUTM, switchgear, transformator, LV powerhouse, grounding, proteksi petir), `ems_scada` (EMS/PPC, SCADA, komunikasi/FO, weather station), `civil_work` (persiapan lahan, pondasi, beton, baja, bangunan), dan `indirect_epc` (manajemen EPC, fasilitas sementara, logistik, pengujian & SLO).
+- **1 Kategori Non-EPC:** `non_epc` (lahan & tapak, pengembangan, perizinan, dan konsultasi).
+- **Kurs acuan default multi-mata uang BoQ:** `fx_idr_per_usd = 17.500` IDR/USD dan `fx_jpy_to_idr = 107,58` IDR/JPY (dapat diubah per proyek atau per unggahan template).
+- **Sub-item `component_breakdown`:**
+  - PV (`pv_kwp`): `module_idr_per_kwp`, `inverter_idr_per_kwp`, `mounting_idr_per_kwp`, `bos_install_idr_per_kwp`, `other_fixed_idr`.
+  - BESS (`bess_kwh`, `bess_kw`): `battery_pack_idr_per_kwh`, `pcs_idr_per_kw`, `ems_bms_fixed_idr`, `install_civil_fixed_idr`.
+  - Biomass (`biomass_kwe`): `boiler_gasifier_idr_per_kwe`, `turbine_gen_idr_per_kwe`, `fuel_handling_fixed_idr`, `civil_mechanical_fixed_idr`, `electrical_interconnection_fixed_idr`.
+  - Diesel (`diesel_kwe`): `genset_idr_per_kwe`, `fuel_system_fixed_idr`, `install_sync_fixed_idr`.
+  - Pos lintas-komponen (lump-sum): `electrical_bos_fixed_idr`, `ems_scada_fixed_idr`, `civil_work_fixed_idr`, `indirect_epc_fixed_idr`.
