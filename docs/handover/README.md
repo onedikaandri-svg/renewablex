@@ -37,7 +37,8 @@ Stages follow `docs/PRODUCT_SPEC.md` section 5. Each major stage has a contract 
 | Indonesia Load Presets | PLN tariff-group load presets, `peak_kw` / `monthly_kwh` scaling, WBP/LWBP metrics | `apps/web/lib/load-presets.ts`, `load.py` | Merged (PR #88) |
 | PLN WBP/LWBP Tariff | WBP (18:00-22:00) / LWBP TOU tariff, 40h minimum charge, WBP peak shaving | `dispatch.py`, `finance.py` | Merged (PR #89) |
 | Zero-Export, 25y Degradation & ESDM | Zero-export policy (Permen ESDM No. 2/2024) + curtailment, 25-year degradation projection, ESDM regional emissions | `simulator.py`, `lifetime.py`, `HybridDashboard.tsx` | Merged (PR #90) |
-| CAPEX Multi-Mode & BoQ (Backend) | 3 modes (`unit_rate`, `component_breakdown`, `boq_upload` 9 EPC categories), template `.xlsx`/`.csv`, parser, preview, finance integration | `capex_boq.py`, `hybrid_schemas.py`, `hybrid.py`, `finance.py`, `project_finance.py` | Ready for PR (`feat/capex-breakdown-boq-be`) |
+| CAPEX Multi-Mode & BoQ (Backend) | 3 modes (`unit_rate`, `component_breakdown`, `boq_upload` 9 EPC categories), template `.xlsx`/`.csv`, parser, preview, finance integration | `capex_boq.py`, `hybrid_schemas.py`, `hybrid.py`, `finance.py`, `project_finance.py` | Merged |
+| Neraca & Audit Energi (Backend) | Kontrak `energy_audit` (Neraca Bus vs Primer, Sankey, 12 bulan, 6 momen kritis), inspektor `/v1/hybrid/audit/hourly`, ekspor Audit Pack `.xlsx` (5 sheet rumus hidup) & `.csv` | `energy_audit.py`, `hybrid_schemas.py`, `hybrid.py` | Ready for PR (`feat/energy-balance-audit-be`) |
 
 ## Where things live
 

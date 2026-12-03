@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 import numpy as np
 
 from app.api.hybrid_schemas import (
+    HybridAuditHourlyRequest,
     HybridCapexPreviewRequest,
     HybridEMSValidateRequest,
     HybridElectricalAutoSizeRequest,
@@ -71,6 +72,12 @@ from app.hybrid.diesel import (
     DEFAULT_DIESEL_OVERHAUL_HOURS,
     DEFAULT_DIESEL_SLOPE_L_PER_KWH,
     DieselComponent,
+)
+from app.hybrid.energy_audit import (
+    build_audit_pack_csv_bytes,
+    build_audit_pack_xlsx_bytes,
+    build_energy_audit,
+    build_hourly_audit_inspector,
 )
 from app.hybrid.excel_export import build_hybrid_excel_bytes
 from app.hybrid.finance import (
@@ -422,6 +429,11 @@ def _build_simulation_response(
         ),
         "warnings": warnings,
         "warning_codes": warning_codes,
+        "energy_audit": build_energy_audit(
+            result,
+            lifetime_result=lifetime_result,
+            finance_cfg=req.finance if req.finance is not None else None,
+        ),
     }
     if result.electrical_summary is not None:
         out["electrical_summary"] = result.electrical_summary
@@ -558,20 +570,14 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
     return sim_config, lifetime_cfg, finance_cfg, weather, load_profile
 
 
-def _prepare_and_run(
-    req: HybridSimulateRequest,
-    progress_cb: Any = None,
-) -> dict[str, Any]:
-    sim_config, lifetime_cfg, finance_cfg, weather, load_profile = _build_core_inputs(req)
-
-    if progress_cb is not None:
-        progress_cb(8, "Menjalankan simulasi energi per jam")
-
-    def on_year(year: int, total_years: int) -> None:
-        if progress_cb is not None:
-            pct = 10 + int(80 * year / max(total_years, 1))
-            progress_cb(pct, f"Menjalankan tahun {year} dari {total_years}")
-
+def _run_lifetime_from_inputs(
+    sim_config: SimulationConfig,
+    lifetime_cfg: Any,
+    finance_cfg: Any,
+    weather: WeatherDataset,
+    load_profile: LoadProfile,
+    on_year: Any = None,
+) -> LifetimeSimulationResult:
     if finance_cfg is not None and finance_cfg.enable_multi_year_degradation:
         year_1_res = run_simulation(sim_config, weather, load_profile)
         bess_cap_kwh = sim_config.bess.nominal_capacity_kwh if sim_config.bess is not None else 0.0
@@ -599,7 +605,7 @@ def _prepare_and_run(
                 else (bess_cap_kwh * finance_cfg.bess_capex_per_kwh)
             )
         bess_repl_cost = bess_capex_val * (finance_cfg.bess_replacement_cost_pct / 100.0)
-        lifetime_result = run_degraded_lifetime_from_year_1(
+        return run_degraded_lifetime_from_year_1(
             sim_config,
             year_1_res,
             lifetime_cfg,
@@ -609,14 +615,37 @@ def _prepare_and_run(
             bess_replacement_cost_amount=bess_repl_cost,
             progress_callback=on_year,
         )
-    else:
-        lifetime_result = run_lifetime_simulation(
-            sim_config,
-            weather,
-            load_profile,
-            lifetime_cfg,
-            progress_callback=on_year,
-        )
+    return run_lifetime_simulation(
+        sim_config,
+        weather,
+        load_profile,
+        lifetime_cfg,
+        progress_callback=on_year,
+    )
+
+
+def _prepare_and_run(
+    req: HybridSimulateRequest,
+    progress_cb: Any = None,
+) -> dict[str, Any]:
+    sim_config, lifetime_cfg, finance_cfg, weather, load_profile = _build_core_inputs(req)
+
+    if progress_cb is not None:
+        progress_cb(8, "Menjalankan simulasi energi per jam")
+
+    def on_year(year: int, total_years: int) -> None:
+        if progress_cb is not None:
+            pct = 10 + int(80 * year / max(total_years, 1))
+            progress_cb(pct, f"Menjalankan tahun {year} dari {total_years}")
+
+    lifetime_result = _run_lifetime_from_inputs(
+        sim_config,
+        lifetime_cfg,
+        finance_cfg,
+        weather,
+        load_profile,
+        on_year=on_year,
+    )
 
     finance_result: FinanceResult | None = None
     if finance_cfg is not None:
@@ -1389,6 +1418,82 @@ def export_hybrid_excel(req: HybridExcelExportRequest) -> Response:
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/audit/hourly")
+def inspect_hybrid_audit_hourly(req: HybridAuditHourlyRequest) -> dict[str, Any]:
+    """Mengembalikan profil 24 jam hari terpilih dan baris terfilter dari 8.760 jam untuk inspektor audit."""
+    try:
+        sim_req = HybridSimulateRequest(
+            contract_version=req.contract_version,
+            project=req.project,
+            simulation=req.simulation,
+            load_profile=req.load_profile,
+            components=req.components,
+            finance=req.finance,
+            output_options=req.output_options,
+        )
+        sim_config, _lifetime_cfg, finance_cfg, weather, load_profile = _build_core_inputs(sim_req)
+        result = run_simulation(sim_config, weather, load_profile)
+        return build_hourly_audit_inspector(
+            result,
+            finance_cfg=finance_cfg,
+            day_of_year=req.day_of_year,
+            month=req.month,
+            filter_mode=req.filter_mode,
+            offset=req.offset,
+            limit=req.limit,
+        )
+    except EngineError as exc:
+        _raise_engine_error(exc)
+    except ResourceError as exc:
+        _raise_resource_error(exc)
+
+
+@router.post("/audit/export")
+def export_hybrid_audit_pack(
+    req: HybridSimulateRequest,
+    format: str = Query(default="xlsx", pattern=r"^(xlsx|csv)$"),
+) -> Response:
+    """Mengekspor Audit Pack 5 sheet (.xlsx dengan rumus hidup) atau data mentah 8.760 jam (.csv)."""
+    try:
+        sim_config, lifetime_cfg, finance_cfg, weather, load_profile = _build_core_inputs(req)
+        lifetime_result = _run_lifetime_from_inputs(
+            sim_config,
+            lifetime_cfg,
+            finance_cfg,
+            weather,
+            load_profile,
+        )
+        year_1 = lifetime_result.year_1_result
+
+        raw_name = str(req.project.project_name or "proyek-hybrid").lower()
+        slug = re.sub(r"[^a-z0-9]+", "-", raw_name).strip("-") or "proyek-hybrid"
+
+        if format == "csv":
+            csv_bytes = build_audit_pack_csv_bytes(year_1, finance_cfg=finance_cfg)
+            filename = f"{slug}-audit-8760.csv"
+            return Response(
+                content=csv_bytes,
+                media_type="text/csv; charset=utf-8",
+                headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            )
+
+        xlsx_bytes = build_audit_pack_xlsx_bytes(
+            year_1,
+            lifetime_result=lifetime_result,
+            finance_cfg=finance_cfg,
+        )
+        filename = f"{slug}-audit-pack.xlsx"
+        return Response(
+            content=xlsx_bytes,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        )
+    except EngineError as exc:
+        _raise_engine_error(exc)
+    except ResourceError as exc:
+        _raise_resource_error(exc)
 
 
 @router.get("/boq/template")

@@ -611,3 +611,11 @@ class HybridExcelExportRequest(HybridStrictModel):
     simulation_result: dict[str, Any]
     sweep_result: dict[str, Any] | None = None
     sensitivity_result: dict[str, Any] | None = None
+
+
+class HybridAuditHourlyRequest(HybridSimulateRequest):
+    day_of_year: int | None = Field(default=None, ge=1, le=365)
+    month: int | None = Field(default=None, ge=1, le=12)
+    filter_mode: Literal["all", "wbp", "curtailment", "diesel_active", "unmet"] = "all"
+    offset: int = Field(default=0, ge=0)
+    limit: int = Field(default=100, ge=1, le=500)
