@@ -2,7 +2,7 @@
 
 Read this before starting new work. It records where the project stands, where things live, and what is still open. Update it when a major feature or stage finishes or a decision changes.
 
-Last updated: 2026-12-03, from `main` at commit `d398053` (PR #90).
+Last updated: 2026-12-03, from `main` at commit `fdcb3ff` (PR #91), updated on branch `fix/cleanup-legacy-root-and-api-docs`.
 
 ## Current state
 
@@ -72,10 +72,8 @@ These come from earlier contracts and `docs/HANDOVER-engine.md`. Do not reverse 
 ## Open items
 
 1. **Final EMS schema from the owner.** The custom EMS interpreter runs on the draft rule format (`ems_version: "0.1"`). Confirm any long-term extensions with the owner (`docs/PRODUCT_SPEC.md` section 7, item 1).
-2. **`docs/api.md` covers only the quick PV endpoints** and its header still says v0.4.0. Hybrid endpoints are documented in the stage contracts.
-3. **Legacy files at the repository root.** `app/` and `components/` at the root are an older copy of the quick PV screen. The deployed app builds from `apps/web/`. Confirm with the owner before deleting them.
-4. **Hybrid persistence.** Hybrid projects live in browser `localStorage`. Storing them in Supabase needs a database and API contract approved by the owner.
-5. **Owner inputs still pending** (`docs/PRODUCT_SPEC.md` section 7): approved weather source and target region, real datasheet parameters, default economic assumptions and tariffs, logo and final product name.
+2. **Hybrid persistence.** Hybrid projects live in browser `localStorage`. Storing them in Supabase needs a database and API contract approved by the owner.
+3. **Owner inputs still pending** (`docs/PRODUCT_SPEC.md` section 7): approved weather source and target region, real datasheet parameters, default economic assumptions and tariffs, logo and final product name.
 
 ## Older handover notes
 
