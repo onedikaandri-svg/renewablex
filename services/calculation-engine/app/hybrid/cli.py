@@ -64,13 +64,17 @@ def _load_profile_from_config(cfg: dict[str, Any], base_dir: Path, time_config: 
 
     if mode == "synthetic":
         return generate_synthetic_load(
-            base_load_kw=float(lp["base_load_kw"]),
-            peak_load_kw=float(lp["peak_load_kw"]),
+            base_load_kw=float(lp["base_load_kw"]) if lp.get("base_load_kw") is not None else None,
+            peak_load_kw=float(lp["peak_load_kw"]) if lp.get("peak_load_kw") is not None else None,
             time_config=time_config,
             seed=int(lp.get("seed", 42)),
-            daily_profile=lp.get("daily_profile"),
+            daily_profile=lp.get("daily_profile") if lp.get("daily_profile") is not None else lp.get("hourly_profile"),
             monthly_factors=lp.get("monthly_factors"),
             noise_fraction=float(lp.get("noise_fraction", 0.05)),
+            preset_id=lp.get("preset_id"),
+            weekend_factor=float(lp["weekend_factor"]) if lp.get("weekend_factor") is not None else None,
+            scaling_mode=str(lp.get("scaling_mode", "peak_kw")),
+            target_monthly_kwh=float(lp["target_monthly_kwh"]) if lp.get("target_monthly_kwh") is not None else None,
         )
 
     raise EngineError("unsupported_load_mode", f"Mode profil beban tidak dikenal: {mode}.")

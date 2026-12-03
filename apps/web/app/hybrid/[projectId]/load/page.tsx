@@ -1,6 +1,6 @@
 "use client";
 
-import { use, useEffect, useMemo, useState } from "react";
+import { use, useEffect, useMemo, useRef, useState } from "react";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
 import HybridShell from "@/components/hybrid/HybridShell";
 import RangeNumberField from "@/components/hybrid/RangeNumberField";
@@ -8,62 +8,25 @@ import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import { slowEngineNoteFor, formatNumber, formatPercent } from "@/lib/format";
 import { previewHybridLoad } from "@/lib/hybrid-api";
+import type { HybridProjectConfig } from "@/lib/hybrid-types";
+import {
+  computeAutoBaseLoadKw,
+  DEFAULT_MONTHLY_12,
+  detectLoadShapePreset,
+  detectTropicalSeasonalPreset,
+  ENGINE_DEFAULT_DAILY_24,
+  INDONESIA_LOAD_PRESETS,
+  INDONESIA_LOAD_PRESET_LIST,
+  TROPICAL_SEASONAL_PRESETS,
+  type IndonesiaLoadPresetId,
+  type LoadScalingMode,
+  type LoadShapePresetId,
+  type TropicalSeasonalPresetId,
+} from "@/lib/load-presets";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
 
-type LoadShapePresetId = "engine_default" | "industrial_24h" | "commercial_day" | "residential_evening" | "custom";
-
-const ENGINE_DEFAULT_DAILY_24: number[] = [
-  0.10, 0.08, 0.06, 0.06, 0.08, 0.15,
-  0.35, 0.58, 0.78, 0.90, 0.96, 1.00,
-  0.95, 0.97, 0.94, 0.88, 0.76, 0.65,
-  0.58, 0.50, 0.42, 0.30, 0.20, 0.14,
-];
-
-const INDUSTRIAL_24H_DAILY_24: number[] = [
-  0.88, 0.86, 0.85, 0.85, 0.87, 0.90,
-  0.94, 0.98, 1.00, 1.00, 0.99, 0.96,
-  0.95, 0.99, 1.00, 0.99, 0.97, 0.95,
-  0.94, 0.93, 0.92, 0.91, 0.90, 0.89,
-];
-
-const COMMERCIAL_DAY_DAILY_24: number[] = [
-  0.08, 0.07, 0.07, 0.07, 0.08, 0.12,
-  0.28, 0.62, 0.88, 0.96, 1.00, 0.98,
-  0.92, 0.97, 1.00, 0.95, 0.82, 0.52,
-  0.30, 0.20, 0.15, 0.12, 0.10, 0.09,
-];
-
-const RESIDENTIAL_EVENING_DAILY_24: number[] = [
-  0.22, 0.18, 0.16, 0.15, 0.18, 0.32,
-  0.48, 0.42, 0.30, 0.26, 0.25, 0.27,
-  0.30, 0.32, 0.34, 0.38, 0.50, 0.74,
-  0.94, 1.00, 0.96, 0.82, 0.56, 0.34,
-];
-
-const DEFAULT_MONTHLY_12: number[] = [
-  1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
-  1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
-];
-
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
-
-function arraysEqual(a: number[] | null | undefined, b: number[]): boolean {
-  if (!Array.isArray(a) || a.length !== b.length) return false;
-  return a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
-}
-
-function detectLoadShapePreset(
-  daily: number[] | null | undefined,
-  monthly: number[] | null | undefined,
-): LoadShapePresetId {
-  const isDefaultMonthly = !monthly || arraysEqual(monthly, DEFAULT_MONTHLY_12);
-  if (!daily && !monthly) return "engine_default";
-  if (isDefaultMonthly && arraysEqual(daily, INDUSTRIAL_24H_DAILY_24)) return "industrial_24h";
-  if (isDefaultMonthly && arraysEqual(daily, COMMERCIAL_DAY_DAILY_24)) return "commercial_day";
-  if (isDefaultMonthly && arraysEqual(daily, RESIDENTIAL_EVENING_DAILY_24)) return "residential_evening";
-  return "custom";
-}
 
 export default function HybridLoadPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
@@ -75,6 +38,7 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
   const [loading, setLoading] = useState(false);
   const [slow, setSlow] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
+  const previewAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (!loading) { setSlow(false); return; }
@@ -83,13 +47,80 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
   }, [loading]);
 
   const loadPreview = project?.loadPreview ?? null;
+  const weekendFactor = project?.load_profile.weekend_factor ?? 1.0;
 
   const dailyOption = useMemo<EChartsOption>(() => {
     if (!loadPreview) return {};
+    const hasWeekendSplit =
+      Math.abs(weekendFactor - 1.0) > 1e-4 &&
+      loadPreview.daily_average_24h.some((d) => typeof d.weekend_avg_kw === "number");
+    const wbpBg = theme === "dark" ? "rgba(251, 191, 36, 0.12)" : "rgba(180, 83, 9, 0.08)";
+    const wbpLabelColor = theme === "dark" ? "#FBBF24" : "#92400E";
+
+    const series: Array<Record<string, unknown>> = [
+      {
+        name: "Maksimum (kW)",
+        type: "line",
+        symbol: "none",
+        lineStyle: { type: "dashed", width: 1.5 },
+        color: colors.muted,
+        data: loadPreview.daily_average_24h.map((d) => d.max_kw),
+      },
+      {
+        name: "Rata-rata (kW)",
+        type: "line",
+        areaStyle: { opacity: 0.18 },
+        color: colors.pv,
+        lineStyle: { width: 2.5 },
+        data: loadPreview.daily_average_24h.map((d) => d.avg_kw),
+        markArea: {
+          silent: true,
+          itemStyle: { color: wbpBg },
+          label: {
+            show: true,
+            position: "insideTop",
+            color: wbpLabelColor,
+            fontSize: 11,
+            formatter: "WBP 18:00-22:00",
+          },
+          data: [[{ xAxis: "18:00" }, { xAxis: "22:00" }]],
+        },
+      },
+      {
+        name: "Minimum (kW)",
+        type: "line",
+        symbol: "none",
+        lineStyle: { type: "dotted", width: 1.5 },
+        color: colors.bess,
+        data: loadPreview.daily_average_24h.map((d) => d.min_kw),
+      },
+    ];
+
+    if (hasWeekendSplit) {
+      series.push(
+        {
+          name: "Hari Kerja (Senin-Jumat)",
+          type: "line",
+          symbol: "none",
+          lineStyle: { width: 2 },
+          color: colors.grid,
+          data: loadPreview.daily_average_24h.map((d) => d.weekday_avg_kw ?? d.avg_kw),
+        },
+        {
+          name: "Akhir Pekan (Sabtu-Minggu)",
+          type: "line",
+          symbol: "none",
+          lineStyle: { type: "dashed", width: 2 },
+          color: colors.biomass,
+          data: loadPreview.daily_average_24h.map((d) => d.weekend_avg_kw ?? d.avg_kw),
+        },
+      );
+    }
+
     return {
       tooltip: { trigger: "axis" },
       legend: { top: 0, textStyle: { color: colors.text } },
-      grid: { left: 48, right: 20, top: 40, bottom: 28 },
+      grid: { left: 54, right: 20, top: 44, bottom: 28 },
       xAxis: {
         type: "category",
         data: loadPreview.daily_average_24h.map((d) => `${String(d.hour).padStart(2, "0")}:00`),
@@ -97,18 +128,15 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
       },
       yAxis: {
         type: "value",
+        min: 0,
         name: "kW",
         nameTextStyle: { color: colors.muted },
         axisLabel: { color: colors.muted },
         splitLine: { lineStyle: { color: colors.border } },
       },
-      series: [
-        { name: "Maksimum (kW)", type: "line", symbol: "none", lineStyle: { type: "dashed", width: 1.5 }, color: colors.muted, data: loadPreview.daily_average_24h.map((d) => d.max_kw) },
-        { name: "Rata-rata (kW)", type: "line", areaStyle: { opacity: 0.2 }, color: colors.pv, lineStyle: { width: 2.5 }, data: loadPreview.daily_average_24h.map((d) => d.avg_kw) },
-        { name: "Minimum (kW)", type: "line", symbol: "none", lineStyle: { type: "dotted", width: 1.5 }, color: colors.bess, data: loadPreview.daily_average_24h.map((d) => d.min_kw) },
-      ],
+      series: series as EChartsOption["series"],
     };
-  }, [loadPreview, colors]);
+  }, [loadPreview, colors, theme, weekendFactor]);
 
   const heatmapOption = useMemo<EChartsOption>(() => {
     if (!loadPreview) return {};
@@ -130,7 +158,7 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
           return `Hari ${item.value[0] + 1}, ${String(item.value[1]).padStart(2, "0")}:00<br/><b>${formatNumber(item.value[2], lang, 1)} kW</b>`;
         },
       },
-      grid: { left: 48, right: 18, top: 18, bottom: 52 },
+      grid: { left: 48, right: 18, top: 18, bottom: 68 },
       xAxis: { type: "category", data: Array.from({ length: 365 }, (_, i) => `${i + 1}`), axisLabel: { color: colors.muted, interval: 29 } },
       yAxis: { type: "category", data: Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, "0")}:00`), axisLabel: { color: colors.muted, interval: 3 } },
       visualMap: {
@@ -149,9 +177,22 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
 
   if (!ready) return <div className="state"><p>Memuat proyek&hellip;</p></div>;
   if (!project) return <MissingProjectState />;
+  const currentProject: HybridProjectConfig = project;
 
-  const lp = project.load_profile;
-  const activePresetId = detectLoadShapePreset(lp.daily_profile, lp.monthly_factors);
+  const lp = currentProject.load_profile;
+  const scalingMode: LoadScalingMode = lp.scaling_mode === "monthly_kwh" ? "monthly_kwh" : "peak_kw";
+  const activePresetId = detectLoadShapePreset(lp.daily_profile, lp.preset_id, lp.weekend_factor);
+  const activeSeasonalId = detectTropicalSeasonalPreset(lp.monthly_factors);
+  const activeIndonesiaPreset =
+    activePresetId in INDONESIA_LOAD_PRESETS
+      ? INDONESIA_LOAD_PRESETS[activePresetId as IndonesiaLoadPresetId]
+      : null;
+  const baseRatioPct = activeIndonesiaPreset
+    ? Math.round(activeIndonesiaPreset.default_base_ratio * 100)
+    : lp.peak_load_kw > 0
+      ? Math.round((lp.base_load_kw / lp.peak_load_kw) * 100)
+      : 0;
+
   const editableDaily =
     Array.isArray(lp.daily_profile) && lp.daily_profile.length === 24
       ? lp.daily_profile
@@ -161,66 +202,124 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
       ? lp.monthly_factors
       : DEFAULT_MONTHLY_12;
 
+  async function runPreview(targetCfg: HybridProjectConfig, notifyOnSuccess: boolean) {
+    previewAbortRef.current?.abort();
+    const controller = new AbortController();
+    previewAbortRef.current = controller;
+    setLoading(true);
+    setErrorMsg("");
+    try {
+      const res = await previewHybridLoad(targetCfg, controller.signal);
+      updateProject((p) => ({
+        ...p,
+        load_profile:
+          targetCfg.load_profile.scaling_mode === "monthly_kwh"
+            ? {
+                ...p.load_profile,
+                base_load_kw: Math.round(res.summary.min_load_kw),
+                peak_load_kw: Math.round(res.summary.peak_load_kw),
+              }
+            : p.load_profile,
+        loadPreview: res,
+      }));
+      if (notifyOnSuccess) {
+        pushToast(
+          tr(
+            lang,
+            "Load profile validated by the calculation engine.",
+            "Mantap! Profil beban sudah lolos validasi mesin.",
+            "電力負荷プロファイルが計算エンジンで検証されました。",
+          ),
+          "success",
+        );
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (err instanceof ApiError) {
+        setErrorMsg([...err.problems.general, ...Object.values(err.problems.fields)].join(" "));
+      } else {
+        setErrorMsg(
+          err instanceof Error
+            ? err.message
+            : tr(lang, "Failed to validate load profile.", "Gagal memvalidasi profil beban.", "負荷プロファイルの検証に失敗しました。"),
+        );
+      }
+    } finally {
+      if (previewAbortRef.current === controller) {
+        setLoading(false);
+      }
+    }
+  }
+
   function handleSelectShapePreset(preset: LoadShapePresetId) {
+    let nextLoadProfile = { ...lp };
     if (preset === "engine_default") {
-      updateProject((p) => ({
-        ...p,
-        load_profile: { ...p.load_profile, daily_profile: null, monthly_factors: null },
-        loadPreview: null,
-      }));
-      return;
-    }
-    if (preset === "industrial_24h") {
-      updateProject((p) => ({
-        ...p,
-        load_profile: {
-          ...p.load_profile,
-          daily_profile: [...INDUSTRIAL_24H_DAILY_24],
-          monthly_factors: [...DEFAULT_MONTHLY_12],
-        },
-        loadPreview: null,
-      }));
-      return;
-    }
-    if (preset === "commercial_day") {
-      updateProject((p) => ({
-        ...p,
-        load_profile: {
-          ...p.load_profile,
-          daily_profile: [...COMMERCIAL_DAY_DAILY_24],
-          monthly_factors: [...DEFAULT_MONTHLY_12],
-        },
-        loadPreview: null,
-      }));
-      return;
-    }
-    if (preset === "residential_evening") {
-      updateProject((p) => ({
-        ...p,
-        load_profile: {
-          ...p.load_profile,
-          daily_profile: [...RESIDENTIAL_EVENING_DAILY_24],
-          monthly_factors: [...DEFAULT_MONTHLY_12],
-        },
-        loadPreview: null,
-      }));
-      return;
-    }
-    updateProject((p) => ({
-      ...p,
-      load_profile: {
-        ...p.load_profile,
+      nextLoadProfile = {
+        ...nextLoadProfile,
+        preset_id: "engine_default",
+        daily_profile: null,
+        weekend_factor: 1.0,
+      };
+    } else if (preset in INDONESIA_LOAD_PRESETS) {
+      const p = INDONESIA_LOAD_PRESETS[preset as IndonesiaLoadPresetId];
+      nextLoadProfile = {
+        ...nextLoadProfile,
+        preset_id: p.id,
+        daily_profile: [...p.daily_profile],
+        weekend_factor: p.weekend_factor,
+        base_load_kw: computeAutoBaseLoadKw(lp.peak_load_kw, p),
+      };
+    } else {
+      nextLoadProfile = {
+        ...nextLoadProfile,
+        preset_id: "custom",
         daily_profile:
-          Array.isArray(p.load_profile.daily_profile) && p.load_profile.daily_profile.length === 24
-            ? [...p.load_profile.daily_profile]
+          Array.isArray(lp.daily_profile) && lp.daily_profile.length === 24
+            ? [...lp.daily_profile]
             : [...ENGINE_DEFAULT_DAILY_24],
         monthly_factors:
-          Array.isArray(p.load_profile.monthly_factors) && p.load_profile.monthly_factors.length === 12
-            ? [...p.load_profile.monthly_factors]
+          Array.isArray(lp.monthly_factors) && lp.monthly_factors.length === 12
+            ? [...lp.monthly_factors]
             : [...DEFAULT_MONTHLY_12],
+      };
+    }
+    const nextProject: HybridProjectConfig = {
+      ...currentProject,
+      load_profile: nextLoadProfile,
+    };
+    updateProject(() => nextProject);
+    void runPreview(nextProject, false);
+  }
+
+  function handleSelectSeasonalPreset(seasonalId: TropicalSeasonalPresetId) {
+    const nextMonthly =
+      seasonalId === "custom"
+        ? Array.isArray(lp.monthly_factors) && lp.monthly_factors.length === 12
+          ? [...lp.monthly_factors]
+          : [...DEFAULT_MONTHLY_12]
+        : [...TROPICAL_SEASONAL_PRESETS[seasonalId].monthly_factors];
+    const nextProject: HybridProjectConfig = {
+      ...currentProject,
+      load_profile: {
+        ...lp,
+        monthly_factors: nextMonthly,
       },
-      loadPreview: null,
-    }));
+    };
+    updateProject(() => nextProject);
+    void runPreview(nextProject, false);
+  }
+
+  function handleScalingModeChange(nextMode: LoadScalingMode) {
+    const nextProject: HybridProjectConfig = {
+      ...currentProject,
+      load_profile: {
+        ...lp,
+        scaling_mode: nextMode,
+        target_monthly_kwh: lp.target_monthly_kwh ?? 150000,
+      },
+    };
+    updateProject(() => nextProject);
+    void runPreview(nextProject, false);
   }
 
   function handleUpdateHourlyWeight(hourIdx: number, val: number) {
@@ -239,6 +338,7 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
         ...p,
         load_profile: {
           ...p.load_profile,
+          preset_id: "custom",
           daily_profile: nextDaily,
           monthly_factors: nextMonthly,
         },
@@ -273,33 +373,7 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
 
   async function handlePreview() {
     if (!project) return;
-    setLoading(true);
-    setErrorMsg("");
-    try {
-      const res = await previewHybridLoad(project);
-      updateProject((p) => ({ ...p, loadPreview: res }));
-      pushToast(
-        tr(
-          lang,
-          "Load profile validated by the calculation engine.",
-          "Mantap! Profil beban sudah lolos validasi mesin.",
-          "電力負荷プロファイルが計算エンジンで検証されました。",
-        ),
-        "success",
-      );
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setErrorMsg([...err.problems.general, ...Object.values(err.problems.fields)].join(" "));
-      } else {
-        setErrorMsg(
-          err instanceof Error
-            ? err.message
-            : tr(lang, "Failed to validate load profile.", "Gagal memvalidasi profil beban.", "負荷プロファイルの検証に失敗しました。"),
-        );
-      }
-    } finally {
-      setLoading(false);
-    }
+    await runPreview(project, true);
   }
 
   async function handleCsvUpload(file: File | undefined) {
@@ -366,69 +440,171 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
 
           {lp.mode === "synthetic" ? (
             <>
-              <RangeNumberField
-                id="load-base"
-                label="Beban Dasar (Base Load)"
-                unit="kW"
-                min={0}
-                step={5}
-                value={lp.base_load_kw}
-                onChange={(v) => updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, base_load_kw: v } }))}
-              />
-              <RangeNumberField
-                id="load-peak"
-                label="Beban Puncak (Peak Load)"
-                unit="kW"
-                min={1}
-                step={10}
-                value={lp.peak_load_kw}
-                onChange={(v) => updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, peak_load_kw: v } }))}
-              />
-              <div className="grid-2">
-                <div className="fld">
-                  <label htmlFor="load-noise">Derau Acak (Fraksi 0..0,99)</label>
-                  <input
-                    id="load-noise"
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    max={0.99}
-                    value={lp.noise_fraction}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (Number.isFinite(v)) updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, noise_fraction: v } }));
-                    }}
-                  />
-                </div>
-                <div className="fld">
-                  <label htmlFor="load-seed">Seed Deterministik</label>
-                  <input
-                    id="load-seed"
-                    type="number"
-                    step={1}
-                    value={lp.seed}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (Number.isFinite(v)) updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, seed: Math.trunc(v) } }));
-                    }}
-                  />
-                </div>
-              </div>
-
               <div className="fld">
-                <label htmlFor="load-shape-preset">Preset Pola Harian [REAL DATA]</label>
+                <label htmlFor="load-shape-preset">Preset Pola Harian (Standar Kelistrikan Indonesia)</label>
                 <select
                   id="load-shape-preset"
                   value={activePresetId}
                   onChange={(e) => handleSelectShapePreset(e.target.value as LoadShapePresetId)}
                 >
-                  <option value="engine_default">Bawaan Mesin (Standar Industri)</option>
-                  <option value="industrial_24h">Industri 24 Jam / 3 Shift [REAL DATA]</option>
-                  <option value="commercial_day">Komersial &amp; Perkantoran Siang (08:00 - 17:00) [REAL DATA]</option>
-                  <option value="residential_evening">Perumahan / Puncak Malam (18:00 - 22:00) [REAL DATA]</option>
+                  {INDONESIA_LOAD_PRESET_LIST.map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.label}
+                    </option>
+                  ))}
+                  <option value="engine_default">Bawaan Mesin (Umum)</option>
                   <option value="custom">Kustom (Edit 24 Jam &amp; 12 Bulan)</option>
                 </select>
+                {activeIndonesiaPreset && (
+                  <p className="note" style={{ marginTop: "0.35rem" }}>
+                    {activeIndonesiaPreset.shortNote}
+                  </p>
+                )}
               </div>
+
+              <div className="fld" style={{ marginTop: "0.875rem" }}>
+                <span className="lbl" style={{ display: "block", marginBottom: "0.375rem", fontSize: "0.875rem", fontWeight: 500 }}>
+                  Metode Input Skala Beban
+                </span>
+                <div className="seg-group" role="group" aria-label="Metode input skala beban">
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    aria-pressed={scalingMode === "peak_kw"}
+                    onClick={() => handleScalingModeChange("peak_kw")}
+                  >
+                    Berdasarkan Daya Puncak (kW)
+                  </button>
+                  <button
+                    type="button"
+                    className="seg-btn"
+                    aria-pressed={scalingMode === "monthly_kwh"}
+                    onClick={() => handleScalingModeChange("monthly_kwh")}
+                  >
+                    Berdasarkan Tagihan Bulanan (kWh/bulan)
+                  </button>
+                </div>
+              </div>
+
+              {scalingMode === "peak_kw" ? (
+                <>
+                  <RangeNumberField
+                    id="load-peak"
+                    label="Beban Puncak (Peak Load)"
+                    unit="kW"
+                    min={1}
+                    step={10}
+                    value={lp.peak_load_kw}
+                    onChange={(v) => updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, peak_load_kw: v } }))}
+                  />
+                  <RangeNumberField
+                    id="load-base"
+                    label="Beban Dasar (Base Load)"
+                    unit="kW"
+                    min={0}
+                    step={5}
+                    value={lp.base_load_kw}
+                    onChange={(v) => updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, base_load_kw: v } }))}
+                  />
+                  <p className="note" style={{ marginTop: "-0.25rem", marginBottom: "0.5rem" }}>
+                    Otomatis {baseRatioPct}% dari puncak sesuai preset (dapat diubah manual)
+                  </p>
+                </>
+              ) : (
+                <div className="fld">
+                  <label htmlFor="load-monthly-kwh">Konsumsi Bulanan dari Tagihan PLN (kWh/bulan)</label>
+                  <input
+                    id="load-monthly-kwh"
+                    type="number"
+                    min={100}
+                    step={10000}
+                    className="tabular-nums"
+                    value={lp.target_monthly_kwh ?? 150000}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v > 0) {
+                        updateProject((p) => ({
+                          ...p,
+                          load_profile: { ...p.load_profile, target_monthly_kwh: v },
+                        }));
+                      }
+                    }}
+                  />
+                  <p className="note" style={{ marginTop: "0.35rem" }}>
+                    Mesin otomatis menskalakan kurva 8.760 jam sehingga rata-rata konsumsi bulanan tepat sesuai tagihan dan menghitung daya puncak serta beban dasar hasilnya.
+                  </p>
+                </div>
+              )}
+
+              <div className="fld">
+                <label htmlFor="load-seasonal-preset">Pola Musiman Tropis</label>
+                <select
+                  id="load-seasonal-preset"
+                  value={activeSeasonalId}
+                  onChange={(e) => handleSelectSeasonalPreset(e.target.value as TropicalSeasonalPresetId)}
+                >
+                  {Object.values(TROPICAL_SEASONAL_PRESETS).map((sPreset) => (
+                    <option key={sPreset.id} value={sPreset.id}>
+                      {sPreset.label}
+                    </option>
+                  ))}
+                  <option value="custom">Kustom 12 Bulan</option>
+                </select>
+              </div>
+
+              <details className="more">
+                <summary>Variasi Acak &amp; Pengaturan Lanjutan</summary>
+                <p className="note" style={{ marginTop: "0.375rem" }}>
+                  Atur variasi acak harian agar kurva tidak kaku, seed pengacak agar hasil tetap dapat diulang, dan faktor penurunan beban di akhir pekan (Sabtu-Minggu).
+                </p>
+                <div className="grid-2" style={{ marginTop: "0.5rem" }}>
+                  <div className="fld">
+                    <label htmlFor="load-noise">Derau Acak (Fraksi 0..0,99)</label>
+                    <input
+                      id="load-noise"
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      max={0.99}
+                      value={lp.noise_fraction}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, noise_fraction: v } }));
+                      }}
+                    />
+                  </div>
+                  <div className="fld">
+                    <label htmlFor="load-seed">Seed Deterministik</label>
+                    <input
+                      id="load-seed"
+                      type="number"
+                      step={1}
+                      value={lp.seed}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (Number.isFinite(v)) updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, seed: Math.trunc(v) } }));
+                      }}
+                    />
+                  </div>
+                </div>
+                <div className="fld">
+                  <label htmlFor="load-weekend-factor">Faktor Akhir Pekan Sabtu-Minggu (0,00..1,50)</label>
+                  <input
+                    id="load-weekend-factor"
+                    type="number"
+                    step="0.05"
+                    min={0}
+                    max={1.5}
+                    value={lp.weekend_factor ?? 1.0}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v >= 0) {
+                        updateProject((p) => ({ ...p, load_profile: { ...p.load_profile, weekend_factor: v } }));
+                      }
+                    }}
+                  />
+                </div>
+              </details>
 
               <details className="more">
                 <summary>Editor Pola Harian (24 Jam) &amp; Faktor Musiman (12 Bulan)</summary>
@@ -567,19 +743,30 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
               <div className="kpis">
                 <div className="kpi">
                   <span>Total Energi Beban</span>
-                  <b className="accent">{formatNumber(loadPreview.summary.total_load_kwh / 1000, lang, 1)} MWh/thn</b>
-                  <span>{loadPreview.summary.steps_count} langkah</span>
+                  <b className="accent tabular-nums">{formatNumber(loadPreview.summary.total_load_kwh / 1000, lang, 1)} MWh/thn</b>
+                  <span className="tabular-nums">{loadPreview.summary.steps_count} langkah</span>
                 </div>
                 <div className="kpi">
                   <span>Beban Puncak</span>
-                  <b>{formatNumber(loadPreview.summary.peak_load_kw, lang, 1)} kW</b>
-                  <span>Min: {formatNumber(loadPreview.summary.min_load_kw, lang, 1)} kW</span>
+                  <b className="tabular-nums">{formatNumber(loadPreview.summary.peak_load_kw, lang, 1)} kW</b>
+                  <span className="tabular-nums">Min: {formatNumber(loadPreview.summary.min_load_kw, lang, 1)} kW</span>
                 </div>
                 <div className="kpi">
                   <span>Rata-rata &amp; Load Factor</span>
-                  <b>{formatNumber(loadPreview.summary.average_load_kw, lang, 1)} kW</b>
-                  <span>Load factor: {formatPercent(loadPreview.summary.load_factor, lang, 1)}</span>
+                  <b className="tabular-nums">{formatNumber(loadPreview.summary.average_load_kw, lang, 1)} kW</b>
+                  <span className="tabular-nums">Load factor: {formatPercent(loadPreview.summary.load_factor, lang, 1)}</span>
                 </div>
+                {typeof loadPreview.summary.wbp_share_pct === "number" && (
+                  <div className="kpi">
+                    <span>Rasio WBP (18:00-22:00) vs LWBP</span>
+                    <b className="tabular-nums">
+                      {formatNumber(loadPreview.summary.wbp_share_pct, lang, 1)}% / {formatNumber(loadPreview.summary.lwbp_share_pct ?? 100 - loadPreview.summary.wbp_share_pct, lang, 1)}%
+                    </b>
+                    <span className="tabular-nums">
+                      WBP: {formatNumber((loadPreview.summary.wbp_energy_kwh ?? 0) / 1000, lang, 1)} MWh | LWBP: {formatNumber((loadPreview.summary.lwbp_energy_kwh ?? 0) / 1000, lang, 1)} MWh
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="sec chart-card">

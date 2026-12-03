@@ -403,6 +403,10 @@ export interface HybridProjectConfig {
     noise_fraction: number;
     daily_profile: number[] | null;
     monthly_factors: number[] | null;
+    preset_id?: string | null;
+    weekend_factor?: number;
+    scaling_mode?: "peak_kw" | "monthly_kwh";
+    target_monthly_kwh?: number;
     csv_text: string;
     csv_filename: string;
   };
@@ -603,12 +607,18 @@ export interface HybridLoadPreviewResponse {
     min_load_kw: number;
     average_load_kw: number;
     load_factor: number;
+    wbp_energy_kwh?: number;
+    wbp_share_pct?: number;
+    lwbp_energy_kwh?: number;
+    lwbp_share_pct?: number;
   };
   daily_average_24h: Array<{
     hour: number;
     avg_kw: number;
     min_kw: number;
     max_kw: number;
+    weekday_avg_kw?: number;
+    weekend_avg_kw?: number;
   }>;
   monthly: Array<{
     month: number;
