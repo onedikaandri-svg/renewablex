@@ -1,12 +1,14 @@
 import { API_URL, ApiError, NetworkError, parseProblems } from "@/lib/api";
 import type { LangCode } from "@/lib/preferences";
 import type {
+  AuditFilterMode,
   BoqParseResponse,
   CapexPreviewResponse,
   ElectricalAutoSizeResponse,
   ElectricalNetworkConfig,
   ElectricalPresetsResponse,
   ElectricalValidateResponse,
+  HybridAuditHourlyResponse,
   HybridEmsRuleSet,
   HybridEmsValidationResponse,
   HybridJobStatusResponse,
@@ -771,6 +773,67 @@ export async function downloadHybridExcelReport(
   const disposition = res.headers.get("content-disposition") ?? "";
   const match = /filename="?([^";]+)"?/i.exec(disposition);
   const filename = match?.[1] ?? "laporan-hybrid.xlsx";
+  const blob = await res.blob();
+  return { blob, filename };
+}
+
+export async function fetchHybridAuditHourly(
+  cfg: HybridProjectConfig,
+  options: {
+    day_of_year?: number | null;
+    month?: number | null;
+    filter_mode?: AuditFilterMode;
+    offset?: number;
+    limit?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<HybridAuditHourlyResponse> {
+  const base = buildCompactBaseRequest(cfg);
+  return postJson<HybridAuditHourlyResponse>(
+    "/v1/hybrid/audit/hourly",
+    {
+      ...base,
+      day_of_year: options.day_of_year ?? null,
+      month: options.month ?? null,
+      filter_mode: options.filter_mode ?? "all",
+      offset: options.offset ?? 0,
+      limit: options.limit ?? 100,
+    },
+    signal,
+  );
+}
+
+export async function downloadHybridAuditExport(
+  cfg: HybridProjectConfig,
+  format: "xlsx" | "csv",
+  signal?: AbortSignal,
+): Promise<{ blob: Blob; filename: string }> {
+  const body = buildCompactBaseRequest(cfg);
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/v1/hybrid/audit/export?format=${encodeURIComponent(format)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new NetworkError(`Tidak bisa terhubung ke mesin hitung di ${API_URL}.`);
+  }
+
+  if (res.status === 422 || res.status === 413 || res.status === 404) {
+    const data = await res.json();
+    throw new ApiError(parseProblems(data.detail));
+  }
+  if (!res.ok) {
+    throw new NetworkError(`Gagal membuat Audit Pack (${format.toUpperCase()}) di mesin hitung (HTTP ${res.status}).`);
+  }
+
+  const disposition = res.headers.get("content-disposition") ?? "";
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  const fallback = format === "csv" ? "audit-8760.csv" : "audit-pack.xlsx";
+  const filename = match?.[1] ?? fallback;
   const blob = await res.blob();
   return { blob, filename };
 }
