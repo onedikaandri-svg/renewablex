@@ -230,6 +230,8 @@ export function buildSampleProject(id = makeId()): HybridProjectConfig {
       currency_code: null,
       fx_idr_per_usd: 17500.0,
       fx_jpy_per_usd: 155.0,
+      fx_jpy_to_idr: 107.58,
+      capex_input_mode: "unit_rate",
       construction_years: 0,
       operation_years: null,
       year_1_ramp_up_fraction: 1.0,

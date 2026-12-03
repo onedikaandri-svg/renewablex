@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { disclaimerId, fixed, fmt, formatNumber, localeFor, money, slowEngineNoteFor } from "./format";
+import { disclaimerId, fixed, fmt, formatCompactCurrency, formatNumber, localeFor, money, slowEngineNoteFor } from "./format";
 import { tr } from "./preferences";
 
 describe("format", () => {
@@ -34,5 +34,11 @@ describe("format", () => {
     expect(slowEngineNoteFor("en")).toContain("50 seconds");
     expect(slowEngineNoteFor("id")).toContain("bangun dari mode tidur");
     expect(slowEngineNoteFor("ja")).toContain("50秒");
+  });
+  it("formatCompactCurrency tidak ambigu antara Miliar (ID) dan B (EN)", () => {
+    expect(formatCompactCurrency(402_500_000_000, "IDR", "id")).toBe("Rp 402,5 Miliar");
+    expect(formatCompactCurrency(402_500_000_000, "IDR", "en")).toBe("IDR 402.5B");
+    expect(formatCompactCurrency(15_000_000, "IDR", "id")).toBe("Rp 15 Juta");
+    expect(formatCompactCurrency(15_000_000, "IDR", "en")).toBe("IDR 15M");
   });
 });
