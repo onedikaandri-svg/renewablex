@@ -26,5 +26,5 @@ Before executing any task, evaluate its complexity and recommend or confirm the 
 - Recommend starting a fresh chat thread whenever switching to an unrelated feature or after completing a major milestone to prevent context bloat.
 
 ## 5. Compatibility with Project Rules
-- Mandatory rules in `AGENTS.md` (running tests before claiming completion, never pushing directly to `main`, separate PRs for API/database contracts and new dependencies, and no em dash or en dash) always apply across all complexity levels.
+- Mandatory rules in `AGENTS.md` (running tests before claiming completion, never pushing directly to `main`, separate PRs for new dependencies and for API/database contracts unless explicitly specified in the Task Brief, and no em dash or en dash) always apply across all complexity levels.
 - Model switching is performed manually by the project owner via the model selector; the agent advises or warns at the start of a response whenever a mismatch is detected.

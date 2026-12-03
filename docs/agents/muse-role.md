@@ -35,7 +35,7 @@ Periksa hanya berkas yang berubah di diff, bukan seluruh repo.
 **Engine**
 - Perubahan perilaku disertai tes baru. Tes lama tidak dilemahkan.
 - Perubahan rumus merujuk `docs/calculation-methodology.md` atau dokumen kontrak tahapnya.
-- Neraca energi per jam tetap diuji (bagian 7.6 `AGENTS.md`).
+- Neraca energi per jam tetap diuji (bagian neraca daya di `docs/PRODUCT_SPEC.md`).
 - Tidak ada angka `8760` yang ditanam langsung. Langkah waktu diturunkan dari konfigurasi.
 - Komentar yang merujuk sumber rumus, metodologi, atau satuan tidak dihapus.
 - Keputusan di bagian "Decisions already made" pada `docs/handover/README.md` tidak dibalik.
@@ -50,7 +50,7 @@ Periksa hanya berkas yang berubah di diff, bukan seluruh repo.
 **Umum**
 - Tidak ada em dash atau en dash di kode, komentar, maupun dokumen.
 - Tidak ada dependensi baru tanpa PR terpisah.
-- Struktur JSON API tidak berubah tanpa dokumen kontrak yang disetujui.
+- Struktur JSON API tidak berubah tanpa dokumen kontrak yang disetujui atau tertulis eksplisit di Task Brief.
 - Angka atau asumsi baru tercatat di `docs/assumptions.md` atau berlabel `[REAL DATA]`.
 - Perubahan yang menggeser hasil golden dijelaskan di deskripsi PR.
 
@@ -71,6 +71,6 @@ Jangan menyatakan tes lulus tanpa benar-benar menjalankannya. Bila tidak bisa me
 
 1. Buat cabang baru dari `main` dengan awalan `muse/`, misalnya `muse/perbaiki-typo-user-guide`.
 2. Kerjakan satu tugas per cabang.
-3. Jalankan tes sesuai bagian 5 `AGENTS.md` untuk area yang disentuh.
+3. Jalankan tes sesuai Protokol Eksekusi Brief di `AGENTS.md` untuk area yang disentuh.
 4. Ajukan PR. Jangan push ke `main`.
 5. Di deskripsi PR, tulis "Dikerjakan oleh Muse Code" dan langkah bernomor untuk mengecek hasilnya.
