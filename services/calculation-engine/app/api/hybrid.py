@@ -478,32 +478,63 @@ def _build_simulation_response(
 
 
 def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, Any, Any, WeatherDataset, LoadProfile]:
-    if not req.components.pv.enabled:
-        raise EngineError("invalid_pv_config", "Komponen PV harus diaktifkan pada simulasi hybrid.")
-
     time_config = TimeConfig(
         step_minutes=req.simulation.step_minutes,
         timezone=req.project.timezone,
         leap_day_policy=req.simulation.leap_day_policy,
     )
 
-    pv_raw = req.components.pv.model_dump(exclude_none=True)
+    pv_input = req.components.pv
+    pv_active = pv_input is not None and pv_input.enabled and pv_input.capacity_kwp > 0.0
+    if pv_active and pv_input is not None:
+        pv_raw = pv_input.model_dump(exclude_none=True)
+    else:
+        pv_raw = {
+            "model": pv_input.model if pv_input is not None else "pvwatts_v1",
+            "capacity_kwp": 0.0,
+            "inverter_ac_kw": 0.0,
+        }
     pv_config = _parse_pv_config(pv_raw)
 
     bess_raw = req.components.bess.model_dump(exclude_none=True) if req.components.bess is not None else None
+    if bess_raw is not None and (
+        not bess_raw.get("enabled", False) or float(bess_raw.get("nominal_capacity_kwh", 0.0)) == 0.0
+    ):
+        bess_raw = None
     bess_config = _parse_bess_config(bess_raw)
     if bess_config is not None:
         BESSComponent(bess_config).validate()
 
     bio_raw = req.components.biomass.model_dump(exclude_none=True) if req.components.biomass is not None else None
+    if bio_raw is not None and (
+        not bio_raw.get("enabled", False)
+        or (bio_raw.get("rated_capacity_kw") is not None and float(bio_raw["rated_capacity_kw"]) == 0.0)
+    ):
+        bio_raw = None
     biomass_config = _parse_biomass_config(bio_raw)
     if biomass_config is not None:
         BiomassComponent(biomass_config).validate()
 
     diesel_raw = req.components.diesel.model_dump(exclude_none=True) if req.components.diesel is not None else None
+    if diesel_raw is not None and (
+        not diesel_raw.get("enabled", False)
+        or (diesel_raw.get("rated_capacity_kw") is not None and float(diesel_raw["rated_capacity_kw"]) == 0.0)
+    ):
+        diesel_raw = None
     diesel_config = _parse_diesel_config(diesel_raw)
     if diesel_config is not None:
         DieselComponent(diesel_config).validate()
+
+    has_active_generator = (
+        pv_active
+        or (biomass_config is not None and biomass_config.rated_capacity_kw > 0.0)
+        or (diesel_config is not None and diesel_config.rated_capacity_kw > 0.0)
+    )
+    if not has_active_generator:
+        raise EngineError(
+            "no_active_component",
+            "Minimal satu komponen pembangkit (PV, Biomass, atau Diesel) harus aktif dengan kapasitas > 0.",
+        )
 
     sim_raw = req.simulation.model_dump(exclude_none=True)
     dispatch_config = _parse_dispatch_config(sim_raw)
@@ -532,6 +563,9 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
     )
 
     fin_raw = req.finance.model_dump(exclude_none=True) if req.finance is not None else None
+    if fin_raw is not None and not pv_active:
+        fin_raw["inverter_replacement_year"] = None
+        fin_raw["inverter_replacement_cost"] = 0.0
     lifetime_cfg = resolve_lifetime_config(sim_raw, fin_raw)
     finance_cfg = resolve_finance_config(fin_raw, currency_code=req.project.currency_code) if fin_raw is not None else None
 
@@ -1240,7 +1274,7 @@ def _run_sweep_job(job_id: str, req: HybridSweepJobRequest, cancel_event: thread
 def create_hybrid_sweep_job(req: HybridSweepJobRequest) -> JSONResponse:
     """Mendaftarkan job sapuan kombinasi gaya HOMER secara asinkron."""
     try:
-        if not req.base_request.components.pv.enabled:
+        if req.base_request.components.pv is None or not req.base_request.components.pv.enabled:
             raise EngineError("invalid_pv_config", "Komponen PV harus diaktifkan pada sapuan hybrid.")
         pv_vals = validate_sweep_axis(req.sweep.pv_capacity_kwp_values, "pv_capacity_kwp_values", allow_zero=False)
         bess_vals = validate_sweep_axis(req.sweep.bess_capacity_kwh_values, "bess_capacity_kwh_values", allow_zero=True)
@@ -1747,5 +1781,16 @@ def preview_capex(req: HybridCapexPreviewRequest) -> dict[str, Any]:
                 "item_count": p.item_count,
             }
             for p in res.package_summaries
+        ],
+        "warnings": [
+            {
+                "code": w.code,
+                "severity": w.severity,
+                "component": w.component,
+                "current_value_idr": w.current_value_idr,
+                "suggested_min_idr": w.suggested_min_idr,
+                "suggested_multiplier": w.suggested_multiplier,
+            }
+            for w in res.warnings
         ],
     }

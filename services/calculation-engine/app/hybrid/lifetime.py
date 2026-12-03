@@ -203,7 +203,7 @@ def _make_year_sim_config(
         deg_factor = (1.0 - pv_deg) ** (year - 1)
         pv_year = replace(
             base_config.pv,
-            capacity_kwp=max(base_config.pv.capacity_kwp * deg_factor, 1e-9),
+            capacity_kwp=max(base_config.pv.capacity_kwp * deg_factor, 1e-9) if base_config.pv.capacity_kwp > 0.0 else 0.0,
         )
 
     biomass_year = base_config.biomass
@@ -213,8 +213,12 @@ def _make_year_sim_config(
     return replace(base_config, pv=pv_year, biomass=biomass_year)
 
 
-def _inverter_event_for_year(lifetime_config: LifetimeConfig, year: int) -> list[LifecycleEvent]:
-    if lifetime_config.inverter_replacement_year == year:
+def _inverter_event_for_year(
+    lifetime_config: LifetimeConfig,
+    year: int,
+    pv_capacity_kwp: float = 1.0,
+) -> list[LifecycleEvent]:
+    if pv_capacity_kwp > 0.0 and lifetime_config.inverter_replacement_year == year:
         return [
             LifecycleEvent(
                 year=year,
@@ -352,7 +356,13 @@ def run_scaled_lifetime_from_year_1(
     yearly_rows: list[YearlyTechnicalResult] = []
     all_events: list[LifecycleEvent] = []
 
-    row1, _ = _extract_yearly_row(year_1_result, 1, 1.0, 0.0, _inverter_event_for_year(lifetime_config, 1))
+    row1, _ = _extract_yearly_row(
+        year_1_result,
+        1,
+        1.0,
+        0.0,
+        _inverter_event_for_year(lifetime_config, 1, config.pv.capacity_kwp),
+    )
     yearly_rows.append(row1)
     all_events.extend(row1.lifecycle_events)
     if progress_callback is not None:
@@ -368,7 +378,7 @@ def run_scaled_lifetime_from_year_1(
         pv_served = y1_pv_to_load * deg_factor
         pv_drop = y1_pv_to_load - pv_served
 
-        extra_events = _inverter_event_for_year(lifetime_config, year)
+        extra_events = _inverter_event_for_year(lifetime_config, year, config.pv.capacity_kwp)
         bess_repl = 0
         if (
             config.bess is not None
@@ -503,7 +513,13 @@ def run_degraded_lifetime_from_year_1(
     yearly_rows: list[YearlyTechnicalResult] = []
     all_events: list[LifecycleEvent] = []
 
-    row1, _ = _extract_yearly_row(year_1_result, 1, 1.0, 0.0, _inverter_event_for_year(lifetime_config, 1))
+    row1, _ = _extract_yearly_row(
+        year_1_result,
+        1,
+        1.0,
+        0.0,
+        _inverter_event_for_year(lifetime_config, 1, config.pv.capacity_kwp),
+    )
     row1 = replace(row1, bess_soh_pct=100.0)
     yearly_rows.append(row1)
     all_events.extend(row1.lifecycle_events)
@@ -531,7 +547,7 @@ def run_degraded_lifetime_from_year_1(
 
     for year in range(2, lifetime_config.project_lifetime_years + 1):
         pv_factor = (1.0 - pv_deg_frac) ** (year - 1)
-        extra_events = _inverter_event_for_year(lifetime_config, year)
+        extra_events = _inverter_event_for_year(lifetime_config, year, config.pv.capacity_kwp)
 
         bess_repl = 0
         if bess_replacement_year is not None and year == bess_replacement_year:
@@ -700,7 +716,7 @@ def run_lifetime_simulation(
         biomass_state = res.final_biomass_state
         diesel_state = res.final_diesel_state
         deg_factor = (1.0 - pv_deg) ** (year - 1)
-        inv_events = _inverter_event_for_year(lc, year)
+        inv_events = _inverter_event_for_year(lc, year, config.pv.capacity_kwp)
         row, prev_efc = _extract_yearly_row(res, year, deg_factor, prev_efc, inv_events)
         yearly_rows.append(row)
         all_events.extend(row.lifecycle_events)
