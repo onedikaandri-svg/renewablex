@@ -25,6 +25,17 @@ IRRStatus = Literal["ok", "no_sign_change", "ambiguous", "not_found"]
 PaybackStatus = Literal["recovered", "not_recovered"]
 ViabilityStatus = Literal["viable", "marginal", "unviable"]
 
+ESDM_GRID_EMISSION_FACTORS_KG_PER_KWH: dict[str, float] = {
+    "jamali": 0.80,
+    "sumatera": 0.77,
+    "kalimantan": 0.95,
+    "sulawesi": 0.68,
+    "nusa_tenggara": 0.84,
+    "maluku_papua": 0.73,
+    "nasional": 0.82,
+    "isolated_pltd": 0.72,
+}
+
 
 def compute_npv(discount_rate: float, cash_flows: list[float] | tuple[float, ...]) -> float:
     """Menghitung Net Present Value (NPV) dari vektor arus kas Tahun 0..N."""
@@ -138,6 +149,22 @@ class FinanceConfig:
     grid_emission_factor_kg_co2e_per_kwh: float = 0.78  # [REAL DATA] dari docs/assumptions.md
     viability_irr_margin: float = 0.02
 
+    # Parameter Proyeksi Degradasi Multi-Tahun & Emisi Grid Regional ESDM (opsional)
+    enable_multi_year_degradation: bool = False
+    pv_degradation_pct_per_year: float = 0.0
+    bess_degradation_pct_per_year: float = 0.0
+    bess_replacement_year: int | None = None
+    bess_replacement_cost_pct: float = 60.0
+    tariff_escalation_pct_per_year: float = 0.0
+    fuel_escalation_pct_per_year: float = 0.0
+    om_escalation_pct_per_year: float = 0.0
+
+    grid_emission_region: str | None = None
+    custom_grid_emission_factor_kg_per_kwh: float | None = None
+    diesel_emission_factor_kg_per_liter: float = 2.68
+    biomass_emission_factor_kg_per_kwh: float = 0.0
+    carbon_price_idr_per_tco2: float = 0.0
+
     # Parameter Project Finance Tahap 9 (opsional, default mode ringkas agar 100% backward-compatible)
     finance_mode: FinanceMode = "simple"
     fx_idr_per_usd: float = 17500.0
@@ -233,9 +260,22 @@ def validate_finance_config(config: FinanceConfig) -> None:
         ("diesel_capex", config.diesel_capex),
         ("biomass_fixed_om_override", config.biomass_fixed_om_override),
         ("diesel_fixed_om_override", config.diesel_fixed_om_override),
+        ("custom_grid_emission_factor_kg_per_kwh", config.custom_grid_emission_factor_kg_per_kwh),
     ):
         if opt_val is not None and (not math.isfinite(opt_val) or opt_val < 0.0):
             raise EngineError("invalid_finance_config", f"{name} tidak boleh negatif.")
+
+    if config.grid_emission_region is not None and config.grid_emission_region not in ESDM_GRID_EMISSION_FACTORS_KG_PER_KWH:
+        raise EngineError(
+            "invalid_finance_config",
+            f"grid_emission_region tidak dikenal: {config.grid_emission_region}.",
+        )
+    if not math.isfinite(config.diesel_emission_factor_kg_per_liter) or config.diesel_emission_factor_kg_per_liter < 0.0:
+        raise EngineError("invalid_finance_config", "diesel_emission_factor_kg_per_liter tidak boleh negatif.")
+    if not math.isfinite(config.biomass_emission_factor_kg_per_kwh) or config.biomass_emission_factor_kg_per_kwh < 0.0:
+        raise EngineError("invalid_finance_config", "biomass_emission_factor_kg_per_kwh tidak boleh negatif.")
+    if not math.isfinite(config.carbon_price_idr_per_tco2) or config.carbon_price_idr_per_tco2 < 0.0:
+        raise EngineError("invalid_finance_config", "carbon_price_idr_per_tco2 tidak boleh negatif.")
 
     for name, frac in (
         ("capital_grant_fraction", config.capital_grant_fraction),
@@ -359,6 +399,7 @@ class YearlyCashFlowRow:
     cumulative_cash_flow: float
     cumulative_discounted_cash_flow: float
     diesel_generation_kwh: float = 0.0
+    co2_avoided_tco2: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -410,6 +451,14 @@ class EmissionsSummary:
     project_emissions_kg_co2e: float
     avoided_emissions_kg_co2e: float
     avoided_emissions_tons_co2e: float
+    grid_emission_region: str = "custom"
+    baseline_emissions_tco2: float = 0.0
+    project_emissions_tco2: float = 0.0
+    annual_co2_avoided_tco2_yr1: float = 0.0
+    lifetime_co2_avoided_tco2: float = 0.0
+    emissions_reduction_pct: float = 0.0
+    equivalent_trees_per_year: float = 0.0
+    carbon_value_idr: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -803,11 +852,33 @@ def run_financial_analysis_from_yearly(
     y1_self_kwh = max(yearly[0].served_load_kwh - yearly[0].grid_import_kwh, 0.0)
     tou_active = fc.tariff_mode == "pln_tou" and tariff_breakdown is not None
 
+    eff_tariff_esc_rate = (
+        fc.tariff_escalation_pct_per_year / 100.0 if fc.enable_multi_year_degradation else fc.tariff_escalation_rate
+    )
+    eff_om_esc_rate = (
+        fc.om_escalation_pct_per_year / 100.0 if fc.enable_multi_year_degradation else fc.om_escalation_rate
+    )
+    eff_fuel_esc_rate = (
+        fc.fuel_escalation_pct_per_year / 100.0 if fc.enable_multi_year_degradation else fc.fuel_escalation_rate
+    )
+
+    if fc.custom_grid_emission_factor_kg_per_kwh is not None:
+        ef_grid = fc.custom_grid_emission_factor_kg_per_kwh
+        resolved_region = fc.grid_emission_region or "custom"
+    elif fc.grid_emission_region is not None:
+        ef_grid = ESDM_GRID_EMISSION_FACTORS_KG_PER_KWH[fc.grid_emission_region]
+        resolved_region = fc.grid_emission_region
+    else:
+        ef_grid = fc.grid_emission_factor_kg_co2e_per_kwh
+        resolved_region = "custom"
+
+    yr1_avoided_tco2 = 0.0
+
     for row in yearly:
         y = row.year
-        tariff_esc = (1.0 + fc.tariff_escalation_rate) ** (y - 1)
-        om_esc = (1.0 + fc.om_escalation_rate) ** (y - 1)
-        fuel_esc = (1.0 + fc.fuel_escalation_rate) ** (y - 1)
+        tariff_esc = (1.0 + eff_tariff_esc_rate) ** (y - 1)
+        om_esc = (1.0 + eff_om_esc_rate) ** (y - 1)
+        fuel_esc = (1.0 + eff_fuel_esc_rate) ** (y - 1)
         repl_esc = (1.0 + fc.replacement_escalation_rate) ** (y - 1)
         disc_factor = 1.0 / ((1.0 + fc.discount_rate) ** y)
 
@@ -909,9 +980,23 @@ def run_financial_analysis_from_yearly(
         undiscounted_repl += repl_cost
         total_salvage_value += salvage_inflow
 
-        ef = fc.grid_emission_factor_kg_co2e_per_kwh
-        baseline_emissions_kg += row.served_load_kwh * ef
-        project_emissions_kg += row.grid_import_kwh * ef + row.biomass_co2e_kg + row.diesel_co2e_kg
+        base_y_kg = row.served_load_kwh * ef_grid
+        diesel_y_kg = (
+            row.diesel_fuel_liters * fc.diesel_emission_factor_kg_per_liter
+            if row.diesel_fuel_liters > 0.0
+            else row.diesel_co2e_kg
+        )
+        bio_y_kg = (
+            row.biomass_generation_kwh * fc.biomass_emission_factor_kg_per_kwh
+            if fc.biomass_emission_factor_kg_per_kwh > 0.0
+            else row.biomass_co2e_kg
+        )
+        proj_y_kg = row.grid_import_kwh * ef_grid + bio_y_kg + diesel_y_kg
+        avoided_y_tco2 = (base_y_kg - proj_y_kg) / 1000.0
+        if y == 1:
+            yr1_avoided_tco2 = avoided_y_tco2
+        baseline_emissions_kg += base_y_kg
+        project_emissions_kg += proj_y_kg
 
         schedule.append(
             YearlyCashFlowRow(
@@ -935,6 +1020,7 @@ def run_financial_analysis_from_yearly(
                 cumulative_cash_flow=cum_cf,
                 cumulative_discounted_cash_flow=cum_dcf,
                 diesel_generation_kwh=row.diesel_generation_kwh,
+                co2_avoided_tco2=avoided_y_tco2,
             )
         )
 
@@ -985,12 +1071,23 @@ def run_financial_analysis_from_yearly(
         viability = "unviable"
 
     avoided_kg = baseline_emissions_kg - project_emissions_kg
+    avoided_tco2 = avoided_kg / 1000.0
+    red_pct = (avoided_kg / baseline_emissions_kg * 100.0) if baseline_emissions_kg > 0.0 else 0.0
+    trees_yr = round((yr1_avoided_tco2 * 1000.0) / 21.0, 1)
     emissions = EmissionsSummary(
-        grid_emission_factor_kg_co2e_per_kwh=fc.grid_emission_factor_kg_co2e_per_kwh,
+        grid_emission_factor_kg_co2e_per_kwh=ef_grid,
         baseline_grid_emissions_kg_co2e=baseline_emissions_kg,
         project_emissions_kg_co2e=project_emissions_kg,
         avoided_emissions_kg_co2e=avoided_kg,
-        avoided_emissions_tons_co2e=avoided_kg / 1000.0,
+        avoided_emissions_tons_co2e=avoided_tco2,
+        grid_emission_region=resolved_region,
+        baseline_emissions_tco2=baseline_emissions_kg / 1000.0,
+        project_emissions_tco2=project_emissions_kg / 1000.0,
+        annual_co2_avoided_tco2_yr1=yr1_avoided_tco2,
+        lifetime_co2_avoided_tco2=avoided_tco2,
+        emissions_reduction_pct=red_pct,
+        equivalent_trees_per_year=trees_yr,
+        carbon_value_idr=avoided_tco2 * fc.carbon_price_idr_per_tco2,
     )
 
     summary = FinanceSummary(

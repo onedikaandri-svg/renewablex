@@ -2078,23 +2078,84 @@ export default function ComponentInspector({
                 />
                 <span>Izinkan impor listrik dari jaringan PLN/Grid</span>
               </label>
-              <label className="check-row">
-                <input
-                  type="checkbox"
-                  checked={project.simulation.dispatch_params.allow_grid_export}
-                  disabled={!isConnected}
-                  onChange={(e) =>
-                    update((p) => ({
-                      ...p,
-                      simulation: {
-                        ...p.simulation,
-                        dispatch_params: { ...p.simulation.dispatch_params, allow_grid_export: e.target.checked },
-                      },
-                    }))
-                  }
-                />
-                <span>Izinkan ekspor surplus listrik ke jaringan PLN/Grid</span>
-              </label>
+              <div style={{ marginTop: "0.75rem" }}>
+                <span className="field-label" style={{ display: "block", marginBottom: "0.4rem" }}>
+                  Kebijakan Ekspor Grid (Permen ESDM 2/2024)
+                </span>
+                <div className="seg-group" role="group" aria-label="Kebijakan Ekspor Grid" style={{ display: "flex", flexWrap: "wrap", gap: "0.35rem" }}>
+                  {(
+                    [
+                      { id: "zero_export", label: "Zero-Export (Anti-Ekspor)" },
+                      { id: "zero_credit_export", label: "Ekspor Tanpa Kredit (Rp 0)" },
+                      { id: "allow_export", label: "Ekspor Berbayar" },
+                    ] as const
+                  ).map((opt) => {
+                    const activePolicy =
+                      project.simulation.dispatch_params.export_policy ??
+                      (project.simulation.dispatch_params.allow_grid_export ? "allow_export" : "zero_export");
+                    const active = activePolicy === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`btn btn-sm ${active ? "primary" : "ghost"}`}
+                        aria-pressed={active}
+                        disabled={!isConnected}
+                        onClick={() =>
+                          update((p) => ({
+                            ...p,
+                            simulation: {
+                              ...p.simulation,
+                              dispatch_params: {
+                                ...p.simulation.dispatch_params,
+                                export_policy: opt.id,
+                                allow_grid_export: opt.id !== "zero_export",
+                              },
+                            },
+                          }))
+                        }
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+                {(project.simulation.dispatch_params.export_policy ??
+                  (project.simulation.dispatch_params.allow_grid_export ? "allow_export" : "zero_export")) ===
+                  "zero_export" && (
+                  <div style={{ marginTop: "0.65rem" }}>
+                    <label className="field-label" htmlFor="grid-zero-export-margin-pct">
+                      Margin Impor Minimum (%)
+                    </label>
+                    <input
+                      id="grid-zero-export-margin-pct"
+                      type="number"
+                      min={0}
+                      max={100}
+                      step={0.5}
+                      disabled={!isConnected}
+                      className="input tabular-nums"
+                      value={project.simulation.dispatch_params.zero_export_min_import_pct ?? 0}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        update((p) => ({
+                          ...p,
+                          simulation: {
+                            ...p.simulation,
+                            dispatch_params: {
+                              ...p.simulation.dispatch_params,
+                              zero_export_min_import_pct: Number.isFinite(val) ? Math.max(0, Math.min(100, val)) : 0,
+                            },
+                          },
+                        }));
+                      }}
+                    />
+                    <p className="muted" style={{ fontSize: "0.78rem", marginTop: "0.25rem" }}>
+                      Batas aman agar relai daya balik PLN tidak trip, umumnya 2% sampai 5%.
+                    </p>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Zona 3: Ringkasan Transaksi Grid */}

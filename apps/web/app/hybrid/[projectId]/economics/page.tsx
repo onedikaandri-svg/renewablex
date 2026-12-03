@@ -7,7 +7,9 @@ import {
   computeActiveCapexBreakdown,
   computeCapexPreIdcPreview,
   deriveDebtRatio,
+  ESDM_GRID_REGIONS,
   fundingRatioError,
+  getEsdmGridEmissionFactor,
   resolveFinanceCurrency,
   resolveOperationYears,
 } from "@/lib/economics-helpers";
@@ -287,6 +289,240 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                 "建設期間と運転期間の合計は40年以内にしてください。バックエンドが計算時に再確認します。",
               )}
             </p>
+          </section>
+
+          <section className="card" aria-labelledby="h-econ-export-policy" style={{ marginTop: "1rem" }}>
+            <div className="card-header">
+              <h2 id="h-econ-export-policy">Kebijakan Ekspor Grid (Permen ESDM 2/2024)</h2>
+            </div>
+            <div className="seg-group" role="group" aria-label="Kebijakan Ekspor Grid" style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+              {(
+                [
+                  { id: "zero_export", label: "Zero-Export (Anti-Ekspor)" },
+                  { id: "zero_credit_export", label: "Ekspor Tanpa Kredit (Rp 0)" },
+                  { id: "allow_export", label: "Ekspor Berbayar" },
+                ] as const
+              ).map((opt) => {
+                const activePolicy =
+                  project.simulation.dispatch_params.export_policy ??
+                  (project.simulation.dispatch_params.allow_grid_export ? "allow_export" : "zero_export");
+                const active = activePolicy === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`btn btn-sm ${active ? "primary" : "ghost"}`}
+                    aria-pressed={active}
+                    onClick={() =>
+                      updateProject((p) => ({
+                        ...p,
+                        simulation: {
+                          ...p.simulation,
+                          dispatch_params: {
+                            ...p.simulation.dispatch_params,
+                            export_policy: opt.id,
+                            allow_grid_export: opt.id !== "zero_export",
+                          },
+                        },
+                      }))
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            {(project.simulation.dispatch_params.export_policy ??
+              (project.simulation.dispatch_params.allow_grid_export ? "allow_export" : "zero_export")) ===
+              "zero_export" && (
+              <div className="grid-2" style={{ marginTop: "0.75rem" }}>
+                {numField(
+                  "econ-zero-export-margin-pct",
+                  "Margin Impor Minimum (%)",
+                  project.simulation.dispatch_params.zero_export_min_import_pct ?? 0,
+                  (v) =>
+                    updateProject((p) => ({
+                      ...p,
+                      simulation: {
+                        ...p.simulation,
+                        dispatch_params: {
+                          ...p.simulation.dispatch_params,
+                          zero_export_min_import_pct: Math.max(0, Math.min(100, v)),
+                        },
+                      },
+                    })),
+                  { min: 0, max: 100, step: 0.5 },
+                )}
+                <div className="fld" style={{ justifyContent: "center" }}>
+                  <p className="note" style={{ margin: 0 }}>
+                    Batas aman agar relai daya balik PLN tidak trip, umumnya 2% sampai 5%.
+                  </p>
+                </div>
+              </div>
+            )}
+          </section>
+
+          <section className="card" aria-labelledby="h-econ-degradation" style={{ marginTop: "1rem" }}>
+            <div className="card-header">
+              <h2 id="h-econ-degradation">Degradasi &amp; Umur Proyek {project.simulation.project_lifetime_years} Tahun</h2>
+            </div>
+            <label className="chk" style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem" }}>
+              <input
+                type="checkbox"
+                checked={Boolean(fin.enable_multi_year_degradation)}
+                onChange={(e) =>
+                  patchFinance({
+                    enable_multi_year_degradation: e.target.checked,
+                    pv_degradation_pct_per_year: fin.pv_degradation_pct_per_year ?? 0.5,
+                    bess_degradation_pct_per_year: fin.bess_degradation_pct_per_year ?? 2.0,
+                    bess_replacement_year: fin.bess_replacement_year === undefined ? 12 : fin.bess_replacement_year,
+                    bess_replacement_cost_pct: fin.bess_replacement_cost_pct ?? 60,
+                    tariff_escalation_pct_per_year: fin.tariff_escalation_pct_per_year ?? 2.5,
+                    fuel_escalation_pct_per_year: fin.fuel_escalation_pct_per_year ?? 2.0,
+                    om_escalation_pct_per_year: fin.om_escalation_pct_per_year ?? 2.0,
+                  })
+                }
+              />
+              <span>Aktifkan Proyeksi Degradasi Multi-Tahun</span>
+            </label>
+            {Boolean(fin.enable_multi_year_degradation) && (
+              <>
+                <div className="grid-2">
+                  {numField(
+                    "econ-pv-deg-pct",
+                    "Degradasi PV (%/thn)",
+                    fin.pv_degradation_pct_per_year ?? 0.5,
+                    (v) => patchFinance({ pv_degradation_pct_per_year: Math.max(0, Math.min(20, v)) }),
+                    { min: 0, max: 20, step: 0.1 },
+                  )}
+                  {numField(
+                    "econ-bess-deg-pct",
+                    "Degradasi BESS (%/thn)",
+                    fin.bess_degradation_pct_per_year ?? 2.0,
+                    (v) => patchFinance({ bess_degradation_pct_per_year: Math.max(0, Math.min(20, v)) }),
+                    { min: 0, max: 20, step: 0.1 },
+                  )}
+                </div>
+                <div className="grid-2">
+                  {nullableNumField(
+                    "econ-bess-repl-yr",
+                    "Tahun Penggantian BESS (kosongkan jika tanpa penggantian)",
+                    fin.bess_replacement_year ?? null,
+                    (v) => patchFinance({ bess_replacement_year: v === null ? null : Math.trunc(v) }),
+                    "Tanpa penggantian",
+                    { min: 1, max: project.simulation.project_lifetime_years, step: 1 },
+                  )}
+                  {numField(
+                    "econ-bess-repl-pct",
+                    "Biaya Penggantian BESS (% CAPEX BESS)",
+                    fin.bess_replacement_cost_pct ?? 60,
+                    (v) => patchFinance({ bess_replacement_cost_pct: Math.max(0, Math.min(200, v)) }),
+                    { min: 0, max: 200, step: 5 },
+                  )}
+                </div>
+                <details className="inspector-accordion" style={{ marginTop: "0.75rem" }}>
+                  <summary>
+                    <span>Eskalasi Tahunan (Tarif PLN, Bahan Bakar, O&amp;M)</span>
+                    <span className="unit tabular-nums">
+                      {(fin.tariff_escalation_pct_per_year ?? 0).toFixed(1)}% / {(fin.fuel_escalation_pct_per_year ?? 0).toFixed(1)}% / {(fin.om_escalation_pct_per_year ?? 0).toFixed(1)}%
+                    </span>
+                  </summary>
+                  <div className="inspector-accordion-body">
+                    <div className="grid-2">
+                      {numField(
+                        "econ-esc-pln-pct",
+                        "Tarif PLN (%/thn)",
+                        fin.tariff_escalation_pct_per_year ?? 2.5,
+                        (v) => patchFinance({ tariff_escalation_pct_per_year: v }),
+                        { min: -10, max: 30, step: 0.1 },
+                      )}
+                      {numField(
+                        "econ-esc-bbm-pct",
+                        "Bahan Bakar (%/thn)",
+                        fin.fuel_escalation_pct_per_year ?? 2.0,
+                        (v) => patchFinance({ fuel_escalation_pct_per_year: v }),
+                        { min: -10, max: 30, step: 0.1 },
+                      )}
+                    </div>
+                    <div className="grid-2">
+                      {numField(
+                        "econ-esc-om-pct",
+                        "O&M (%/thn)",
+                        fin.om_escalation_pct_per_year ?? 2.0,
+                        (v) => patchFinance({ om_escalation_pct_per_year: v }),
+                        { min: -10, max: 30, step: 0.1 },
+                      )}
+                    </div>
+                  </div>
+                </details>
+              </>
+            )}
+          </section>
+
+          <section className="card" aria-labelledby="h-econ-esdm-emissions" style={{ marginTop: "1rem" }}>
+            <div className="card-header">
+              <h2 id="h-econ-esdm-emissions">Sistem Grid Wilayah (Faktor Emisi ESDM)</h2>
+            </div>
+            <div className="grid-2">
+              <div className="fld">
+                <label htmlFor="econ-esdm-region">Sistem Grid Wilayah (Faktor Emisi ESDM)</label>
+                <select
+                  id="econ-esdm-region"
+                  value={
+                    fin.custom_grid_emission_factor_kg_per_kwh != null
+                      ? "custom"
+                      : (fin.grid_emission_region ?? "jamali")
+                  }
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === "custom") {
+                      patchFinance({
+                        custom_grid_emission_factor_kg_per_kwh:
+                          fin.custom_grid_emission_factor_kg_per_kwh ?? fin.grid_emission_factor_kg_co2e_per_kwh ?? 0.80,
+                      });
+                    } else {
+                      const ef = getEsdmGridEmissionFactor(val);
+                      patchFinance({
+                        grid_emission_region: val,
+                        custom_grid_emission_factor_kg_per_kwh: null,
+                        grid_emission_factor_kg_co2e_per_kwh: ef,
+                      });
+                    }
+                  }}
+                >
+                  {ESDM_GRID_REGIONS.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.labelId} - {r.factorKgPerKwh.toFixed(2).replace(".", ",")} kg CO2e/kWh
+                    </option>
+                  ))}
+                  <option value="custom">Input Manual</option>
+                </select>
+              </div>
+              {fin.custom_grid_emission_factor_kg_per_kwh != null ? (
+                numField(
+                  "econ-esdm-custom-ef",
+                  "Faktor Emisi Manual (kg CO2e/kWh)",
+                  fin.custom_grid_emission_factor_kg_per_kwh,
+                  (v) =>
+                    patchFinance({
+                      custom_grid_emission_factor_kg_per_kwh: Math.max(0, v),
+                      grid_emission_factor_kg_co2e_per_kwh: Math.max(0, v),
+                    }),
+                  { min: 0, step: 0.01 },
+                )
+              ) : (
+                <div className="fld">
+                  <label htmlFor="econ-esdm-ef-readonly">Faktor Emisi Aktif (Ditjen Gatrik ESDM)</label>
+                  <input
+                    id="econ-esdm-ef-readonly"
+                    type="text"
+                    readOnly
+                    className="tabular-nums"
+                    value={`${getEsdmGridEmissionFactor(fin.grid_emission_region).toFixed(2)} kg CO2e/kWh`}
+                  />
+                </div>
+              )}
+            </div>
           </section>
         </div>
       )}

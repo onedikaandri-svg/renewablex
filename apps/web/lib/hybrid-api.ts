@@ -196,6 +196,15 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       dispatch_params: {
         allow_grid_import: cfg.simulation.dispatch_params.allow_grid_import,
         allow_grid_export: cfg.simulation.dispatch_params.allow_grid_export,
+        ...(cfg.simulation.dispatch_params.export_policy
+          ? { export_policy: cfg.simulation.dispatch_params.export_policy }
+          : {}),
+        ...(cfg.simulation.dispatch_params.zero_export_min_import_kw != null
+          ? { zero_export_min_import_kw: cfg.simulation.dispatch_params.zero_export_min_import_kw }
+          : {}),
+        ...(cfg.simulation.dispatch_params.zero_export_min_import_pct != null
+          ? { zero_export_min_import_pct: cfg.simulation.dispatch_params.zero_export_min_import_pct }
+          : {}),
         target_soc_fraction: cfg.simulation.dispatch_params.target_soc_fraction,
         peak_limit_kw: cfg.simulation.dispatch_params.peak_limit_kw,
         peak_hours: cfg.simulation.dispatch_params.peak_hours,
@@ -364,6 +373,45 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
         ? { contracted_power_kva: cfg.finance.contracted_power_kva }
         : {}),
       minimum_charge_hours: cfg.finance.minimum_charge_hours ?? 40.0,
+      ...(cfg.finance.enable_multi_year_degradation != null
+        ? { enable_multi_year_degradation: cfg.finance.enable_multi_year_degradation }
+        : {}),
+      ...(cfg.finance.pv_degradation_pct_per_year != null
+        ? { pv_degradation_pct_per_year: cfg.finance.pv_degradation_pct_per_year }
+        : {}),
+      ...(cfg.finance.bess_degradation_pct_per_year != null
+        ? { bess_degradation_pct_per_year: cfg.finance.bess_degradation_pct_per_year }
+        : {}),
+      ...(cfg.finance.bess_replacement_year != null
+        ? { bess_replacement_year: cfg.finance.bess_replacement_year }
+        : {}),
+      ...(cfg.finance.bess_replacement_cost_pct != null
+        ? { bess_replacement_cost_pct: cfg.finance.bess_replacement_cost_pct }
+        : {}),
+      ...(cfg.finance.tariff_escalation_pct_per_year != null
+        ? { tariff_escalation_pct_per_year: cfg.finance.tariff_escalation_pct_per_year }
+        : {}),
+      ...(cfg.finance.fuel_escalation_pct_per_year != null
+        ? { fuel_escalation_pct_per_year: cfg.finance.fuel_escalation_pct_per_year }
+        : {}),
+      ...(cfg.finance.om_escalation_pct_per_year != null
+        ? { om_escalation_pct_per_year: cfg.finance.om_escalation_pct_per_year }
+        : {}),
+      ...(cfg.finance.grid_emission_region != null
+        ? { grid_emission_region: cfg.finance.grid_emission_region }
+        : {}),
+      ...(cfg.finance.custom_grid_emission_factor_kg_per_kwh != null
+        ? { custom_grid_emission_factor_kg_per_kwh: cfg.finance.custom_grid_emission_factor_kg_per_kwh }
+        : {}),
+      ...(cfg.finance.diesel_emission_factor_kg_per_liter != null
+        ? { diesel_emission_factor_kg_per_liter: cfg.finance.diesel_emission_factor_kg_per_liter }
+        : {}),
+      ...(cfg.finance.biomass_emission_factor_kg_per_kwh != null
+        ? { biomass_emission_factor_kg_per_kwh: cfg.finance.biomass_emission_factor_kg_per_kwh }
+        : {}),
+      ...(cfg.finance.carbon_price_idr_per_tco2 != null
+        ? { carbon_price_idr_per_tco2: cfg.finance.carbon_price_idr_per_tco2 }
+        : {}),
     },
     output_options: {
       include_hourly: true,

@@ -136,6 +136,12 @@ class AnnualSummary:
     pv_specific_yield_kwh_per_kwp: float
     max_balance_error_kw: float
     diesel_generation_kwh: float = 0.0
+    pv_potential_kwh: float = 0.0
+    pv_utilized_kwh: float = 0.0
+    pv_curtailed_kwh: float = 0.0
+    curtailment_pct: float = 0.0
+    curtailment_hours: int = 0
+    monthly_curtailment_kwh: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -580,6 +586,9 @@ def run_simulation(
                 bess_max_discharge_kw=max_dis,
                 allow_grid_import=dispatch_cfg.allow_grid_import,
                 allow_grid_export=dispatch_cfg.allow_grid_export,
+                export_policy=dispatch_cfg.export_policy,
+                zero_export_min_import_kw=dispatch_cfg.zero_export_min_import_kw,
+                zero_export_min_import_pct=dispatch_cfg.zero_export_min_import_pct,
                 parasitic_load_kw=parasitic,
                 biomass_status=bio_status_now,
                 biomass_available_kw=bio_avail,
@@ -656,14 +665,34 @@ def run_simulation(
 
             chg = 0.0
             dis = 0.0
+            effective_allow_export = (
+                False
+                if dispatch_cfg.export_policy == "zero_export"
+                else (
+                    True
+                    if dispatch_cfg.export_policy == "zero_credit_export"
+                    else dispatch_cfg.allow_grid_export
+                )
+            )
+            min_import_t = (
+                max(
+                    dispatch_cfg.zero_export_min_import_kw,
+                    demand * (dispatch_cfg.zero_export_min_import_pct / 100.0),
+                )
+                if dispatch_cfg.export_policy == "zero_export"
+                else 0.0
+            )
+
             if bess_component is not None:
                 cmd = decision.bess_command_kw
                 if cmd > 0.0 and not dispatch_cfg.allow_grid_import:
-                    cmd = min(cmd, max(total_gen - demand - parasitic, 0.0))
-                elif cmd < 0.0 and not dispatch_cfg.allow_grid_export and (
+                    max_local_chg = max(total_gen - max(demand - min_import_t, 0.0) - parasitic, 0.0)
+                    cmd = min(cmd, max_local_chg)
+                elif cmd < 0.0 and not effective_allow_export and (
                     biomass_component is not None or diesel_component is not None
                 ):
-                    cmd = -min(-cmd, max(demand + parasitic - total_gen, 0.0))
+                    max_local_dis = max(max(demand - min_import_t, 0.0) + parasitic - total_gen, 0.0)
+                    cmd = -min(-cmd, max_local_dis)
                 bess_step = bess_component.step(t, cmd, weather, bess_state)
                 bess_state = bess_step.state_out
                 chg = bess_step.charge_kw
@@ -676,7 +705,9 @@ def run_simulation(
                 bess_conv_losses_kw[t] = bess_step.losses_kw
 
             if dispatch_cfg.allow_grid_import:
-                g_import = max((demand + parasitic + chg) - (total_gen + dis), 0.0)
+                g_import = max((demand + parasitic + chg) - (total_gen + dis), min_import_t)
+            elif min_import_t > 0.0:
+                g_import = min_import_t
             else:
                 g_import = 0.0
 
@@ -686,7 +717,7 @@ def run_simulation(
             served = min(remaining_for_load, demand)
             surplus_after = max(total_supply - served_parasitic - chg - served, 0.0)
 
-            if dispatch_cfg.allow_grid_export:
+            if effective_allow_export:
                 g_export = surplus_after
                 curtail = 0.0
             else:
@@ -740,6 +771,15 @@ def run_simulation(
             )
 
         sld_loss_series = elec_eval["total_loss_kw_series"]
+        eff_allow_export_sld = (
+            False
+            if dispatch_cfg.export_policy == "zero_export"
+            else (
+                True
+                if dispatch_cfg.export_policy == "zero_credit_export"
+                else dispatch_cfg.allow_grid_export
+            )
+        )
         for t in range(n):
             sld_loss_t = float(sld_loss_series[t])
             if sld_loss_t <= 0.0:
@@ -749,9 +789,22 @@ def run_simulation(
             dis_t = float(discharge_kw[t])
             chg_t = float(charge_kw[t])
             base_losses_t = float(losses_kw[t])
+            min_imp_sld = (
+                max(
+                    dispatch_cfg.zero_export_min_import_kw,
+                    demand_t * (dispatch_cfg.zero_export_min_import_pct / 100.0),
+                )
+                if dispatch_cfg.export_policy == "zero_export"
+                else 0.0
+            )
 
             if dispatch_cfg.allow_grid_import:
-                g_import_t = max((demand_t + base_losses_t + sld_loss_t + chg_t) - (total_gen_t + dis_t), 0.0)
+                g_import_t = max(
+                    (demand_t + base_losses_t + sld_loss_t + chg_t) - (total_gen_t + dis_t),
+                    min_imp_sld,
+                )
+            elif min_imp_sld > 0.0:
+                g_import_t = max(float(grid_import_kw[t]), min_imp_sld)
             else:
                 g_import_t = float(grid_import_kw[t])
 
@@ -762,7 +815,7 @@ def run_simulation(
             served_t = min(remaining_for_load_t, demand_t)
             surplus_t = max(remaining_for_load_t - served_t, 0.0)
 
-            if dispatch_cfg.allow_grid_export:
+            if eff_allow_export_sld:
                 g_export_t = surplus_t
                 curtail_t = 0.0
             else:
@@ -826,6 +879,17 @@ def run_simulation(
     capacity_factor = pv_gen_kwh / (pv_cap_kwp * total_hours)
     specific_yield = pv_gen_kwh / pv_cap_kwp
 
+    pv_curtailed_series_kw = np.minimum(curtailment_kw, pv_generation_kw)
+    pv_potential_kwh = pv_gen_kwh
+    pv_curtailed_kwh = float(np.sum(pv_curtailed_series_kw) * h)
+    pv_utilized_kwh = max(pv_potential_kwh - pv_curtailed_kwh, 0.0)
+    curtailment_pct = (pv_curtailed_kwh / pv_potential_kwh * 100.0) if pv_potential_kwh > 0.0 else 0.0
+    curtailment_hours = int(np.sum(curtailment_kw > 1e-6))
+    month_idx_arr = config.time_config.month_indices()
+    monthly_curtailment = tuple(
+        round(float(np.sum(pv_curtailed_series_kw[month_idx_arr == m]) * h), 3) for m in range(1, 13)
+    )
+
     summary = AnnualSummary(
         steps_count=n,
         step_minutes=config.time_config.step_minutes,
@@ -839,6 +903,12 @@ def run_simulation(
         pv_specific_yield_kwh_per_kwp=specific_yield,
         max_balance_error_kw=max_err,
         diesel_generation_kwh=diesel_gen_kwh,
+        pv_potential_kwh=pv_potential_kwh,
+        pv_utilized_kwh=pv_utilized_kwh,
+        pv_curtailed_kwh=pv_curtailed_kwh,
+        curtailment_pct=curtailment_pct,
+        curtailment_hours=curtailment_hours,
+        monthly_curtailment_kwh=monthly_curtailment,
     )
 
     bess_summary: BESSSummary | None = None

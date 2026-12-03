@@ -109,6 +109,7 @@ class YearlyTechnicalResult:
     diesel_startup_cost: float = 0.0
     diesel_co2e_kg: float = 0.0
     diesel_overhaul_count: int = 0
+    bess_soh_pct: float = 100.0
 
 
 @dataclass(frozen=True)
@@ -464,6 +465,168 @@ def run_scaled_lifetime_from_year_1(
         )
         yearly_rows.append(row_y)
         all_events.extend(extra_events)
+
+    return LifetimeSimulationResult(
+        lifetime_config=lifetime_config,
+        year_1_result=year_1_result,
+        yearly=tuple(yearly_rows),
+        all_lifecycle_events=tuple(all_events),
+        total_load_kwh=sum(r.total_load_kwh for r in yearly_rows),
+        total_pv_generation_kwh=sum(r.pv_generation_kwh for r in yearly_rows),
+        total_biomass_generation_kwh=sum(r.biomass_generation_kwh for r in yearly_rows),
+        total_served_load_kwh=sum(r.served_load_kwh for r in yearly_rows),
+        total_unmet_load_kwh=sum(r.unmet_load_kwh for r in yearly_rows),
+        total_curtailment_kwh=sum(r.curtailment_kwh for r in yearly_rows),
+        total_grid_import_kwh=sum(r.grid_import_kwh for r in yearly_rows),
+        total_grid_export_kwh=sum(r.grid_export_kwh for r in yearly_rows),
+        total_bess_replacements=sum(r.bess_replacement_count for r in yearly_rows),
+        total_biomass_overhauls=sum(r.biomass_overhaul_count for r in yearly_rows),
+        max_balance_error_kw=max(r.max_balance_error_kw for r in yearly_rows),
+        total_diesel_generation_kwh=sum(r.diesel_generation_kwh for r in yearly_rows),
+        total_diesel_overhauls=sum(r.diesel_overhaul_count for r in yearly_rows),
+    )
+
+
+def run_degraded_lifetime_from_year_1(
+    config: SimulationConfig,
+    year_1_result: SimulationResult,
+    lifetime_config: LifetimeConfig,
+    pv_degradation_pct_per_year: float = 0.0,
+    bess_degradation_pct_per_year: float = 0.0,
+    bess_replacement_year: int | None = None,
+    bess_replacement_cost_amount: float = 0.0,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> LifetimeSimulationResult:
+    """Menghitung proyeksi multi-tahun tervektorisasi dengan degradasi PV, SOH BESS, dan penggantian BESS."""
+    validate_lifetime_config(lifetime_config)
+    h = config.time_config.step_hours
+    yearly_rows: list[YearlyTechnicalResult] = []
+    all_events: list[LifecycleEvent] = []
+
+    row1, _ = _extract_yearly_row(year_1_result, 1, 1.0, 0.0, _inverter_event_for_year(lifetime_config, 1))
+    row1 = replace(row1, bess_soh_pct=100.0)
+    yearly_rows.append(row1)
+    all_events.extend(row1.lifecycle_events)
+    if progress_callback is not None:
+        progress_callback(1, lifetime_config.project_lifetime_years)
+
+    bal = year_1_result.balance
+    pv_y1_kw = bal.effective_pv_generation_kw
+    curtail_y1_kw = bal.curtailment_kw
+    grid_imp_y1_kw = bal.grid_import_kw
+    served_y1_kw = bal.served_load_kw
+    unmet_y1_kw = bal.unmet_load_kw
+    bess_dis_y1_kw = bal.discharge_kw
+    diesel_y1_kw = bal.effective_diesel_generation_kw
+
+    allow_grid_import = config.dispatch is not None and config.dispatch.allow_grid_import
+    non_ren_bio = (
+        row1.biomass_generation_kwh
+        if (config.biomass is not None and not config.biomass.effective_is_renewable)
+        else 0.0
+    )
+
+    prev_bess_soh_pct = 100.0
+    pv_deg_frac = pv_degradation_pct_per_year / 100.0
+
+    for year in range(2, lifetime_config.project_lifetime_years + 1):
+        pv_factor = (1.0 - pv_deg_frac) ** (year - 1)
+        extra_events = _inverter_event_for_year(lifetime_config, year)
+
+        bess_repl = 0
+        if bess_replacement_year is not None and year == bess_replacement_year:
+            bess_soh_pct = 100.0
+            if config.bess is not None or bess_replacement_cost_amount > 0.0:
+                bess_repl = 1
+                extra_events.append(
+                    LifecycleEvent(
+                        year=year,
+                        event_type="bess_replacement",
+                        description=f"Penggantian BESS terjadwal pada tahun ke-{year}.",
+                        cost_amount=float(bess_replacement_cost_amount),
+                    )
+                )
+        else:
+            bess_soh_pct = max(0.0, prev_bess_soh_pct - bess_degradation_pct_per_year)
+        prev_bess_soh_pct = bess_soh_pct
+
+        pv_y_kw = pv_y1_kw * pv_factor
+        delta_pv_kw = pv_y1_kw - pv_y_kw
+        curtail_absorbed_kw = np.minimum(curtail_y1_kw, delta_pv_kw)
+        curtail_y_kw = curtail_y1_kw - curtail_absorbed_kw
+        pv_drop_absorbed_kw = delta_pv_kw - curtail_absorbed_kw
+
+        bess_dis_y_kw = bess_dis_y1_kw * (bess_soh_pct / 100.0)
+        bess_drop_kw = bess_dis_y1_kw - bess_dis_y_kw
+        deficit_kw = pv_drop_absorbed_kw + bess_drop_kw
+
+        diesel_gen_y_kwh = row1.diesel_generation_kwh
+        diesel_liters_y = row1.diesel_fuel_liters
+        diesel_fuel_cost_y = row1.diesel_fuel_cost
+        diesel_co2e_y = row1.diesel_co2e_kg
+
+        if allow_grid_import:
+            grid_imp_y_kw = grid_imp_y1_kw + deficit_kw
+            served_y_kw = served_y1_kw
+            unmet_y_kw = unmet_y1_kw
+        elif config.diesel is not None and row1.diesel_generation_kwh > 0.0:
+            headroom_kw = np.maximum(config.diesel.rated_capacity_kw - diesel_y1_kw, 0.0)
+            diesel_extra_kw = np.minimum(deficit_kw, headroom_kw)
+            diesel_gen_y_kwh = row1.diesel_generation_kwh + float(np.sum(diesel_extra_kw) * h)
+            ratio = (diesel_gen_y_kwh / row1.diesel_generation_kwh) if row1.diesel_generation_kwh > 0.0 else 1.0
+            diesel_liters_y = row1.diesel_fuel_liters * ratio
+            diesel_fuel_cost_y = row1.diesel_fuel_cost * ratio
+            diesel_co2e_y = row1.diesel_co2e_kg * ratio
+            rem_unmet_kw = deficit_kw - diesel_extra_kw
+            grid_imp_y_kw = grid_imp_y1_kw
+            served_y_kw = np.maximum(served_y1_kw - rem_unmet_kw, 0.0)
+            unmet_y_kw = unmet_y1_kw + rem_unmet_kw
+        else:
+            grid_imp_y_kw = grid_imp_y1_kw
+            served_y_kw = np.maximum(served_y1_kw - deficit_kw, 0.0)
+            unmet_y_kw = unmet_y1_kw + deficit_kw
+
+        pv_kwh = float(np.sum(pv_y_kw) * h)
+        curtail_kwh = float(np.sum(curtail_y_kw) * h)
+        grid_imp_kwh = float(np.sum(grid_imp_y_kw) * h)
+        served_kwh = float(np.sum(served_y_kw) * h)
+        unmet_kwh = float(np.sum(unmet_y_kw) * h)
+        grid_exp_kwh = row1.grid_export_kwh * pv_factor
+
+        non_ren_diesel = (
+            diesel_gen_y_kwh if (config.diesel is not None and not config.diesel.is_renewable) else 0.0
+        )
+        ren_frac = (
+            min(max((served_kwh - grid_imp_kwh - non_ren_bio - non_ren_diesel) / row1.total_load_kwh, 0.0), 1.0)
+            if row1.total_load_kwh > 0.0
+            else 0.0
+        )
+
+        row_y = replace(
+            row1,
+            year=year,
+            pv_degradation_factor=pv_factor,
+            pv_generation_kwh=pv_kwh,
+            served_load_kwh=served_kwh,
+            unmet_load_kwh=unmet_kwh,
+            curtailment_kwh=curtail_kwh,
+            grid_import_kwh=grid_imp_kwh,
+            grid_export_kwh=grid_exp_kwh,
+            renewable_fraction=ren_frac,
+            bess_discharge_kwh=float(np.sum(bess_dis_y_kw) * h),
+            bess_final_effective_capacity_kwh=row1.bess_final_effective_capacity_kwh * (bess_soh_pct / 100.0),
+            bess_replacement_count=bess_repl,
+            bess_soh_pct=bess_soh_pct,
+            diesel_generation_kwh=diesel_gen_y_kwh,
+            diesel_fuel_liters=diesel_liters_y,
+            diesel_fuel_cost=diesel_fuel_cost_y,
+            diesel_co2e_kg=diesel_co2e_y,
+            lifecycle_events=tuple(extra_events),
+        )
+        yearly_rows.append(row_y)
+        all_events.extend(extra_events)
+        if progress_callback is not None:
+            progress_callback(year, lifetime_config.project_lifetime_years)
 
     return LifetimeSimulationResult(
         lifetime_config=lifetime_config,

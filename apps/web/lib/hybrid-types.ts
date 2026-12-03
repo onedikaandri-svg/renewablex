@@ -385,6 +385,9 @@ export interface HybridProjectConfig {
     dispatch_params: {
       allow_grid_import: boolean;
       allow_grid_export: boolean;
+      export_policy?: "allow_export" | "zero_export" | "zero_credit_export";
+      zero_export_min_import_kw?: number;
+      zero_export_min_import_pct?: number;
       target_soc_fraction: number;
       peak_limit_kw: number | null;
       peak_hours: number[];
@@ -568,6 +571,20 @@ export interface HybridProjectConfig {
     apply_minimum_charge?: boolean;
     contracted_power_kva?: number | null;
     minimum_charge_hours?: number;
+    // Proyeksi Degradasi Multi-Tahun & Emisi Grid Regional ESDM
+    enable_multi_year_degradation?: boolean;
+    pv_degradation_pct_per_year?: number;
+    bess_degradation_pct_per_year?: number;
+    bess_replacement_year?: number | null;
+    bess_replacement_cost_pct?: number;
+    tariff_escalation_pct_per_year?: number;
+    fuel_escalation_pct_per_year?: number;
+    om_escalation_pct_per_year?: number;
+    grid_emission_region?: string | null;
+    custom_grid_emission_factor_kg_per_kwh?: number | null;
+    diesel_emission_factor_kg_per_liter?: number;
+    biomass_emission_factor_kg_per_kwh?: number;
+    carbon_price_idr_per_tco2?: number;
   };
   weatherPreview?: HybridWeatherPreviewResponse | null;
   loadPreview?: HybridLoadPreviewResponse | null;
@@ -856,6 +873,12 @@ export interface HybridSimulateResponse {
     pv_capacity_factor: number;
     pv_specific_yield_kwh_per_kwp: number;
     max_balance_error_kw: number;
+    pv_potential_kwh?: number;
+    pv_utilized_kwh?: number;
+    pv_curtailed_kwh?: number;
+    curtailment_pct?: number;
+    curtailment_hours?: number;
+    monthly_curtailment_kwh?: number[];
   };
   pv_loss_breakdown_kwh: Record<string, number>;
   monthly: HybridMonthlyRow[];
@@ -1002,8 +1025,17 @@ export interface HybridSimulateResponse {
     project_emissions_kg_co2e: number;
     avoided_emissions_kg_co2e: number;
     avoided_emissions_tons_co2e: number;
+    grid_emission_region?: string;
+    baseline_emissions_tco2?: number;
+    project_emissions_tco2?: number;
+    annual_co2_avoided_tco2_yr1?: number;
+    lifetime_co2_avoided_tco2?: number;
+    emissions_reduction_pct?: number;
+    equivalent_trees_per_year?: number;
+    carbon_value_idr?: number;
   } | null;
   cashflow_schedule: HybridCashFlowRow[];
+  yearly_projection?: YearlyProjectionRow[];
   project_finance_summary?: ProjectFinanceSummary | null;
   income_statement_schedule?: IncomeStatementRow[] | null;
   debt_schedule?: DebtScheduleRow[] | null;
@@ -1034,6 +1066,23 @@ export interface HybridSimulateResponse {
   warnings: string[];
   warning_codes: string[];
   electrical_summary?: ElectricalSummary | null;
+}
+
+export interface YearlyProjectionRow {
+  year: number;
+  pv_factor_pct: number;
+  bess_soh_pct: number;
+  pv_generation_kwh: number;
+  curtailed_kwh: number;
+  grid_import_kwh: number;
+  renewable_fraction_pct: number;
+  electricity_savings_idr: number;
+  om_cost_idr: number;
+  fuel_cost_idr: number;
+  replacement_capex_idr: number;
+  net_cashflow_idr: number;
+  cumulative_cashflow_idr: number;
+  co2_avoided_tco2: number;
 }
 
 export interface HybridJobStatusResponse {
