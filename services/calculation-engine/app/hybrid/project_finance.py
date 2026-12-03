@@ -681,6 +681,10 @@ def run_project_finance_analysis(
     bess_base_om: float,
     electrical_capex: float = 0.0,
     electrical_om_annual: float = 0.0,
+    epc_other_capex: float = 0.0,
+    land_and_site_capex_override: float | None = None,
+    development_and_consultancy_capex_override: float | None = None,
+    bos_and_other_capex_override: float | None = None,
 ) -> ProjectFinanceResult:
     """Menjalankan analisis Project Finance lengkap beserta 5 skenario sensitivitas subsidi."""
     fc = finance_config
@@ -719,13 +723,30 @@ def run_project_finance_analysis(
     )
     grace = fc.grace_period_years if fc.grace_period_years is not None else fc.construction_years
 
-    epc_capex = pv_capex + bess_capex + biomass_capex + diesel_capex + electrical_capex
+    effective_electrical_capex = float(electrical_capex) + float(epc_other_capex)
+    effective_land_capex = (
+        float(land_and_site_capex_override)
+        if land_and_site_capex_override is not None
+        else float(fc.land_and_site_capex)
+    )
+    effective_dev_capex = (
+        float(development_and_consultancy_capex_override)
+        if development_and_consultancy_capex_override is not None
+        else float(fc.development_and_consultancy_capex)
+    )
+    effective_bos_capex = (
+        float(bos_and_other_capex_override)
+        if bos_and_other_capex_override is not None
+        else float(fc.bos_and_other_capex)
+    )
+
+    epc_capex = pv_capex + bess_capex + biomass_capex + diesel_capex + effective_electrical_capex
     contingency_amount = epc_capex * float(fc.contingency_fraction_of_epc)
     subtotal_pre_vat = (
         epc_capex
-        + float(fc.land_and_site_capex)
-        + float(fc.development_and_consultancy_capex)
-        + float(fc.bos_and_other_capex)
+        + effective_land_capex
+        + effective_dev_capex
+        + effective_bos_capex
         + contingency_amount
     )
     non_recoverable_capex_vat = subtotal_pre_vat * float(fc.vat_rate) * (1.0 - float(fc.capex_vat_creditable_fraction))
@@ -753,11 +774,11 @@ def run_project_finance_analysis(
         "bess_capex": bess_capex,
         "biomass_capex": biomass_capex,
         "diesel_capex": diesel_capex,
-        "electrical_capex": electrical_capex,
+        "electrical_capex": effective_electrical_capex,
         "electrical_om_annual": electrical_om_annual,
-        "land_and_site_capex": float(fc.land_and_site_capex),
-        "development_and_consultancy_capex": float(fc.development_and_consultancy_capex),
-        "bos_and_other_capex": float(fc.bos_and_other_capex),
+        "land_and_site_capex": effective_land_capex,
+        "development_and_consultancy_capex": effective_dev_capex,
+        "bos_and_other_capex": effective_bos_capex,
         "contingency_amount": contingency_amount,
         "non_recoverable_capex_vat": non_recoverable_capex_vat,
         "total_capex_excl_idc": total_capex_excl_idc,

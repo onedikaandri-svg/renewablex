@@ -449,6 +449,95 @@ class HybridFinanceInput(HybridStrictModel):
     biomass_emission_factor_kg_per_kwh: float = Field(default=0.0, ge=0.0)
     carbon_price_idr_per_tco2: float = Field(default=0.0, ge=0.0)
 
+    capex_input_mode: Literal["unit_rate", "component_breakdown", "boq_upload"] = "unit_rate"
+    fx_jpy_to_idr: float = Field(default=107.58, gt=0.0)
+    component_capex_breakdown: "ComponentCapexBreakdownInput | None" = None
+    boq_packages: "list[BoqPackageInput] | None" = None
+
+
+class ComponentCapexBreakdownInput(HybridStrictModel):
+    module_idr_per_kwp: float = Field(default=0.0, ge=0.0)
+    inverter_idr_per_kwp: float = Field(default=0.0, ge=0.0)
+    mounting_idr_per_kwp: float = Field(default=0.0, ge=0.0)
+    bos_install_idr_per_kwp: float = Field(default=0.0, ge=0.0)
+    other_fixed_idr: float = Field(default=0.0, ge=0.0)
+
+    battery_pack_idr_per_kwh: float = Field(default=0.0, ge=0.0)
+    pcs_idr_per_kw: float = Field(default=0.0, ge=0.0)
+    ems_bms_fixed_idr: float = Field(default=0.0, ge=0.0)
+    install_civil_fixed_idr: float = Field(default=0.0, ge=0.0)
+
+    boiler_gasifier_idr_per_kwe: float = Field(default=0.0, ge=0.0)
+    turbine_gen_idr_per_kwe: float = Field(default=0.0, ge=0.0)
+    fuel_handling_fixed_idr: float = Field(default=0.0, ge=0.0)
+    civil_mechanical_fixed_idr: float = Field(default=0.0, ge=0.0)
+    electrical_interconnection_fixed_idr: float = Field(default=0.0, ge=0.0)
+
+    genset_idr_per_kwe: float = Field(default=0.0, ge=0.0)
+    fuel_system_fixed_idr: float = Field(default=0.0, ge=0.0)
+    install_sync_fixed_idr: float = Field(default=0.0, ge=0.0)
+
+    electrical_bos_fixed_idr: float = Field(default=0.0, ge=0.0)
+    ems_scada_fixed_idr: float = Field(default=0.0, ge=0.0)
+    civil_work_fixed_idr: float = Field(default=0.0, ge=0.0)
+    indirect_epc_fixed_idr: float = Field(default=0.0, ge=0.0)
+
+
+class BoqLineItemInput(HybridStrictModel):
+    category: Literal[
+        "pv",
+        "bess",
+        "biomass",
+        "diesel",
+        "electrical_bos",
+        "ems_scada",
+        "civil_work",
+        "indirect_epc",
+        "non_epc",
+    ]
+    item_name: str = Field(min_length=1)
+    qty: float = Field(ge=0.0)
+    unit: str = Field(default="LOT", min_length=1)
+    unit_price: float = Field(ge=0.0)
+    currency: Literal["IDR", "USD", "JPY"] = "IDR"
+
+
+class BoqPackageInput(HybridStrictModel):
+    package_id: str = Field(min_length=1)
+    package_name: str = Field(min_length=1)
+    vendor_name: str | None = None
+    profit_overhead_pct: float = Field(default=0.0, ge=0.0)
+    prices_include_vat: bool = False
+    items: list[BoqLineItemInput] = Field(default_factory=list)
+
+
+class HybridCapexPreviewRequest(HybridStrictModel):
+    pv_kwp: float = Field(default=0.0, ge=0.0)
+    bess_kwh: float = Field(default=0.0, ge=0.0)
+    bess_kw: float = Field(default=0.0, ge=0.0)
+    biomass_kwe: float = Field(default=0.0, ge=0.0)
+    diesel_kwe: float = Field(default=0.0, ge=0.0)
+    capex_input_mode: Literal["unit_rate", "component_breakdown", "boq_upload"] = "unit_rate"
+    pv_capex: float | None = Field(default=None, ge=0.0)
+    pv_capex_per_kwp: float = Field(default=11_500_000.0, ge=0.0)
+    bess_capex: float | None = Field(default=None, ge=0.0)
+    bess_capex_per_kwh: float = Field(default=3_500_000.0, ge=0.0)
+    biomass_capex: float | None = Field(default=None, ge=0.0)
+    biomass_capex_per_kw: float = Field(default=18_000_000.0, ge=0.0)
+    diesel_capex: float | None = Field(default=None, ge=0.0)
+    diesel_capex_per_kw: float = Field(default=4_500_000.0, ge=0.0)
+    electrical_bos_capex: float = Field(default=0.0, ge=0.0)
+    bos_and_other_capex: float = Field(default=0.0, ge=0.0)
+    land_and_site_capex: float = Field(default=0.0, ge=0.0)
+    development_and_consultancy_capex: float = Field(default=0.0, ge=0.0)
+    fx_idr_per_usd: float = Field(default=17_500.0, gt=0.0)
+    fx_jpy_to_idr: float = Field(default=107.58, gt=0.0)
+    contingency_fraction_of_epc: float = Field(default=0.0, ge=0.0, lt=1.0)
+    vat_rate: float = Field(default=0.0, ge=0.0, lt=1.0)
+    capex_vat_creditable_fraction: float = Field(default=1.0, ge=0.0, le=1.0)
+    component_capex_breakdown: ComponentCapexBreakdownInput | None = None
+    boq_packages: list[BoqPackageInput] | None = None
+
 
 class HybridOutputOptions(HybridStrictModel):
     include_hourly: bool = True

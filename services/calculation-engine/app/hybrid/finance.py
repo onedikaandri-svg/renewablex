@@ -7,6 +7,13 @@ from typing import Any, Literal
 import numpy as np
 
 from app.errors import EngineError
+from app.hybrid.capex_boq import (
+    BoqLineItemData,
+    BoqPackageData,
+    CapexInputMode,
+    ComponentCapexBreakdownData,
+    calculate_capex,
+)
 from app.hybrid.components import PVWattsConfig
 from app.hybrid.lifetime import (
     LifetimeConfig,
@@ -211,6 +218,12 @@ class FinanceConfig:
     apply_minimum_charge: bool = False
     contracted_power_kva: float | None = None
     minimum_charge_hours: float = 40.0
+
+    # Konfigurasi CAPEX multi-mode (opsional, default unit_rate agar 100% backward-compatible)
+    capex_input_mode: CapexInputMode = "unit_rate"
+    fx_jpy_to_idr: float = 107.58
+    component_capex_breakdown: ComponentCapexBreakdownData | None = None
+    boq_packages: tuple[BoqPackageData, ...] | None = None
 
 
 def validate_finance_config(config: FinanceConfig) -> None:
@@ -740,6 +753,7 @@ def run_financial_analysis_from_yearly(
     tariff_breakdown: TariffBreakdown | None = None,
     monthly_hybrid_energy_costs: tuple[float, ...] | None = None,
     rm_monthly: float = 0.0,
+    bess_power_kw: float = 0.0,
 ) -> FinanceResult:
     """Menjalankan analisis arus kas, NPC, LCOE, IRR, payback, dan emisi dari hasil tahunan."""
     validate_finance_config(finance_config)
@@ -756,15 +770,57 @@ def run_financial_analysis_from_yearly(
 
     fc = finance_config
     n_years = len(yearly)
-    pv_capex, bess_capex, bio_capex, diesel_capex, bos_capex = _resolve_component_capex(
-        fc,
-        pv_capacity_kwp,
-        bess_capacity_kwh,
-        biomass_capacity_kw,
-        diesel_capacity_kw,
-    )
-    total_electrical_capex = electrical_capex_panel + electrical_capex_transformer + electrical_capex_cable
-    gross_capex = pv_capex + bess_capex + bio_capex + diesel_capex + total_electrical_capex + bos_capex
+    sld_electrical_capex = electrical_capex_panel + electrical_capex_transformer + electrical_capex_cable
+    epc_other_capex = 0.0
+    non_epc_override: float | None = None
+    if fc.capex_input_mode in ("component_breakdown", "boq_upload"):
+        capex_res = calculate_capex(
+            capex_input_mode=fc.capex_input_mode,
+            pv_kwp=pv_capacity_kwp,
+            bess_kwh=bess_capacity_kwh,
+            bess_kw=bess_power_kw,
+            biomass_kwe=biomass_capacity_kw,
+            diesel_kwe=diesel_capacity_kw,
+            electrical_bos_capex=sld_electrical_capex,
+            bos_and_other_capex=fc.bos_and_other_capex,
+            land_and_site_capex=fc.land_and_site_capex,
+            development_and_consultancy_capex=fc.development_and_consultancy_capex,
+            fx_idr_per_usd=fc.fx_idr_per_usd,
+            fx_jpy_to_idr=fc.fx_jpy_to_idr,
+            contingency_fraction_of_epc=fc.contingency_fraction_of_epc,
+            vat_rate=fc.vat_rate,
+            capex_vat_creditable_fraction=fc.capex_vat_creditable_fraction,
+            component_breakdown=fc.component_capex_breakdown,
+            boq_packages=fc.boq_packages,
+        )
+        pv_capex = capex_res.category_totals_idr["pv"]
+        bess_capex = capex_res.category_totals_idr["bess"]
+        bio_capex = capex_res.category_totals_idr["biomass"]
+        diesel_capex = capex_res.category_totals_idr["diesel"]
+        total_electrical_capex = capex_res.category_totals_idr["electrical_bos"]
+        epc_other_capex = (
+            capex_res.category_totals_idr["ems_scada"]
+            + capex_res.category_totals_idr["civil_work"]
+            + capex_res.category_totals_idr["indirect_epc"]
+        )
+        non_epc_override = capex_res.non_epc_subtotal_idr
+        gross_capex = capex_res.total_capex_pre_idc_idr
+        bos_capex = (
+            epc_other_capex
+            + capex_res.non_epc_subtotal_idr
+            + capex_res.contingency_idr
+            + capex_res.non_recoverable_vat_idr
+        )
+    else:
+        pv_capex, bess_capex, bio_capex, diesel_capex, bos_capex = _resolve_component_capex(
+            fc,
+            pv_capacity_kwp,
+            bess_capacity_kwh,
+            biomass_capacity_kw,
+            diesel_capacity_kw,
+        )
+        total_electrical_capex = sld_electrical_capex
+        gross_capex = pv_capex + bess_capex + bio_capex + diesel_capex + total_electrical_capex + bos_capex
     grant_total = min(
         fc.capital_grant_amount + gross_capex * fc.capital_grant_fraction,
         gross_capex,
@@ -1134,6 +1190,10 @@ def run_financial_analysis_from_yearly(
             bess_base_om=bess_base_om,
             electrical_capex=total_electrical_capex,
             electrical_om_annual=electrical_om_annual,
+            epc_other_capex=epc_other_capex,
+            land_and_site_capex_override=non_epc_override,
+            development_and_consultancy_capex_override=(0.0 if non_epc_override is not None else None),
+            bos_and_other_capex_override=(0.0 if non_epc_override is not None else None),
         )
 
     return FinanceResult(
@@ -1174,6 +1234,11 @@ def run_financial_analysis(
         else sim_cfg.pv.effective_dc_capacity_kwp
     )
     bess_kwh = sim_cfg.bess.nominal_capacity_kwh if sim_cfg.bess is not None else 0.0
+    bess_kw = (
+        max(sim_cfg.bess.rated_max_charge_kw, sim_cfg.bess.rated_max_discharge_kw)
+        if sim_cfg.bess is not None
+        else 0.0
+    )
     bio_kw = sim_cfg.biomass.rated_capacity_kw if sim_cfg.biomass is not None else 0.0
     diesel_kw = sim_cfg.diesel.rated_capacity_kw if sim_cfg.diesel is not None else 0.0
     e_panel, e_trafo, e_cable, e_om = _extract_electrical_financials(lifetime_result.year_1_result)
@@ -1202,6 +1267,7 @@ def run_financial_analysis(
         tariff_breakdown=tariff_breakdown,
         monthly_hybrid_energy_costs=monthly_hyb_energy,
         rm_monthly=rm_monthly,
+        bess_power_kw=bess_kw,
     )
 
 
@@ -1249,6 +1315,28 @@ def resolve_finance_config(raw: dict[str, Any], currency_code: str = "IDR") -> F
     data.pop("inverter_replacement_year", None)
     data.pop("inverter_replacement_cost", None)
     data.setdefault("currency_code", currency_code)
+
+    bd_raw = data.get("component_capex_breakdown")
+    if isinstance(bd_raw, dict):
+        data["component_capex_breakdown"] = ComponentCapexBreakdownData(**bd_raw)
+
+    pkgs_raw = data.get("boq_packages")
+    if isinstance(pkgs_raw, list):
+        parsed_pkgs: list[BoqPackageData] = []
+        for pkg in pkgs_raw:
+            if isinstance(pkg, dict):
+                items_raw = pkg.get("items") or []
+                items_tuple = tuple(
+                    BoqLineItemData(**it) if isinstance(it, dict) else it
+                    for it in items_raw
+                )
+                pkg_copy = dict(pkg)
+                pkg_copy["items"] = items_tuple
+                parsed_pkgs.append(BoqPackageData(**pkg_copy))
+            else:
+                parsed_pkgs.append(pkg)
+        data["boq_packages"] = tuple(parsed_pkgs)
+
     try:
         cfg = FinanceConfig(**data)
     except TypeError as exc:
