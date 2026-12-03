@@ -418,7 +418,9 @@ def test_api_v07_diesel_and_backward_compatibility(mock_get_weather):
     presets = client.get("/v1/hybrid/presets")
     assert presets.status_code == 200
     p_data = presets.json()
-    assert p_data["engine_version"] == "0.7.0"
+    from app.version import ENGINE_VERSION
+
+    assert p_data["engine_version"] == ENGINE_VERSION
     assert "diesel_defaults" in p_data
 
     # Payload v0.7 lengkap dengan Diesel
@@ -439,7 +441,7 @@ def test_api_v07_diesel_and_backward_compatibility(mock_get_weather):
     res07 = client.post("/v1/hybrid/simulate", json=payload_v07)
     assert res07.status_code == 200
     d07 = res07.json()
-    assert d07["engine_version"] == "0.7.0"
+    assert d07["engine_version"] == ENGINE_VERSION
     assert d07["contract_version"] == "0.7"
     assert d07["summary"]["diesel_generation_kwh"] > 0.0
     assert d07["diesel_summary"] is not None

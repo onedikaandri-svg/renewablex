@@ -8,7 +8,7 @@ Last updated: 2026-12-03, from `main` at commit `d398053` (PR #90).
 
 | Item | Value |
 |---|---|
-| Engine version | 0.7.0 (`services/calculation-engine/app/version.py`) |
+| Engine version | 0.8.0 (`services/calculation-engine/app/version.py`) |
 | Methodology version | 0.3.0 (quick PV screening formulas) |
 | Hybrid API contract | 0.8 on `/v1/hybrid/simulate` (backward-compatible with 0.5, 0.6, 0.7); 0.7 on electrical endpoints |
 | Hosting | Engine on Render (free plan, sleeps when idle), web on Vercel |
@@ -37,6 +37,7 @@ Stages follow `docs/PRODUCT_SPEC.md` section 5. Each major stage has a contract 
 | Indonesia Load Presets | PLN tariff-group load presets, `peak_kw` / `monthly_kwh` scaling, WBP/LWBP metrics | `apps/web/lib/load-presets.ts`, `load.py` | Merged (PR #88) |
 | PLN WBP/LWBP Tariff | WBP (18:00-22:00) / LWBP TOU tariff, 40h minimum charge, WBP peak shaving | `dispatch.py`, `finance.py` | Merged (PR #89) |
 | Zero-Export, 25y Degradation & ESDM | Zero-export policy (Permen ESDM No. 2/2024) + curtailment, 25-year degradation projection, ESDM regional emissions | `simulator.py`, `lifetime.py`, `HybridDashboard.tsx` | Merged (PR #90) |
+| Neraca & Audit Energi (Backend) | Kontrak `energy_audit` (Neraca Bus vs Primer, Sankey, 12 bulan, 6 momen kritis), inspektor `/v1/hybrid/audit/hourly`, ekspor Audit Pack `.xlsx` (5 sheet rumus hidup) & `.csv` | `energy_audit.py`, `hybrid_schemas.py`, `hybrid.py` | Ready for PR (`feat/energy-balance-audit-be`) |
 
 ## Where things live
 

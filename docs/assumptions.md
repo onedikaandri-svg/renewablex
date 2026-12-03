@@ -108,3 +108,18 @@ Seluruh angka di bawah ini bersifat **sampel ilustratif sementara** untuk contoh
 
 ### 3.3 Catatan Kasus Uji Pembanding `docs/reference/kiyo.html`
 Berdasarkan `AGENTS.md` bagian 9.4, nilai bawaan di prototipe `kiyo.html` **tidak boleh disalin sebagai angka default tanpa sumber**, tetapi konfigurasi bawaannya (500 kWp, Jakarta 1.450 kWh/kWp/tahun, degradasi 0,55%/tahun, CAPEX Rp 11.500.000/kWp, O&M 1,5% CAPEX dengan inflasi 2%/tahun, tarif Rp 1.445/kWh dengan eskalasi 2%/tahun, WACC 9,5%, umur 25 tahun) akan digunakan sebagai **kasus uji pembanding** terhadap mesin backend Python dan dicatat selisihnya (misalnya perbedaan perlakuan inflasi O&M serta metode payback terdiskonto yang belum ada di mode cepat).
+
+## Audit Neraca Energi (Neraca Bus vs Neraca Primer)
+
+Untuk memastikan transparansi kekekalan energi tanpa penghitungan ganda (double-counting) antara aliran AC bus dan energi primer:
+
+1. **Neraca Bus Per Jam (AC Bus Reference Frame):**
+   - `Bus_In(t) = PV_Output_kW(t) + Biomass_kW(t) + Diesel_kW(t) + BESS_Discharge_kW(t) + Grid_Import_kW(t)`
+   - `Bus_Out(t) = Load_Served_kW(t) + BESS_Charge_kW(t) + Grid_Export_kW(t) + System_Losses_kW(t)`
+   - `Balance_Check_kW(t) = Bus_In(t) - Bus_Out(t)`
+   - Status verifikasi kekekalan energi bernilai `PASS` jika `|Balance_Check_kW(t)| < 0.01 kW` untuk seluruh 8.760 jam.
+   - `BESS_Charge_kW` dan `BESS_Discharge_kW` dicatat pada batas AC bus; rugi round-trip BESS dicatat terpisah pada blok Audit Primer (`BESS_Charge - BESS_Discharge - delta_stored_energy`) agar tidak terjadi double-counting pada neraca bus.
+2. **Neraca Primer & Zona Tarif PLN:**
+   - `PV_Potential_kW(t) = PV_Output_kW(t) + PV_Curtailed_kW(t)`
+   - `Load_Demand_kW(t) = Load_Served_kW(t) + Unmet_Load_kW(t)`
+   - Porsi energi terbarukan (`renewable_fraction_pct`, `wbp_re_share_pct`, `lwbp_re_share_pct`) dihitung dari energi primer terbarukan yang melayani beban (`Load_Served - Grid_Import - Non_Renewable_Gen`), dipisahkan antara zona **WBP (18:00-22:00)** dan **LWBP (22:00-18:00)**.
