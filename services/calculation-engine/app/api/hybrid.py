@@ -236,9 +236,13 @@ def _resolve_load(lp: HybridLoadProfileInput, time_config: TimeConfig) -> LoadPr
             peak_load_kw=lp.peak_load_kw,
             time_config=time_config,
             seed=lp.seed,
-            daily_profile=lp.daily_profile,
+            daily_profile=lp.daily_profile if lp.daily_profile is not None else lp.hourly_profile,
             monthly_factors=lp.monthly_factors,
             noise_fraction=lp.noise_fraction,
+            preset_id=lp.preset_id,
+            weekend_factor=lp.weekend_factor,
+            scaling_mode=lp.scaling_mode,
+            target_monthly_kwh=lp.target_monthly_kwh,
         )
     raise EngineError("unsupported_load_mode", f"Mode profil beban tidak dikenal: {lp.mode}.")
 
@@ -766,19 +770,32 @@ def preview_load(req: HybridLoadPreviewRequest) -> dict[str, Any]:
     min_kw = float(np.min(arr))
     load_factor = (avg_kw / peak_kw) if peak_kw > 0.0 else 0.0
 
-    # Agregasi profil harian rata-rata 24 jam.
+    # Agregasi profil harian rata-rata 24 jam (termasuk hari kerja vs akhir pekan).
     steps_per_day = time_config.steps_per_day
     hours_floor = (np.arange(time_config.steps_per_year) % steps_per_day) * time_config.step_minutes // 60
+    is_weekend = (time_config.day_indices() % 7) >= 5
     daily_24h = []
     for hr in range(24):
         mask = hours_floor == hr
         slice_hr = arr[mask]
+        slice_wkday = arr[mask & (~is_weekend)]
+        slice_wkend = arr[mask & is_weekend]
         daily_24h.append({
             "hour": hr,
             "avg_kw": round(float(np.mean(slice_hr)), 3),
             "min_kw": round(float(np.min(slice_hr)), 3),
             "max_kw": round(float(np.max(slice_hr)), 3),
+            "weekday_avg_kw": round(float(np.mean(slice_wkday)), 3) if len(slice_wkday) > 0 else 0.0,
+            "weekend_avg_kw": round(float(np.mean(slice_wkend)), 3) if len(slice_wkend) > 0 else 0.0,
         })
+
+    # Ringkasan porsi energi WBP (18:00 - 21:59) vs LWBP (22:00 - 17:59).
+    wbp_mask = (hours_floor >= 18) & (hours_floor <= 21)
+    wbp_energy_kwh = float(np.sum(arr[wbp_mask]) * h)
+    lwbp_energy_kwh = float(np.sum(arr[~wbp_mask]) * h)
+    total_kwh = wbp_energy_kwh + lwbp_energy_kwh
+    wbp_share_pct = (wbp_energy_kwh / total_kwh * 100.0) if total_kwh > 0.0 else 0.0
+    lwbp_share_pct = (lwbp_energy_kwh / total_kwh * 100.0) if total_kwh > 0.0 else 0.0
 
     month_idx = time_config.month_indices()
     monthly = []
@@ -802,6 +819,10 @@ def preview_load(req: HybridLoadPreviewRequest) -> dict[str, Any]:
             "min_load_kw": round(min_kw, 3),
             "average_load_kw": round(avg_kw, 3),
             "load_factor": round(load_factor, 4),
+            "wbp_energy_kwh": round(wbp_energy_kwh, 3),
+            "wbp_share_pct": round(wbp_share_pct, 2),
+            "lwbp_energy_kwh": round(lwbp_energy_kwh, 3),
+            "lwbp_share_pct": round(lwbp_share_pct, 2),
         },
         "daily_average_24h": daily_24h,
         "monthly": monthly,

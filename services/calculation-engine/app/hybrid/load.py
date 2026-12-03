@@ -22,6 +22,108 @@ _DEFAULT_DAILY_SHAPE_24: tuple[float, ...] = (
 
 
 @dataclass(frozen=True)
+class LoadShapePreset:
+    """Definisi preset pola beban harian standar kelistrikan Indonesia."""
+
+    preset_id: str
+    default_base_ratio: float
+    weekend_factor: float
+    daily_profile: tuple[float, ...]
+
+
+INDONESIA_LOAD_PRESETS: dict[str, LoadShapePreset] = {
+    "residential_id": LoadShapePreset(
+        preset_id="residential_id",
+        default_base_ratio=0.12,
+        weekend_factor=1.00,
+        daily_profile=(
+            0.14, 0.12, 0.12, 0.12, 0.16, 0.30,
+            0.38, 0.34, 0.30, 0.32, 0.35, 0.38,
+            0.42, 0.40, 0.38, 0.42, 0.50, 0.70,
+            0.95, 1.00, 0.92, 0.78, 0.48, 0.26,
+        ),
+    ),
+    "microgrid_3t_id": LoadShapePreset(
+        preset_id="microgrid_3t_id",
+        default_base_ratio=0.15,
+        weekend_factor=0.96,
+        daily_profile=(
+            0.18, 0.16, 0.15, 0.15, 0.20, 0.36,
+            0.48, 0.52, 0.54, 0.56, 0.58, 0.58,
+            0.54, 0.54, 0.55, 0.58, 0.66, 0.80,
+            0.98, 1.00, 0.95, 0.82, 0.52, 0.30,
+        ),
+    ),
+    "commercial_office_id": LoadShapePreset(
+        preset_id="commercial_office_id",
+        default_base_ratio=0.14,
+        weekend_factor=0.35,
+        daily_profile=(
+            0.15, 0.14, 0.14, 0.14, 0.15, 0.18,
+            0.30, 0.62, 0.88, 0.96, 1.00, 0.98,
+            0.86, 0.96, 1.00, 0.98, 0.90, 0.62,
+            0.35, 0.26, 0.22, 0.18, 0.16, 0.15,
+        ),
+    ),
+    "commercial_retail_id": LoadShapePreset(
+        preset_id="commercial_retail_id",
+        default_base_ratio=0.26,
+        weekend_factor=1.00,
+        daily_profile=(
+            0.30, 0.28, 0.26, 0.26, 0.28, 0.32,
+            0.40, 0.52, 0.68, 0.84, 0.94, 0.98,
+            1.00, 1.00, 0.98, 0.96, 0.95, 0.96,
+            0.98, 0.96, 0.88, 0.68, 0.44, 0.34,
+        ),
+    ),
+    "industrial_shift_id": LoadShapePreset(
+        preset_id="industrial_shift_id",
+        default_base_ratio=0.20,
+        weekend_factor=0.45,
+        daily_profile=(
+            0.22, 0.20, 0.20, 0.20, 0.22, 0.28,
+            0.58, 0.88, 0.96, 1.00, 1.00, 0.96,
+            0.78, 0.96, 1.00, 0.98, 0.95, 0.90,
+            0.86, 0.82, 0.76, 0.62, 0.36, 0.25,
+        ),
+    ),
+    "industrial_24h_id": LoadShapePreset(
+        preset_id="industrial_24h_id",
+        default_base_ratio=0.78,
+        weekend_factor=0.95,
+        daily_profile=(
+            0.80, 0.79, 0.78, 0.78, 0.79, 0.82,
+            0.86, 0.92, 0.96, 1.00, 1.00, 0.98,
+            0.93, 0.97, 1.00, 0.98, 0.96, 0.94,
+            0.92, 0.90, 0.88, 0.86, 0.84, 0.82,
+        ),
+    ),
+}
+
+LOAD_PRESET_ALIASES: dict[str, str] = {
+    "industrial_24h": "industrial_24h_id",
+    "commercial_day": "commercial_office_id",
+    "residential_evening": "residential_id",
+}
+
+TROPICAL_SEASONAL_PRESETS: dict[str, tuple[float, ...]] = {
+    "tropis_datar": (1.00,) * 12,
+    "puncak_kemarau": (0.98, 0.98, 0.99, 1.00, 1.01, 1.02, 1.04, 1.07, 1.08, 1.06, 1.01, 0.99),
+    "musim_panen_agro": (0.88, 0.88, 0.92, 0.95, 0.98, 1.02, 1.06, 1.10, 1.12, 1.10, 1.04, 0.95),
+}
+
+
+def resolve_load_preset(preset_id: str | None) -> LoadShapePreset | None:
+    """Mengembalikan definisi preset dari ID standar Indonesia maupun alias lama."""
+    if preset_id is None or preset_id == "" or preset_id == "engine_default":
+        return None
+    canonical = LOAD_PRESET_ALIASES.get(preset_id, preset_id)
+    if canonical not in INDONESIA_LOAD_PRESETS:
+        raise EngineError("invalid_load_parameters", f"Preset profil beban tidak dikenal: '{preset_id}'.")
+    return INDONESIA_LOAD_PRESETS[canonical]
+
+
+@dataclass(frozen=True)
 class LoadProfile:
     """Deret beban listrik (kW) yang sudah divalidasi sepanjang langkah simulasi."""
 
@@ -169,40 +271,61 @@ def load_profile_from_csv(source: Path | str, time_config: TimeConfig) -> LoadPr
 
 
 def generate_synthetic_load(
-    base_load_kw: float,
-    peak_load_kw: float,
-    time_config: TimeConfig,
+    base_load_kw: float | None = None,
+    peak_load_kw: float | None = None,
+    time_config: TimeConfig | None = None,
     seed: int = 42,
     daily_profile: list[float] | tuple[float, ...] | None = None,
     monthly_factors: list[float] | tuple[float, ...] | None = None,
     noise_fraction: float = 0.05,
+    *,
+    preset_id: str | None = None,
+    weekend_factor: float | None = None,
+    scaling_mode: str = "peak_kw",
+    target_monthly_kwh: float | None = None,
 ) -> LoadProfile:
     """Membangun profil beban deterministik dari beban dasar, pola harian, musiman, dan seed."""
-    if not math.isfinite(base_load_kw) or base_load_kw < 0:
-        raise EngineError("negative_load_value", "base_load_kw harus terhingga dan tidak negatif.")
-    if not math.isfinite(peak_load_kw) or peak_load_kw < base_load_kw:
-        raise EngineError(
-            "invalid_load_parameters",
-            "peak_load_kw harus lebih besar atau sama dengan base_load_kw.",
-        )
+    if time_config is None:
+        time_config = TimeConfig()
+
+    if scaling_mode not in ("peak_kw", "monthly_kwh"):
+        raise EngineError("invalid_load_parameters", "scaling_mode harus berupa 'peak_kw' atau 'monthly_kwh'.")
+
     if not math.isfinite(noise_fraction) or not 0.0 <= noise_fraction < 1.0:
         raise EngineError(
             "invalid_load_parameters",
             "noise_fraction harus berada antara 0 dan kurang dari 1.",
         )
 
-    shape_24 = np.array(
-        _DEFAULT_DAILY_SHAPE_24 if daily_profile is None else daily_profile,
-        dtype=np.float64,
+    preset = resolve_load_preset(preset_id)
+    eff_weekend_factor = preset.weekend_factor if (weekend_factor is None and preset is not None) else (1.0 if weekend_factor is None else float(weekend_factor))
+    if not math.isfinite(eff_weekend_factor) or eff_weekend_factor < 0.0:
+        raise EngineError("invalid_load_parameters", "weekend_factor harus terhingga dan tidak negatif.")
+
+    use_min_max_norm = daily_profile is not None or preset is not None
+    raw_shape = (
+        daily_profile
+        if daily_profile is not None
+        else (preset.daily_profile if preset is not None else _DEFAULT_DAILY_SHAPE_24)
     )
+    shape_24 = np.array(raw_shape, dtype=np.float64)
     if shape_24.ndim != 1 or len(shape_24) != 24 or not np.all(np.isfinite(shape_24)) or np.any(shape_24 < 0):
         raise EngineError(
             "invalid_load_parameters",
             "daily_profile harus berisi tepat 24 angka non-negatif yang terhingga.",
         )
 
+    min_shape = float(np.min(shape_24))
     max_shape = float(np.max(shape_24))
-    if max_shape > 0:
+    if use_min_max_norm:
+        if max_shape > min_shape:
+            shape_24 = (shape_24 - min_shape) / (max_shape - min_shape)
+        elif max_shape > 0:
+            shape_24 = np.ones_like(shape_24)
+        else:
+            shape_24 = np.zeros_like(shape_24)
+    elif max_shape > 0:
+        # Pertahankan pembagian max_shape untuk default mesin lama agar kasus acuan identik.
         shape_24 = shape_24 / max_shape
 
     if monthly_factors is None:
@@ -229,23 +352,67 @@ def generate_synthetic_load(
     months = time_config.month_indices() - 1
     seasonal_factors = month_scale[months]
 
-    clean_kw = (base_load_kw + (peak_load_kw - base_load_kw) * daily_factors) * seasonal_factors
+    is_weekend = (time_config.day_indices() % 7) >= 5
+    weekend_scale = np.where(is_weekend, eff_weekend_factor, 1.0)
 
-    if noise_fraction > 0:
-        rng = np.random.default_rng(seed)
-        multipliers = rng.normal(loc=1.0, scale=noise_fraction, size=time_config.steps_per_year)
-        load_kw = np.maximum(clean_kw * multipliers, 0.0)
+    if scaling_mode == "monthly_kwh":
+        if target_monthly_kwh is None or not math.isfinite(target_monthly_kwh) or target_monthly_kwh <= 0.0:
+            raise EngineError(
+                "invalid_load_parameters",
+                "target_monthly_kwh harus lebih besar dari 0 untuk scaling_mode 'monthly_kwh'.",
+            )
+        if base_load_kw is not None and peak_load_kw is not None and peak_load_kw > 0.0 and base_load_kw >= 0.0:
+            base_ratio = min(max(float(base_load_kw) / float(peak_load_kw), 0.0), 1.0)
+        elif preset is not None:
+            base_ratio = preset.default_base_ratio
+        else:
+            base_ratio = (min_shape / max_shape) if max_shape > 0.0 else 0.15
+
+        unit_clean = (base_ratio + (1.0 - base_ratio) * daily_factors) * seasonal_factors * weekend_scale
+        if noise_fraction > 0:
+            rng = np.random.default_rng(seed)
+            multipliers = rng.normal(loc=1.0, scale=noise_fraction, size=time_config.steps_per_year)
+            unit_load = np.maximum(unit_clean * multipliers, 0.0)
+        else:
+            unit_load = np.maximum(unit_clean, 0.0)
+
+        unit_annual_kwh = float(np.sum(unit_load) * time_config.step_hours)
+        if unit_annual_kwh <= 0.0:
+            raise EngineError("invalid_load_parameters", "Profil beban tidak dapat diskalakan karena total energi nol.")
+        scale = (float(target_monthly_kwh) * 12.0) / unit_annual_kwh
+        load_kw = unit_load * scale
+        eff_base_kw = float(np.min(load_kw))
+        eff_peak_kw = float(np.max(load_kw))
     else:
-        load_kw = np.maximum(clean_kw, 0.0)
+        if base_load_kw is None or not math.isfinite(base_load_kw) or base_load_kw < 0:
+            raise EngineError("negative_load_value", "base_load_kw harus terhingga dan tidak negatif.")
+        if peak_load_kw is None or not math.isfinite(peak_load_kw) or peak_load_kw < base_load_kw:
+            raise EngineError(
+                "invalid_load_parameters",
+                "peak_load_kw harus lebih besar atau sama dengan base_load_kw.",
+            )
+        clean_kw = (base_load_kw + (peak_load_kw - base_load_kw) * daily_factors) * seasonal_factors * weekend_scale
+        if noise_fraction > 0:
+            rng = np.random.default_rng(seed)
+            multipliers = rng.normal(loc=1.0, scale=noise_fraction, size=time_config.steps_per_year)
+            load_kw = np.maximum(clean_kw * multipliers, 0.0)
+        else:
+            load_kw = np.maximum(clean_kw, 0.0)
+        eff_base_kw = float(base_load_kw)
+        eff_peak_kw = float(peak_load_kw)
 
     return LoadProfile(
         load_kw=load_kw,
         time_config=time_config,
         source="synthetic",
         metadata={
-            "base_load_kw": float(base_load_kw),
-            "peak_load_kw": float(peak_load_kw),
+            "base_load_kw": eff_base_kw,
+            "peak_load_kw": eff_peak_kw,
             "seed": int(seed),
             "noise_fraction": float(noise_fraction),
+            "weekend_factor": float(eff_weekend_factor),
+            "scaling_mode": scaling_mode,
+            "preset_id": preset.preset_id if preset is not None else preset_id,
+            "target_monthly_kwh": float(target_monthly_kwh) if target_monthly_kwh is not None else None,
         },
     )

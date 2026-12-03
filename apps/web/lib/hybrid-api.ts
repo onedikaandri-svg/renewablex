@@ -79,32 +79,41 @@ export async function previewHybridWeather(
   );
 }
 
+function buildLoadProfilePayload(lp: HybridProjectConfig["load_profile"]): Record<string, unknown> {
+  if (lp.mode === "csv") {
+    return { mode: "csv", csv_text: lp.csv_text };
+  }
+  const scalingMode = lp.scaling_mode === "monthly_kwh" ? "monthly_kwh" : "peak_kw";
+  return {
+    mode: "synthetic",
+    base_load_kw: lp.base_load_kw,
+    peak_load_kw: lp.peak_load_kw,
+    seed: lp.seed,
+    noise_fraction: lp.noise_fraction,
+    ...(lp.preset_id ? { preset_id: lp.preset_id } : {}),
+    ...(typeof lp.weekend_factor === "number" ? { weekend_factor: lp.weekend_factor } : {}),
+    ...(scalingMode === "monthly_kwh"
+      ? { scaling_mode: "monthly_kwh", target_monthly_kwh: lp.target_monthly_kwh ?? 150000 }
+      : {}),
+    ...(Array.isArray(lp.daily_profile) && lp.daily_profile.length === 24
+      ? { daily_profile: lp.daily_profile }
+      : {}),
+    ...(Array.isArray(lp.monthly_factors) && lp.monthly_factors.length === 12
+      ? { monthly_factors: lp.monthly_factors }
+      : {}),
+  };
+}
+
 export async function previewHybridLoad(
   cfg: HybridProjectConfig,
   signal?: AbortSignal,
 ): Promise<HybridLoadPreviewResponse> {
-  const lp = cfg.load_profile;
   return postJson<HybridLoadPreviewResponse>(
     "/v1/hybrid/load/preview",
     {
       step_minutes: cfg.simulation.step_minutes,
       timezone: cfg.project.timezone,
-      load_profile:
-        lp.mode === "csv"
-          ? { mode: "csv", csv_text: lp.csv_text }
-          : {
-              mode: "synthetic",
-              base_load_kw: lp.base_load_kw,
-              peak_load_kw: lp.peak_load_kw,
-              seed: lp.seed,
-              noise_fraction: lp.noise_fraction,
-              ...(Array.isArray(lp.daily_profile) && lp.daily_profile.length === 24
-                ? { daily_profile: lp.daily_profile }
-                : {}),
-              ...(Array.isArray(lp.monthly_factors) && lp.monthly_factors.length === 12
-                ? { monthly_factors: lp.monthly_factors }
-                : {}),
-            },
+      load_profile: buildLoadProfilePayload(cfg.load_profile),
     },
     signal,
   );
@@ -200,22 +209,7 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       project_lifetime_years: cfg.simulation.project_lifetime_years,
       multi_year_mode: cfg.simulation.multi_year_mode,
     },
-    load_profile:
-      lp.mode === "csv"
-        ? { mode: "csv", csv_text: lp.csv_text }
-        : {
-            mode: "synthetic",
-            base_load_kw: lp.base_load_kw,
-            peak_load_kw: lp.peak_load_kw,
-            seed: lp.seed,
-            noise_fraction: lp.noise_fraction,
-            ...(Array.isArray(lp.daily_profile) && lp.daily_profile.length === 24
-              ? { daily_profile: lp.daily_profile }
-              : {}),
-            ...(Array.isArray(lp.monthly_factors) && lp.monthly_factors.length === 12
-              ? { monthly_factors: lp.monthly_factors }
-              : {}),
-          },
+    load_profile: buildLoadProfilePayload(lp),
     components: {
       pv: {
         enabled: pv.enabled,

@@ -118,6 +118,9 @@ def test_load_preview_synthetic_and_large_csv_8760():
     assert len(d_syn["daily_average_24h"]) == 24
     assert len(d_syn["monthly"]) == 12
     assert len(d_syn["hourly_load_kw"]) == 8760
+    assert "wbp_energy_kwh" in d_syn["summary"]
+    assert "lwbp_energy_kwh" in d_syn["summary"]
+    assert d_syn["summary"]["wbp_share_pct"] + d_syn["summary"]["lwbp_share_pct"] == pytest.approx(100.0, abs=0.2)
 
     # Mode CSV 8.760 baris dengan ukuran > 64 KB (menguji kenaikan BodyLimit khusus /v1/hybrid/)
     lines = ["hour_index,load_kw"]

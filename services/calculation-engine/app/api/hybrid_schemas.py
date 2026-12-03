@@ -24,8 +24,13 @@ class HybridLoadProfileInput(HybridStrictModel):
     peak_load_kw: float | None = None
     seed: int = 42
     daily_profile: list[float] | None = None
+    hourly_profile: list[float] | None = None
     monthly_factors: list[float] | None = None
     noise_fraction: float = 0.05
+    preset_id: str | None = None
+    weekend_factor: float | None = None
+    scaling_mode: Literal["peak_kw", "monthly_kwh"] = "peak_kw"
+    target_monthly_kwh: float | None = None
     csv_text: str | None = None
 
 
