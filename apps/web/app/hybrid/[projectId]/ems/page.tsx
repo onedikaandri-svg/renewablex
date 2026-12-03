@@ -265,6 +265,14 @@ const FALLBACK_STRATEGIES: HybridPresetsResponse["dispatch_strategies"] = [
     default_params: {},
   },
   {
+    id: "wbp_peak_shaving",
+    name_id: "Prioritas Pangkas WBP (18:00-22:00)",
+    name_en: "PLN WBP Peak Shaving (18:00-22:00)",
+    description_id: "Baterai memprioritaskan penyimpanan dari surplus PV atau daya LWBP sebelum 18:00, lalu discharge pada jam WBP (18:00-22:00).",
+    description_en: "BESS prioritizes charging from PV surplus or cheap LWBP power before 18:00 and discharges during WBP hours (18:00-22:00).",
+    default_params: { allow_grid_import: true, allow_grid_export: false, wbp_start_hour: 18, wbp_end_hour: 22 },
+  },
+  {
     id: "custom_ems",
     name_id: "Aturan EMS Kustom (Supervisory Controller)",
     name_en: "Custom Supervisory EMS Rules",
@@ -579,7 +587,14 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
             {tr(lang, "Dispatch Strategies", "Pilihan Strategi Dispatch", "ディスパッチ戦略の選択")}
           </h2>
           <div style={{ display: "grid", gap: "0.75rem" }}>
-            {strategies.map((s) => {
+            {strategies
+              .filter(
+                (s) =>
+                  s.id !== "wbp_peak_shaving" ||
+                  activeStrategy === "wbp_peak_shaving" ||
+                  (project.components.bess.enabled && project.finance.tariff_mode === "pln_tou"),
+              )
+              .map((s) => {
               const meta = formatEmsStrategyMeta(s, lang);
               return (
                 <button

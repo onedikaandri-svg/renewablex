@@ -4,6 +4,7 @@ export type DispatchStrategyId =
   | "cycle_charging"
   | "peak_shaving"
   | "time_of_use_arbitrage"
+  | "wbp_peak_shaving"
   | "custom_ems";
 
 export interface HybridEmsRuleAction {
@@ -390,6 +391,8 @@ export interface HybridProjectConfig {
       off_peak_hours: number[];
       tou_charge_soc_target: number;
       tou_discharge_soc_floor: number;
+      wbp_start_hour?: number;
+      wbp_end_hour?: number;
       ems_rules?: HybridEmsRuleSet | null;
     };
     project_lifetime_years: number;
@@ -555,6 +558,16 @@ export interface HybridProjectConfig {
     tax_exempt_years: number;
     reduced_tax_years: number;
     reduced_tax_rate: number;
+    // Konfigurasi Tarif PLN (Flat vs WBP/LWBP) dan Rekening Minimum
+    tariff_mode?: "flat" | "pln_tou";
+    lwbp_tariff_idr_per_kwh?: number | null;
+    wbp_multiplier_k?: number;
+    wbp_tariff_idr_per_kwh?: number | null;
+    wbp_start_hour?: number;
+    wbp_end_hour?: number;
+    apply_minimum_charge?: boolean;
+    contracted_power_kva?: number | null;
+    minimum_charge_hours?: number;
   };
   weatherPreview?: HybridWeatherPreviewResponse | null;
   loadPreview?: HybridLoadPreviewResponse | null;
@@ -961,6 +974,28 @@ export interface HybridSimulateResponse {
     total_electrical_om_annual?: number;
   } | null;
   lcoe_breakdown: Record<string, number> | null;
+  tariff_breakdown?: {
+    tariff_mode: "flat" | "pln_tou";
+    lwbp_tariff_idr_per_kwh: number;
+    wbp_tariff_idr_per_kwh: number;
+    wbp_multiplier_k: number;
+    wbp_start_hour: number;
+    wbp_end_hour: number;
+    apply_minimum_charge: boolean;
+    contracted_power_kva: number | null;
+    minimum_charge_hours: number;
+    baseline_wbp_cost_idr: number;
+    baseline_lwbp_cost_idr: number;
+    baseline_total_cost_idr: number;
+    hybrid_wbp_cost_idr: number;
+    hybrid_lwbp_cost_idr: number;
+    hybrid_rm_penalty_idr: number;
+    hybrid_total_cost_idr: number;
+    wbp_savings_idr: number;
+    lwbp_savings_idr: number;
+    total_annual_savings_idr: number;
+    wbp_import_reduction_pct: number;
+  } | null;
   emissions_summary: {
     grid_emission_factor_kg_co2e_per_kwh: number;
     baseline_grid_emissions_kg_co2e: number;

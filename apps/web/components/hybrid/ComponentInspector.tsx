@@ -1216,6 +1216,52 @@ export default function ComponentInspector({
               {bess.soc_min_fraction >= bess.soc_max_fraction && (
                 <p className="err">SOC minimum harus lebih kecil dari SOC maksimum.</p>
               )}
+              {bess.enabled && project.finance.tariff_mode === "pln_tou" && (
+                <div className="inspector-preview-box" style={{ marginTop: "0.75rem" }}>
+                  <p className="inspector-preview-title">
+                    {tr(lang, "PLN TOU Dispatch Strategy", "Strategi Dispatch Tarif TOU PLN", "PLN時間帯別ディスパッチ戦略")}
+                  </p>
+                  <label className="chk" style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+                    <input
+                      type="checkbox"
+                      checked={project.simulation.dispatch_strategy === "wbp_peak_shaving"}
+                      onChange={(e) =>
+                        update((p) => ({
+                          ...p,
+                          simulation: {
+                            ...p.simulation,
+                            dispatch_strategy: e.target.checked ? "wbp_peak_shaving" : "load_following",
+                            dispatch_params: {
+                              ...p.simulation.dispatch_params,
+                              allow_grid_import: e.target.checked
+                                ? true
+                                : p.simulation.dispatch_params.allow_grid_import,
+                              wbp_start_hour: p.finance.wbp_start_hour ?? 18,
+                              wbp_end_hour: p.finance.wbp_end_hour ?? 22,
+                            },
+                          },
+                        }))
+                      }
+                    />
+                    <span>
+                      {tr(
+                        lang,
+                        "Prioritize WBP Peak Shaving (18:00-22:00)",
+                        "Prioritas Pangkas WBP (18:00-22:00)",
+                        "WBPピークカット優先 (18:00-22:00)",
+                      )}
+                    </span>
+                  </label>
+                  <p className="note" style={{ marginTop: "0.35rem" }}>
+                    {tr(
+                      lang,
+                      "Charges BESS from PV surplus or cheap LWBP power before WBP and discharges during WBP hours.",
+                      "Mengisi BESS dari surplus PV atau daya LWBP sebelum WBP dan discharge utama saat jam WBP.",
+                      "WBP前にPV余剰またはLWBP電力で充電し、WBP時間帯に優先放電します。",
+                    )}
+                  </p>
+                </div>
+              )}
             </div>
 
             {/* Zona 3: Kotak Pratinjau Input */}

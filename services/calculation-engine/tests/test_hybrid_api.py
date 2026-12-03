@@ -66,7 +66,8 @@ def test_presets_endpoint_returns_complete_catalog():
         "sample_steam_turbine_1000kw",
         "sample_steam_turbine_conservative",
     }
-    assert len(data["dispatch_strategies"]) == 6
+    assert len(data["dispatch_strategies"]) == 7
+    assert any(s["id"] == "wbp_peak_shaving" for s in data["dispatch_strategies"])
     assert len(data["ems_rule_presets"]) >= 3
     assert len(data["location_presets"]) >= 5
     assert data["sample_config"]["components"]["pv"]["capacity_kwp"] == 500.0
