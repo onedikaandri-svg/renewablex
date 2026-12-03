@@ -65,10 +65,14 @@ from app.hybrid.finance import (
     resolve_lifetime_config,
     run_financial_analysis,
 )
-from app.hybrid.lifetime import LifetimeSimulationResult, run_lifetime_simulation
+from app.hybrid.lifetime import (
+    LifetimeSimulationResult,
+    run_degraded_lifetime_from_year_1,
+    run_lifetime_simulation,
+)
 from app.hybrid.load import LoadProfile, generate_synthetic_load, load_profile_from_csv
 from app.hybrid.sensitivity import run_hybrid_sensitivity
-from app.hybrid.simulator import SimulationConfig, SimulationResult
+from app.hybrid.simulator import SimulationConfig, SimulationResult, run_simulation
 from app.hybrid.sweep import run_hybrid_sweep, validate_sweep_axis, validate_sweep_limits
 from app.hybrid.time_grid import TimeConfig
 from app.hybrid.weather import PVGISTMYWeatherProvider, WeatherDataset, load_weather_from_json
@@ -354,6 +358,29 @@ def _build_simulation_response(
         "lcoe_breakdown": asdict(finance_result.lcoe_breakdown) if finance_result is not None else None,
         "emissions_summary": asdict(finance_result.emissions) if finance_result is not None else None,
         "cashflow_schedule": [asdict(row) for row in finance_result.schedule] if finance_result is not None else [],
+        "yearly_projection": (
+            [
+                {
+                    "year": yt.year,
+                    "pv_factor_pct": round(yt.pv_degradation_factor * 100.0, 2),
+                    "bess_soh_pct": round(yt.bess_soh_pct, 2),
+                    "pv_generation_kwh": round(yt.pv_generation_kwh, 3),
+                    "curtailed_kwh": round(yt.curtailment_kwh, 3),
+                    "grid_import_kwh": round(yt.grid_import_kwh, 3),
+                    "renewable_fraction_pct": round(yt.renewable_fraction * 100.0, 2),
+                    "electricity_savings_idr": round(cf.gross_revenue_or_savings, 2) if cf is not None else 0.0,
+                    "om_cost_idr": round(cf.om_cost, 2) if cf is not None else 0.0,
+                    "fuel_cost_idr": round(cf.fuel_and_logistics_cost, 2) if cf is not None else 0.0,
+                    "replacement_capex_idr": round(cf.replacement_and_overhaul_cost, 2) if cf is not None else 0.0,
+                    "net_cashflow_idr": round(cf.net_cash_flow, 2) if cf is not None else 0.0,
+                    "cumulative_cashflow_idr": round(cf.cumulative_cash_flow, 2) if cf is not None else 0.0,
+                    "co2_avoided_tco2": round(cf.co2_avoided_tco2, 4) if cf is not None else 0.0,
+                }
+                for yt, cf in zip(lifetime_result.yearly, finance_result.schedule[1:])
+            ]
+            if finance_result is not None
+            else []
+        ),
         "project_finance_summary": (
             asdict(finance_result.project_finance.summary)
             if (finance_result is not None and finance_result.project_finance is not None)
@@ -497,6 +524,15 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
         )
         sim_config = _dc_replace(sim_config, dispatch=dispatch_config)
 
+    if (
+        dispatch_config is not None
+        and dispatch_config.export_policy == "zero_credit_export"
+        and finance_cfg is not None
+    ):
+        from dataclasses import replace as _dc_replace
+
+        finance_cfg = _dc_replace(finance_cfg, grid_export_tariff_per_kwh=0.0)
+
     weather = _resolve_weather(
         latitude=req.project.latitude,
         longitude=req.project.longitude,
@@ -522,13 +558,33 @@ def _prepare_and_run(
             pct = 10 + int(80 * year / max(total_years, 1))
             progress_cb(pct, f"Menjalankan tahun {year} dari {total_years}")
 
-    lifetime_result = run_lifetime_simulation(
-        sim_config,
-        weather,
-        load_profile,
-        lifetime_cfg,
-        progress_callback=on_year,
-    )
+    if finance_cfg is not None and finance_cfg.enable_multi_year_degradation:
+        year_1_res = run_simulation(sim_config, weather, load_profile)
+        bess_cap_kwh = sim_config.bess.nominal_capacity_kwh if sim_config.bess is not None else 0.0
+        bess_capex_val = (
+            finance_cfg.bess_capex
+            if finance_cfg.bess_capex is not None
+            else (bess_cap_kwh * finance_cfg.bess_capex_per_kwh)
+        )
+        bess_repl_cost = bess_capex_val * (finance_cfg.bess_replacement_cost_pct / 100.0)
+        lifetime_result = run_degraded_lifetime_from_year_1(
+            sim_config,
+            year_1_res,
+            lifetime_cfg,
+            pv_degradation_pct_per_year=finance_cfg.pv_degradation_pct_per_year,
+            bess_degradation_pct_per_year=finance_cfg.bess_degradation_pct_per_year,
+            bess_replacement_year=finance_cfg.bess_replacement_year,
+            bess_replacement_cost_amount=bess_repl_cost,
+            progress_callback=on_year,
+        )
+    else:
+        lifetime_result = run_lifetime_simulation(
+            sim_config,
+            weather,
+            load_profile,
+            lifetime_cfg,
+            progress_callback=on_year,
+        )
 
     finance_result: FinanceResult | None = None
     if finance_cfg is not None:

@@ -17,6 +17,8 @@ StrategyName = Literal[
     "custom_ems",
 ]
 
+ExportPolicy = Literal["allow_export", "zero_export", "zero_credit_export"]
+
 
 @dataclass(frozen=True)
 class DispatchContext:
@@ -32,6 +34,9 @@ class DispatchContext:
     bess_max_discharge_kw: float
     allow_grid_import: bool = False
     allow_grid_export: bool = False
+    export_policy: ExportPolicy = "allow_export"
+    zero_export_min_import_kw: float = 0.0
+    zero_export_min_import_pct: float = 0.0
     tariff_per_kwh: float = 0.0
     parasitic_load_kw: float = 0.0
     biomass_status: str = "off"
@@ -58,6 +63,15 @@ class DispatchContext:
         """Selisih beban total terhadap daya PV yang tersedia."""
         return (self.load_kw + self.parasitic_load_kw) - self.pv_available_kw
 
+    @property
+    def effective_allow_export(self) -> bool:
+        """Menentukan apakah ekspor fisik ke grid diizinkan berdasarkan kebijakan ekspor."""
+        if self.export_policy == "zero_export":
+            return False
+        if self.export_policy == "zero_credit_export":
+            return True
+        return self.allow_grid_export
+
 
 @dataclass(frozen=True)
 class DispatchDecision:
@@ -81,6 +95,9 @@ class DispatchConfig:
     strategy: StrategyName = "self_consumption"
     allow_grid_import: bool = False
     allow_grid_export: bool = False
+    export_policy: ExportPolicy = "allow_export"
+    zero_export_min_import_kw: float = 0.0
+    zero_export_min_import_pct: float = 0.0
     target_soc_fraction: float = 0.80  # Untuk cycle_charging.
     peak_limit_kw: float | None = None  # Untuk peak_shaving.
     peak_hours: tuple[int, ...] = (17, 18, 19, 20, 21)
@@ -198,8 +215,8 @@ def _balance_after_bess(
         residual = net_ac - chg
         grid_import = max(-residual, 0.0) if ctx.allow_grid_import else 0.0
         surplus_after = max(residual, 0.0)
-        grid_export = surplus_after if ctx.allow_grid_export else 0.0
-        curtailment = 0.0 if ctx.allow_grid_export else surplus_after
+        grid_export = surplus_after if ctx.effective_allow_export else 0.0
+        curtailment = 0.0 if ctx.effective_allow_export else surplus_after
         return DispatchDecision(
             bess_command_kw=chg,
             grid_import_kw=grid_import,
@@ -217,8 +234,8 @@ def _balance_after_bess(
         residual = net_ac + dis
         grid_import = max(-residual, 0.0) if ctx.allow_grid_import else 0.0
         surplus_after = max(residual, 0.0)
-        grid_export = surplus_after if ctx.allow_grid_export else 0.0
-        curtailment = 0.0 if ctx.allow_grid_export else surplus_after
+        grid_export = surplus_after if ctx.effective_allow_export else 0.0
+        curtailment = 0.0 if ctx.effective_allow_export else surplus_after
         return DispatchDecision(
             bess_command_kw=-dis,
             grid_import_kw=grid_import,
@@ -233,8 +250,8 @@ def _balance_after_bess(
 
     grid_import = max(-net_ac, 0.0) if ctx.allow_grid_import else 0.0
     surplus_after = max(net_ac, 0.0)
-    grid_export = surplus_after if ctx.allow_grid_export else 0.0
-    curtailment = 0.0 if ctx.allow_grid_export else surplus_after
+    grid_export = surplus_after if ctx.effective_allow_export else 0.0
+    curtailment = 0.0 if ctx.effective_allow_export else surplus_after
     return DispatchDecision(
         bess_command_kw=0.0,
         grid_import_kw=grid_import,
@@ -790,6 +807,12 @@ class WbpPeakShavingStrategy(DispatchStrategy):
 
 def create_dispatch_strategy(config: DispatchConfig) -> DispatchStrategy:
     """Memvalidasi DispatchConfig dan membangun strategi dispatch yang sesuai."""
+    if config.export_policy not in ("allow_export", "zero_export", "zero_credit_export"):
+        raise EngineError("invalid_dispatch_config", f"export_policy tidak dikenal: {config.export_policy}.")
+    if not math.isfinite(config.zero_export_min_import_kw) or config.zero_export_min_import_kw < 0.0:
+        raise EngineError("invalid_dispatch_config", "zero_export_min_import_kw tidak boleh negatif.")
+    if not math.isfinite(config.zero_export_min_import_pct) or not (0.0 <= config.zero_export_min_import_pct <= 100.0):
+        raise EngineError("invalid_dispatch_config", "zero_export_min_import_pct harus antara 0 dan 100.")
     if not (0.0 <= config.target_soc_fraction <= 1.0):
         raise EngineError("invalid_dispatch_config", "target_soc_fraction harus antara 0 dan 1.")
     if not (0.0 <= config.tou_charge_soc_target <= 1.0) or not (0.0 <= config.tou_discharge_soc_floor <= 1.0):

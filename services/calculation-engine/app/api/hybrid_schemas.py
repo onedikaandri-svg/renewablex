@@ -52,6 +52,9 @@ class HybridProjectInput(HybridStrictModel):
 class HybridDispatchParamsInput(HybridStrictModel):
     allow_grid_import: bool = False
     allow_grid_export: bool = False
+    export_policy: Literal["allow_export", "zero_export", "zero_credit_export"] = "allow_export"
+    zero_export_min_import_kw: float = Field(default=0.0, ge=0.0)
+    zero_export_min_import_pct: float = Field(default=0.0, ge=0.0, le=100.0)
     target_soc_fraction: float = 0.80
     peak_limit_kw: float | None = None
     peak_hours: list[int] = Field(default_factory=lambda: [17, 18, 19, 20, 21])
@@ -430,6 +433,21 @@ class HybridFinanceInput(HybridStrictModel):
     apply_minimum_charge: bool = False
     contracted_power_kva: float | None = Field(default=None, ge=0.0)
     minimum_charge_hours: float = Field(default=40.0, ge=0.0)
+
+    enable_multi_year_degradation: bool = False
+    pv_degradation_pct_per_year: float = Field(default=0.0, ge=0.0, lt=100.0)
+    bess_degradation_pct_per_year: float = Field(default=0.0, ge=0.0, lt=100.0)
+    bess_replacement_year: int | None = Field(default=None, ge=1, le=40)
+    bess_replacement_cost_pct: float = Field(default=60.0, ge=0.0, le=500.0)
+    tariff_escalation_pct_per_year: float = Field(default=0.0, ge=-50.0, le=100.0)
+    fuel_escalation_pct_per_year: float = Field(default=0.0, ge=-50.0, le=100.0)
+    om_escalation_pct_per_year: float = Field(default=0.0, ge=-50.0, le=100.0)
+
+    grid_emission_region: str | None = None
+    custom_grid_emission_factor_kg_per_kwh: float | None = Field(default=None, ge=0.0)
+    diesel_emission_factor_kg_per_liter: float = Field(default=2.68, ge=0.0)
+    biomass_emission_factor_kg_per_kwh: float = Field(default=0.0, ge=0.0)
+    carbon_price_idr_per_tco2: float = Field(default=0.0, ge=0.0)
 
 
 class HybridOutputOptions(HybridStrictModel):
