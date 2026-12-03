@@ -1,7 +1,7 @@
 # DESIGN.md: RenewableX Web
 
 ## 1. Identitas dan Arah Visual
-- **Identitas produk:** RenewableX adalah alat desain dan analisis sistem energi hybrid (PV, BESS atau baterai, Biomass, dan EMS atau pengatur operasi sistem). Fungsi awalnya, screening kelayakan PV, tetap ada sebagai mode cepat.
+- **Identitas produk:** RenewableX adalah alat desain dan analisis sistem energi hybrid (PV, BESS atau baterai, Biomass, Diesel, Grid, dan EMS atau pengatur operasi sistem). Fungsi awalnya, screening kelayakan PV, tetap ada sebagai mode cepat.
 - **Wordmark:** Teks "RenewableX" sampai logo resmi dan gambar final dikonfirmasi oleh pemilik proyek. Sebelum itu, gunakan placeholder berlabel.
 - **Acuan visual minimum:** [docs/reference/kiyo.html](docs/reference/kiyo.html). Dokumen ini menyesuaikan arah desain dari prototipe tersebut sebagai batas dasar minimum, yang nantinya dikembangkan jauh lebih lengkap ke alur multi-halaman dan katalog grafik sistem hybrid.
 - **Kepribadian desain:** Tenang, padat data namun enak dibaca, teknis, jujur soal asumsi, dan terasa dikerjakan dengan cermat.
