@@ -1186,6 +1186,171 @@ export interface HybridSimulateResponse {
   warnings: string[];
   warning_codes: string[];
   electrical_summary?: ElectricalSummary | null;
+  energy_audit?: EnergyAuditReport | null;
+}
+
+export type AuditFilterMode = "all" | "wbp" | "curtailment" | "diesel_active" | "unmet";
+
+export interface EnergyAuditHourlyRow {
+  hour_index: number;
+  day_of_year: number;
+  month: number;
+  timestamp: string;
+  tariff_period: "WBP" | "LWBP";
+  pv_potential_kw: number;
+  pv_output_kw: number;
+  biomass_kw: number;
+  diesel_kw: number;
+  bess_discharge_kw: number;
+  grid_import_kw: number;
+  load_demand_kw: number;
+  load_served_kw: number;
+  bess_charge_kw: number;
+  grid_export_kw: number;
+  pv_curtailed_kw: number;
+  system_losses_kw: number;
+  unmet_load_kw: number;
+  bess_soc_pct: number;
+  bus_in_kw: number;
+  bus_out_kw: number;
+  balance_check_kw: number;
+  ems_reason: string;
+}
+
+export interface EnergyAuditCriticalMoment {
+  id:
+    | "peak_load"
+    | "max_curtailment"
+    | "min_soc"
+    | "max_wbp_saving"
+    | "lowest_pv_day"
+    | "max_unmet_load";
+  hour_index: number;
+  day_of_year: number;
+  month: number;
+  timestamp: string;
+  tariff_period: "WBP" | "LWBP";
+  metric_value: number;
+  metric_unit: string;
+  ems_reason: string;
+  hourly_proof: EnergyAuditHourlyRow;
+}
+
+export interface EnergyAuditMonthlyRow {
+  month: number;
+  pv_ac_kwh: number;
+  biomass_kwh: number;
+  diesel_kwh: number;
+  bess_discharge_kwh: number;
+  grid_import_kwh: number;
+  total_in_kwh: number;
+  load_served_kwh: number;
+  bess_charge_kwh: number;
+  grid_export_kwh: number;
+  system_losses_kwh: number;
+  total_out_kwh: number;
+  pv_curtailed_kwh: number;
+  unmet_load_kwh: number;
+  wbp_re_share_pct: number;
+  balance_diff_kwh: number;
+}
+
+export interface EnergyAuditReport {
+  integrity: {
+    closure_status: "pass" | "check";
+    max_hourly_error_kw: number;
+    annual_balance_error_kwh: number;
+    zero_export_policy: boolean;
+    zero_export_verified: boolean;
+    grid_export_kwh: number;
+    soc_min_pct: number;
+    soc_max_pct: number;
+    unmet_load_kwh: number;
+    unmet_hours: number;
+    engine_version: string;
+    config_hash: string;
+    weather_source: string;
+  };
+  bus_balance: {
+    inputs: {
+      pv_ac_kwh: number;
+      biomass_kwh: number;
+      diesel_kwh: number;
+      bess_discharge_kwh: number;
+      grid_import_kwh: number;
+      total_in_kwh: number;
+    };
+    outputs: {
+      load_served_kwh: number;
+      bess_charge_kwh: number;
+      grid_export_kwh: number;
+      system_losses_kwh: number;
+      total_out_kwh: number;
+    };
+    balance_diff_kwh: number;
+  };
+  primary_audit: {
+    pv_potential_kwh: number;
+    pv_output_kwh: number;
+    pv_curtailed_kwh: number;
+    pv_utilization_pct: number;
+    renewable_fraction_pct: number;
+    bess_charge_kwh: number;
+    bess_discharge_kwh: number;
+    bess_roundtrip_loss_kwh: number;
+    bess_roundtrip_efficiency_pct: number;
+    bess_equivalent_cycles: number;
+    wbp_load_kwh: number;
+    wbp_re_served_kwh: number;
+    wbp_re_share_pct: number;
+    wbp_grid_import_kwh: number;
+    lwbp_load_kwh: number;
+    lwbp_re_served_kwh: number;
+    lwbp_re_share_pct: number;
+    lwbp_grid_import_kwh: number;
+    load_demand_kwh: number;
+    load_served_kwh: number;
+    unmet_load_kwh: number;
+    unmet_pct: number;
+  };
+  lifetime_totals?: {
+    project_lifetime_years: number;
+    total_load_kwh: number;
+    total_pv_generation_kwh: number;
+    total_biomass_generation_kwh: number;
+    total_diesel_generation_kwh: number;
+    total_bess_charge_kwh: number;
+    total_bess_discharge_kwh: number;
+    total_grid_import_kwh: number;
+    total_grid_export_kwh: number;
+    total_served_load_kwh: number;
+    total_curtailment_kwh: number;
+    total_unmet_load_kwh: number;
+    total_system_losses_kwh: number;
+  } | null;
+  sankey: {
+    nodes: Array<{
+      id: string;
+      label_key: string;
+      group: string;
+      total_kwh: number;
+    }>;
+    links: Array<{
+      source: string;
+      target: string;
+      value_kwh: number;
+      share_pct: number;
+    }>;
+  };
+  monthly_matrix: EnergyAuditMonthlyRow[];
+  critical_moments: EnergyAuditCriticalMoment[];
+}
+
+export interface HybridAuditHourlyResponse {
+  selected_day_of_year: number;
+  day_profile_24h: EnergyAuditHourlyRow[];
+  rows: EnergyAuditHourlyRow[];
+  total_matching_hours: number;
 }
 
 export interface YearlyProjectionRow {

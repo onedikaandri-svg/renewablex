@@ -1,9 +1,10 @@
 "use client";
 
 import { useMemo, useRef, useState } from "react";
-import { IconActivity, IconBarChart, IconGrid, IconWallet } from "@/components/Icons";
+import { IconActivity, IconBarChart, IconClipboard, IconGrid, IconWallet } from "@/components/Icons";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
 import ElectricalResultsSection from "@/components/hybrid/ElectricalResultsSection";
+import EnergyAuditTab from "@/components/hybrid/energy-audit/EnergyAuditTab";
 import { ProjectFinanceKpiStrip, ProjectFinancePanel } from "@/components/hybrid/ProjectFinancePanel";
 import SystemSchematicSvg from "@/components/hybrid/SystemSchematicSvg";
 import { translateDetailText, translateWarning } from "@/lib/errors-id";
@@ -25,10 +26,10 @@ import {
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 
-type DashboardTab = "overview" | "dispatch" | "heatmap" | "finance";
+type DashboardTab = "overview" | "dispatch" | "heatmap" | "finance" | "audit";
 type HeatmapMetric = "load" | "pv" | "soc" | "unmet";
 
-const DASHBOARD_TABS: DashboardTab[] = ["overview", "dispatch", "heatmap", "finance"];
+const DASHBOARD_TABS: DashboardTab[] = ["overview", "dispatch", "heatmap", "finance", "audit"];
 const MONTH_NAMES_ID = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 const MONTH_NAMES_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const MONTH_NAMES_JA = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
@@ -1382,6 +1383,21 @@ export default function HybridDashboard({
             <IconWallet size={15} />
             {tr(lang, "Finance & Cash Flow", "Keuangan & Arus Kas", "財務・キャッシュフロー")}
           </button>
+          <button
+            ref={(el) => { tabRefs.current.audit = el; }}
+            type="button"
+            role="tab"
+            id="tab-audit"
+            tabIndex={activeTab === "audit" ? 0 : -1}
+            aria-selected={activeTab === "audit"}
+            aria-controls="panel-audit"
+            className="tab-btn"
+            onClick={() => setActiveTab("audit")}
+            onKeyDown={(e) => handleTabKeyDown(e, "audit")}
+          >
+            <IconClipboard size={15} />
+            {tr(lang, "Energy Balance & Audit", "Neraca & Audit Energi", "エネルギー収支・監査")}
+          </button>
         </div>
 
         {/* Panel 1: Ringkasan & Bulanan */}
@@ -2279,6 +2295,17 @@ export default function HybridDashboard({
                 </tfoot>
               </table>
             </div>
+          </div>
+        )}
+
+        {/* Panel 5: Neraca & Audit Energi */}
+        {activeTab === "audit" && (
+          <div id="panel-audit" role="tabpanel" aria-labelledby="tab-audit">
+            <EnergyAuditTab
+              config={config}
+              audit={result.energy_audit}
+              projectName={result.project_name}
+            />
           </div>
         )}
       </div>
