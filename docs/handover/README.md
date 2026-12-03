@@ -2,7 +2,7 @@
 
 Read this before starting new work. It records where the project stands, where things live, and what is still open. Update it when a major feature or stage finishes or a decision changes.
 
-Last updated: 2026-12-03, from `main` at commit `d398053` (PR #90).
+Last updated: 2026-12-03, from `main` at commit `fdcb3ff` (PR #91), updated on branch `fix/cleanup-legacy-root-and-api-docs`.
 
 ## Current state
 
@@ -37,6 +37,7 @@ Stages follow `docs/PRODUCT_SPEC.md` section 5. Each major stage has a contract 
 | Indonesia Load Presets | PLN tariff-group load presets, `peak_kw` / `monthly_kwh` scaling, WBP/LWBP metrics | `apps/web/lib/load-presets.ts`, `load.py` | Merged (PR #88) |
 | PLN WBP/LWBP Tariff | WBP (18:00-22:00) / LWBP TOU tariff, 40h minimum charge, WBP peak shaving | `dispatch.py`, `finance.py` | Merged (PR #89) |
 | Zero-Export, 25y Degradation & ESDM | Zero-export policy (Permen ESDM No. 2/2024) + curtailment, 25-year degradation projection, ESDM regional emissions | `simulator.py`, `lifetime.py`, `HybridDashboard.tsx` | Merged (PR #90) |
+| CAPEX Multi-Mode & BoQ (Backend) | 3 modes (`unit_rate`, `component_breakdown`, `boq_upload` 9 EPC categories), template `.xlsx`/`.csv`, parser, preview, finance integration | `capex_boq.py`, `hybrid_schemas.py`, `hybrid.py`, `finance.py`, `project_finance.py` | Merged |
 | Neraca & Audit Energi (Backend) | Kontrak `energy_audit` (Neraca Bus vs Primer, Sankey, 12 bulan, 6 momen kritis), inspektor `/v1/hybrid/audit/hourly`, ekspor Audit Pack `.xlsx` (5 sheet rumus hidup) & `.csv` | `energy_audit.py`, `hybrid_schemas.py`, `hybrid.py` | Ready for PR (`feat/energy-balance-audit-be`) |
 
 ## Where things live
@@ -73,10 +74,8 @@ These come from earlier contracts and `docs/HANDOVER-engine.md`. Do not reverse 
 ## Open items
 
 1. **Final EMS schema from the owner.** The custom EMS interpreter runs on the draft rule format (`ems_version: "0.1"`). Confirm any long-term extensions with the owner (`docs/PRODUCT_SPEC.md` section 7, item 1).
-2. **`docs/api.md` covers only the quick PV endpoints** and its header still says v0.4.0. Hybrid endpoints are documented in the stage contracts.
-3. **Legacy files at the repository root.** `app/` and `components/` at the root are an older copy of the quick PV screen. The deployed app builds from `apps/web/`. Confirm with the owner before deleting them.
-4. **Hybrid persistence.** Hybrid projects live in browser `localStorage`. Storing them in Supabase needs a database and API contract approved by the owner.
-5. **Owner inputs still pending** (`docs/PRODUCT_SPEC.md` section 7): approved weather source and target region, real datasheet parameters, default economic assumptions and tariffs, logo and final product name.
+2. **Hybrid persistence.** Hybrid projects live in browser `localStorage`. Storing them in Supabase needs a database and API contract approved by the owner.
+3. **Owner inputs still pending** (`docs/PRODUCT_SPEC.md` section 7): approved weather source and target region, real datasheet parameters, default economic assumptions and tariffs, logo and final product name.
 
 ## Older handover notes
 

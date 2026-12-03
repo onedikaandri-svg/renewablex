@@ -54,16 +54,22 @@ export function formatCurrency(value: number, currency: string, lang: LangCode =
 export function formatCompactCurrency(value: number, currency: string, lang: LangCode = "id"): string {
   const abs = Math.abs(value);
   const sign = value < 0 ? "-" : "";
-  const prefix = currency === "IDR" ? "Rp " : `${currency} `;
   if (currency === "IDR") {
-    if (abs >= 1e12) return `${sign}${prefix}${formatNumber(abs / 1e12, lang, 2)} T`;
-    if (abs >= 1e9) return `${sign}${prefix}${formatNumber(abs / 1e9, lang, 2)} M`;
-    if (abs >= 1e6) return `${sign}${prefix}${formatNumber(abs / 1e6, lang, 1)} jt`;
-  } else {
-    if (abs >= 1e9) return `${sign}${prefix}${formatNumber(abs / 1e9, lang, 2)}B`;
-    if (abs >= 1e6) return `${sign}${prefix}${formatNumber(abs / 1e6, lang, 2)}M`;
-    if (abs >= 1e3) return `${sign}${prefix}${formatNumber(abs / 1e3, lang, 1)}K`;
+    if (lang === "id") {
+      if (abs >= 1e12) return `${sign}Rp ${formatNumber(abs / 1e12, lang, 2)} Triliun`;
+      if (abs >= 1e9) return `${sign}Rp ${formatNumber(abs / 1e9, lang, 2)} Miliar`;
+      if (abs >= 1e6) return `${sign}Rp ${formatNumber(abs / 1e6, lang, 1)} Juta`;
+      return formatCurrency(value, currency, lang, 0);
+    }
+    if (abs >= 1e12) return `${sign}IDR ${formatNumber(abs / 1e12, lang, 2)}T`;
+    if (abs >= 1e9) return `${sign}IDR ${formatNumber(abs / 1e9, lang, 2)}B`;
+    if (abs >= 1e6) return `${sign}IDR ${formatNumber(abs / 1e6, lang, 2)}M`;
+    return `${sign}IDR ${formatNumber(abs, lang, 0)}`;
   }
+  const prefix = `${currency} `;
+  if (abs >= 1e9) return `${sign}${prefix}${formatNumber(abs / 1e9, lang, 2)}B`;
+  if (abs >= 1e6) return `${sign}${prefix}${formatNumber(abs / 1e6, lang, 2)}M`;
+  if (abs >= 1e3) return `${sign}${prefix}${formatNumber(abs / 1e3, lang, 1)}K`;
   return formatCurrency(value, currency, lang, 0);
 }
 
