@@ -3,7 +3,11 @@ import {
   computeActiveCapexBreakdown,
   computeCapexPreIdcPreview,
   deriveDebtRatio,
+  ESDM_GRID_REGIONS,
+  formatYearlyProjectionRow,
   fundingRatioError,
+  getEsdmGridEmissionFactor,
+  getEsdmRegionLabel,
   hasProjectFinanceResult,
   parseNumberDraft,
   resolveFinanceCurrency,
@@ -99,5 +103,44 @@ describe("economics-helpers", () => {
     expect(hasProjectFinanceResult({ project_finance_summary: null })).toBe(false);
     expect(hasProjectFinanceResult({})).toBe(false);
     expect(hasProjectFinanceResult({ project_finance_summary: { finance_mode: "project_finance" } })).toBe(true);
+  });
+
+  it("memetakan faktor emisi grid regional ESDM dan override manual dengan akurat", () => {
+    expect(ESDM_GRID_REGIONS.length).toBeGreaterThanOrEqual(8);
+    expect(getEsdmGridEmissionFactor("jamali")).toBe(0.8);
+    expect(getEsdmGridEmissionFactor("sumatera")).toBe(0.77);
+    expect(getEsdmGridEmissionFactor("kalimantan")).toBe(0.95);
+    expect(getEsdmGridEmissionFactor("sulawesi")).toBe(0.68);
+    expect(getEsdmGridEmissionFactor("kalimantan", 1.12)).toBe(1.12);
+    expect(getEsdmRegionLabel("sumatera", "id")).toBe("Sumatera");
+    expect(getEsdmRegionLabel("custom", "id")).toBe("Input Manual");
+  });
+
+  it("memformat baris tabel proyeksi 25 tahun dengan satuan yang rapi", () => {
+    const formatted = formatYearlyProjectionRow(
+      {
+        year: 12,
+        pv_factor_pct: 94.6,
+        bess_soh_pct: 100.0,
+        pv_generation_kwh: 185_500,
+        curtailed_kwh: 12_400,
+        grid_import_kwh: 45_000,
+        renewable_fraction_pct: 82.5,
+        electricity_savings_idr: 300_000_000,
+        om_cost_idr: 35_000_000,
+        fuel_cost_idr: 0,
+        replacement_capex_idr: 420_000_000,
+        net_cashflow_idr: -155_000_000,
+        cumulative_cashflow_idr: 1_250_000_000,
+        co2_avoided_tco2: 142.3,
+      },
+      "IDR",
+    );
+    expect(formatted.year).toBe(12);
+    expect(formatted.pvFactorLabel).toBe("94.6%");
+    expect(formatted.bessSohLabel).toBe("100.0%");
+    expect(formatted.rfPctLabel).toBe("82.5%");
+    expect(formatted.pvMwhLabel).toContain("185");
+    expect(formatted.co2AvoidedLabel).toContain("142");
   });
 });

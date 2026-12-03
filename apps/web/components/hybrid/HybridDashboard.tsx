@@ -7,6 +7,7 @@ import ElectricalResultsSection from "@/components/hybrid/ElectricalResultsSecti
 import { ProjectFinanceKpiStrip, ProjectFinancePanel } from "@/components/hybrid/ProjectFinancePanel";
 import SystemSchematicSvg from "@/components/hybrid/SystemSchematicSvg";
 import { translateDetailText, translateWarning } from "@/lib/errors-id";
+import { formatYearlyProjectionRow, getEsdmRegionLabel } from "@/lib/economics-helpers";
 import { downloadFile, formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import {
   buildDegradationSeries,
@@ -797,6 +798,69 @@ export default function HybridDashboard({
   }, [degradationData, colors, lang]);
 
   // 5. Arus Kas Tahunan + Kumulatif & Rincian LCOE
+  const yearlyProjection = result.yearly_projection ?? [];
+
+  const yearlyPvBessOption = useMemo<EChartsOption>(() => {
+    if (yearlyProjection.length === 0) return {};
+    const years = yearlyProjection.map((r) => `Thn ${r.year}`);
+    const pvMwh = yearlyProjection.map((r) => Number((r.pv_generation_kwh / 1000).toFixed(2)));
+    const sohPct = yearlyProjection.map((r) => Number(r.bess_soh_pct.toFixed(1)));
+    return {
+      tooltip: {
+        trigger: "axis",
+        backgroundColor: colors.surface,
+        borderColor: colors.border,
+        textStyle: { color: colors.text },
+      },
+      legend: {
+        data: ["Produksi PV (MWh)", "SOH BESS (%)"],
+        bottom: 0,
+        textStyle: { color: colors.muted },
+      },
+      grid: { left: 56, right: 56, top: 28, bottom: 44 },
+      xAxis: {
+        type: "category",
+        data: years,
+        axisLabel: { color: colors.muted },
+      },
+      yAxis: [
+        {
+          type: "value",
+          name: "MWh",
+          axisLabel: { color: colors.muted },
+          splitLine: { lineStyle: { color: colors.border } },
+        },
+        {
+          type: "value",
+          name: "SOH %",
+          min: 0,
+          max: 105,
+          axisLabel: { color: colors.muted, formatter: "{value}%" },
+          splitLine: { show: false },
+        },
+      ],
+      series: [
+        {
+          name: "Produksi PV (MWh)",
+          type: "bar",
+          data: pvMwh,
+          itemStyle: { color: colors.pv, borderRadius: [3, 3, 0, 0] },
+        },
+        {
+          name: "SOH BESS (%)",
+          type: "line",
+          yAxisIndex: 1,
+          data: sohPct,
+          smooth: false,
+          symbol: "circle",
+          symbolSize: 6,
+          lineStyle: { width: 2.5, color: colors.bess },
+          itemStyle: { color: colors.bess },
+        },
+      ],
+    };
+  }, [yearlyProjection, colors]);
+
   const cashflowOption = useMemo<EChartsOption>(() => {
     const years = result.cashflow_schedule.map((r) => `${r.year}`);
     const net = result.cashflow_schedule.map((r) => Math.round(r.net_cash_flow / 1e6));
@@ -913,9 +977,15 @@ export default function HybridDashboard({
       "tax_outflow",
       "net_cash_flow",
       "cumulative_cash_flow",
+      "pv_factor_pct",
+      "bess_soh_pct",
+      "curtailed_kwh",
+      "co2_avoided_tco2",
     ];
-    const rows = result.cashflow_schedule.map((r) =>
-      [
+    const projByYear = new Map(yearlyProjection.map((p) => [p.year, p]));
+    const rows = result.cashflow_schedule.map((r) => {
+      const yp = projByYear.get(r.year);
+      return [
         r.year,
         r.served_load_kwh,
         r.pv_generation_kwh,
@@ -930,8 +1000,12 @@ export default function HybridDashboard({
         r.tax_outflow,
         r.net_cash_flow,
         r.cumulative_cash_flow,
-      ].join(","),
-    );
+        yp ? yp.pv_factor_pct : "",
+        yp ? yp.bess_soh_pct : "",
+        yp ? yp.curtailed_kwh : "",
+        yp ? yp.co2_avoided_tco2 : "",
+      ].join(",");
+    });
     downloadFile("cashflow_schedule.csv", [header.join(","), ...rows].join("\n"), "text/csv;charset=utf-8");
   }
 
@@ -1083,11 +1157,97 @@ export default function HybridDashboard({
         <div className="kpi">
           <span>{tr(lang, "Avoided Emissions", "Emisi CO2e Dihindari", "CO2削減量")}</span>
           <b className="pos">
-            {em ? `${formatNumber(em.avoided_emissions_tons_co2e, lang, 0)} ${tr(lang, "tCO2e", "ton CO2e", "t-CO2e")}` : "-"}
+            {em ? `${formatNumber(em.lifetime_co2_avoided_tco2 ?? em.avoided_emissions_tons_co2e, lang, 0)} ${tr(lang, "tCO2e", "ton CO2e", "t-CO2e")}` : "-"}
           </b>
           <span>{em ? `Baseline grid ${em.grid_emission_factor_kg_co2e_per_kwh} kg/kWh` : ""}</span>
         </div>
+
+        {((result.summary.pv_curtailed_kwh ?? result.summary.curtailment_kwh) > 0 ||
+          config.simulation.dispatch_params.export_policy === "zero_export") && (
+          <div className="kpi">
+            <span>Energi PV Terbuang (Curtailed)</span>
+            <b className="tabular-nums">
+              {formatNumber((result.summary.pv_curtailed_kwh ?? result.summary.curtailment_kwh) / 1000, lang, 2)} MWh/thn
+            </b>
+            <span className="tabular-nums">
+              {formatNumber(result.summary.curtailment_pct ?? 0, lang, 1)}% ({result.summary.curtailment_hours ?? 0} jam)
+            </span>
+          </div>
+        )}
       </div>
+
+      {(result.summary.curtailment_pct ?? 0) > 10 && (
+        <div className="state warn" role="note" style={{ marginTop: "0.75rem" }}>
+          <p>
+            Curtailment cukup tinggi; pertimbangkan penambahan BESS atau penyesuaian kapasitas PV agar pemanfaatan energi optimal.
+          </p>
+        </div>
+      )}
+
+      {em && (
+        <section className="card" style={{ marginTop: "1rem" }} aria-labelledby="h-esdm-emissions">
+          <div className="card-header">
+            <h2 id="h-esdm-emissions">Dampak Lingkungan &amp; Emisi Karbon (Grid ESDM)</h2>
+            <span className="chip tabular-nums">
+              {getEsdmRegionLabel(em.grid_emission_region, lang === "en" ? "en" : "id")} ({formatNumber(em.grid_emission_factor_kg_co2e_per_kwh, lang, 2)} kg CO2e/kWh)
+            </span>
+          </div>
+          <div className="kpis" style={{ marginTop: "0.5rem" }}>
+            <div className="kpi">
+              <span>Reduksi Emisi Tahun 1</span>
+              <b className="pos tabular-nums">
+                {formatNumber(em.annual_co2_avoided_tco2_yr1 ?? em.avoided_emissions_tons_co2e / Math.max(config.simulation.project_lifetime_years, 1), lang, 1)} tCO2e/thn
+              </b>
+              <span className="tabular-nums">
+                Estimasi setara {formatNumber(em.equivalent_trees_per_year ?? 0, lang, 0)} pohon/thn
+              </span>
+            </div>
+            <div className="kpi">
+              <span>Total Reduksi {config.simulation.project_lifetime_years} Tahun</span>
+              <b className="pos tabular-nums">
+                {formatNumber(em.lifetime_co2_avoided_tco2 ?? em.avoided_emissions_tons_co2e, lang, 1)} tCO2e
+              </b>
+              <span className="tabular-nums">
+                Penurunan {formatNumber(em.emissions_reduction_pct ?? 0, lang, 1)}% dari baseline
+              </span>
+            </div>
+            <div className="kpi">
+              <span>Perbandingan Baseline vs Hybrid</span>
+              <b className="tabular-nums">
+                {formatNumber(em.baseline_emissions_tco2 ?? em.baseline_grid_emissions_kg_co2e / 1000, lang, 0)} vs {formatNumber(em.project_emissions_tco2 ?? em.project_emissions_kg_co2e / 1000, lang, 0)} tCO2e
+              </b>
+              <span>Total umur proyek</span>
+            </div>
+          </div>
+          {(() => {
+            const baseT = em.baseline_emissions_tco2 ?? em.baseline_grid_emissions_kg_co2e / 1000;
+            const projT = em.project_emissions_tco2 ?? em.project_emissions_kg_co2e / 1000;
+            const hybridWidthPct = baseT > 0 ? Math.max(0, Math.min(100, (projT / baseT) * 100)) : 0;
+            return (
+              <div style={{ marginTop: "0.75rem", display: "grid", gap: "0.45rem" }}>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                  <span className="muted" style={{ width: "86px", fontSize: "0.82rem" }}>Baseline</span>
+                  <div style={{ flex: 1, height: "10px", background: "var(--surface-subtle)", borderRadius: "4px", overflow: "hidden", border: "1px solid var(--border)" }}>
+                    <div style={{ width: "100%", height: "100%", background: "var(--muted)" }} />
+                  </div>
+                  <span className="tabular-nums" style={{ width: "92px", textAlign: "right", fontSize: "0.82rem" }}>
+                    {formatNumber(baseT, lang, 0)} tCO2e
+                  </span>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: "0.65rem" }}>
+                  <span className="muted" style={{ width: "86px", fontSize: "0.82rem" }}>Hybrid</span>
+                  <div style={{ flex: 1, height: "10px", background: "var(--surface-subtle)", borderRadius: "4px", overflow: "hidden", border: "1px solid var(--border)" }}>
+                    <div style={{ width: `${hybridWidthPct}%`, height: "100%", background: "var(--success)" }} />
+                  </div>
+                  <span className="tabular-nums" style={{ width: "92px", textAlign: "right", fontSize: "0.82rem" }}>
+                    {formatNumber(projT, lang, 0)} tCO2e
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+        </section>
+      )}
 
       {pfSummary && <ProjectFinanceKpiStrip summary={pfSummary} curr={curr} lang={lang} />}
 
@@ -1833,6 +1993,67 @@ export default function HybridDashboard({
         {activeTab === "finance" && (
           <div id="panel-finance" role="tabpanel" aria-labelledby="tab-finance">
             {pfSummary && <ProjectFinancePanel result={result} curr={curr} lang={lang} />}
+
+            {yearlyProjection.length > 0 && (
+              <section className="card" style={{ marginBottom: "1rem" }} aria-labelledby="h-yearly-projection">
+                <div className="card-header">
+                  <div>
+                    <h2 id="h-yearly-projection">Proyeksi {yearlyProjection.length} Tahun &amp; Degradasi Aset</h2>
+                    <p className="note">
+                      Tren produksi PV tahunan, pemulihan SOH BESS pada tahun penggantian, serta ringkasan arus kas dan emisi.
+                    </p>
+                  </div>
+                  <span className="chip tabular-nums">Tahun 1 - {yearlyProjection.length}</span>
+                </div>
+                <EChart
+                  option={yearlyPvBessOption}
+                  height={300}
+                  ariaLabel="Grafik tren produksi PV dalam MWh dan SOH BESS dalam persen dari Tahun 1 sampai akhir umur proyek."
+                />
+                <details className="more" style={{ marginTop: "0.75rem" }}>
+                  <summary>Tabel Proyeksi {yearlyProjection.length} Tahun (Ringkas per Tahun)</summary>
+                  <div className="tw" tabIndex={0} role="region" aria-label="Tabel proyeksi degradasi dan arus kas 25 tahun">
+                    <table className="sens-main">
+                      <caption>Proyeksi teknis, arus kas, dan reduksi emisi tahunan</caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Tahun</th>
+                          <th scope="col">Faktor PV</th>
+                          <th scope="col">SOH BESS</th>
+                          <th scope="col">PV (MWh)</th>
+                          <th scope="col">Curtailed (MWh)</th>
+                          <th scope="col">Impor Grid (MWh)</th>
+                          <th scope="col">RF</th>
+                          <th scope="col">Arus Kas Bersih</th>
+                          <th scope="col">Kumulatif</th>
+                          <th scope="col">CO2 Dihindari (tCO2e)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {yearlyProjection.map((yrRow) => {
+                          const fmt = formatYearlyProjectionRow(yrRow, curr);
+                          return (
+                            <tr key={yrRow.year}>
+                              <th scope="row">{fmt.year}</th>
+                              <td className="tabular-nums">{fmt.pvFactorLabel}</td>
+                              <td className="tabular-nums">{fmt.bessSohLabel}</td>
+                              <td className="tabular-nums">{fmt.pvMwhLabel}</td>
+                              <td className="tabular-nums">{fmt.curtailedMwhLabel}</td>
+                              <td className="tabular-nums">{fmt.gridImportMwhLabel}</td>
+                              <td className="tabular-nums">{fmt.rfPctLabel}</td>
+                              <td className="tabular-nums">{fmt.netCashflowLabel}</td>
+                              <td className="tabular-nums">{fmt.cumulativeCashflowLabel}</td>
+                              <td className="tabular-nums">{fmt.co2AvoidedLabel}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              </section>
+            )}
+
             <div className="grid-2">
               <div className="chart-card">
                 <div className="chart-head">

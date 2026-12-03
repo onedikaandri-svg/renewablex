@@ -1,4 +1,4 @@
-import type { HybridProjectConfig } from "@/lib/hybrid-types";
+import type { HybridProjectConfig, YearlyProjectionRow } from "@/lib/hybrid-types";
 
 export const FINANCE_CURRENCIES = ["IDR", "USD", "JPY"] as const;
 
@@ -171,4 +171,82 @@ export function hasProjectFinanceResult(result: {
   project_finance_summary?: unknown;
 }): boolean {
   return result.project_finance_summary != null;
+}
+
+export interface EsdmGridRegionOption {
+  id: string;
+  labelId: string;
+  labelEn: string;
+  factorKgPerKwh: number;
+}
+
+export const ESDM_GRID_REGIONS: readonly EsdmGridRegionOption[] = [
+  { id: "jamali", labelId: "Jawa-Madura-Bali (Jamali)", labelEn: "Java-Madura-Bali (Jamali)", factorKgPerKwh: 0.80 },
+  { id: "sumatera", labelId: "Sumatera", labelEn: "Sumatra", factorKgPerKwh: 0.77 },
+  { id: "kalimantan", labelId: "Kalimantan", labelEn: "Kalimantan", factorKgPerKwh: 0.95 },
+  { id: "sulawesi", labelId: "Sulawesi", labelEn: "Sulawesi", factorKgPerKwh: 0.68 },
+  { id: "nusa_tenggara", labelId: "Nusa Tenggara", labelEn: "Nusa Tenggara", factorKgPerKwh: 0.84 },
+  { id: "maluku_papua", labelId: "Maluku & Papua", labelEn: "Maluku & Papua", factorKgPerKwh: 0.73 },
+  { id: "nasional", labelId: "Rata-rata Nasional Indonesia", labelEn: "Indonesia National Average", factorKgPerKwh: 0.82 },
+  { id: "isolated_pltd", labelId: "Sistem Isolated PLTD", labelEn: "Isolated Diesel Grid (PLTD)", factorKgPerKwh: 0.72 },
+];
+
+export function getEsdmGridEmissionFactor(
+  region: string | null | undefined,
+  customFactor?: number | null,
+): number {
+  if (customFactor != null && Number.isFinite(customFactor) && customFactor >= 0) {
+    return customFactor;
+  }
+  const found = ESDM_GRID_REGIONS.find((r) => r.id === region);
+  return found ? found.factorKgPerKwh : 0.80;
+}
+
+export function getEsdmRegionLabel(
+  region: string | null | undefined,
+  lang: "id" | "en" = "id",
+): string {
+  if (!region || region === "custom") {
+    return lang === "en" ? "Custom Factor" : "Input Manual";
+  }
+  const found = ESDM_GRID_REGIONS.find((r) => r.id === region);
+  if (!found) return region;
+  return lang === "en" ? found.labelEn : found.labelId;
+}
+
+export interface FormattedYearlyProjectionRow {
+  year: number;
+  pvFactorLabel: string;
+  bessSohLabel: string;
+  pvMwhLabel: string;
+  curtailedMwhLabel: string;
+  gridImportMwhLabel: string;
+  rfPctLabel: string;
+  netCashflowLabel: string;
+  cumulativeCashflowLabel: string;
+  co2AvoidedLabel: string;
+}
+
+export function formatYearlyProjectionRow(
+  row: YearlyProjectionRow,
+  currencyCode: string = "IDR",
+): FormattedYearlyProjectionRow {
+  const numFmt = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 1 });
+  const curFmt = new Intl.NumberFormat("id-ID", {
+    style: "currency",
+    currency: currencyCode || "IDR",
+    maximumFractionDigits: 0,
+  });
+  return {
+    year: row.year,
+    pvFactorLabel: `${row.pv_factor_pct.toFixed(1)}%`,
+    bessSohLabel: `${row.bess_soh_pct.toFixed(1)}%`,
+    pvMwhLabel: numFmt.format(row.pv_generation_kwh / 1000),
+    curtailedMwhLabel: numFmt.format(row.curtailed_kwh / 1000),
+    gridImportMwhLabel: numFmt.format(row.grid_import_kwh / 1000),
+    rfPctLabel: `${row.renewable_fraction_pct.toFixed(1)}%`,
+    netCashflowLabel: curFmt.format(row.net_cashflow_idr),
+    cumulativeCashflowLabel: curFmt.format(row.cumulative_cashflow_idr),
+    co2AvoidedLabel: numFmt.format(row.co2_avoided_tco2),
+  };
 }
