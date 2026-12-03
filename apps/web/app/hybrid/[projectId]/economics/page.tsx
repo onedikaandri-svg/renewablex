@@ -1,6 +1,7 @@
 "use client";
 
 import { use, useRef, useState } from "react";
+import { CapexBoqPanel } from "@/components/hybrid/CapexBoqPanel";
 import HybridShell from "@/components/hybrid/HybridShell";
 import { NullableNumberField, NumberField } from "@/components/hybrid/NumberField";
 import {
@@ -14,7 +15,7 @@ import {
   resolveOperationYears,
 } from "@/lib/economics-helpers";
 import { formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
-import type { HybridCurrencyCode, HybridProjectConfig } from "@/lib/hybrid-types";
+import type { CapexPreviewResponse, HybridCurrencyCode, HybridProjectConfig } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
 
@@ -33,6 +34,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
   const { project, result, ready, updateProject } = useHybridProject(projectId);
   const { lang } = usePreferences();
   const [activeTab, setActiveTab] = useState<EconomicsTab>("general");
+  const [capexPreview, setCapexPreview] = useState<CapexPreviewResponse | null>(null);
   const tabRefs = useRef<Partial<Record<EconomicsTab, HTMLButtonElement | null>>>({});
 
   if (!ready) {
@@ -186,10 +188,29 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
         </div>
         <div className="summary-metric-item">
           <span>{tr(lang, "Total CAPEX (Pre-IDC)", "Total CAPEX (Pre-IDC)", "総CAPEX（IDC前）")}</span>
-          <b>{formatCompactCurrency(totalCapexPreIdc, curr, lang)}</b>
-          <span>
-            PV {formatCompactCurrency(capex.pv, curr, lang)}, BESS {formatCompactCurrency(capex.bess, curr, lang)}, Biomass{" "}
-            {formatCompactCurrency(capex.biomass, curr, lang)}, Diesel {formatCompactCurrency(capex.diesel, curr, lang)}
+          <b className="tabular-nums">
+            {formatCompactCurrency(capexPreview?.total_capex_pre_idc_idr ?? totalCapexPreIdc, curr, lang)}
+          </b>
+          <span className="tabular-nums">
+            {[
+              (capexPreview?.category_totals_idr.pv ?? capex.pv) > 0 || project.components.pv.enabled
+                ? `PV ${formatCompactCurrency(capexPreview?.category_totals_idr.pv ?? capex.pv, curr, lang)}`
+                : null,
+              (capexPreview?.category_totals_idr.bess ?? capex.bess) > 0 || project.components.bess.enabled
+                ? `BESS ${formatCompactCurrency(capexPreview?.category_totals_idr.bess ?? capex.bess, curr, lang)}`
+                : null,
+              (capexPreview?.category_totals_idr.biomass ?? capex.biomass) > 0 || project.components.biomass.enabled
+                ? `Biomass ${formatCompactCurrency(capexPreview?.category_totals_idr.biomass ?? capex.biomass, curr, lang)}`
+                : null,
+              (capexPreview?.category_totals_idr.diesel ?? capex.diesel) > 0 || project.components.diesel.enabled
+                ? `Diesel ${formatCompactCurrency(capexPreview?.category_totals_idr.diesel ?? capex.diesel, curr, lang)}`
+                : null,
+              (capexPreview?.non_epc_subtotal_idr ?? (fin.land_and_site_capex + fin.development_and_consultancy_capex)) > 0
+                ? `Non-EPC ${formatCompactCurrency(capexPreview?.non_epc_subtotal_idr ?? (fin.land_and_site_capex + fin.development_and_consultancy_capex), curr, lang)}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(", ") || tr(lang, "No active CAPEX component yet", "Belum ada komponen CAPEX aktif", "有効なCAPEX項目なし")}
           </span>
         </div>
         <div className="summary-metric-item">
@@ -528,62 +549,14 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
       )}
 
       {activeTab === "capex" && (
-        <div id="econ-panel-capex" role="tabpanel" aria-labelledby="econ-tab-capex">
-          <div className="grid-2">
-            {project.components.pv.enabled && (
-              <section className="card" aria-labelledby="h-econ-capex-pv">
-                <div className="card-header"><h2 id="h-econ-capex-pv">CAPEX PV</h2></div>
-                {numField("econ-pv-capex", `CAPEX PV (${curr}/kWp)`, fin.pv_capex_per_kwp, (v) => patchFinance({ pv_capex_per_kwp: v }), { min: 0 })}
-                <p className="note">Total pratinjau PV: {formatCompactCurrency(capex.pv, curr, lang)} ({formatPercent(capex.epc > 0 ? capex.pv / capex.epc : 0, lang, 1)} dari EPC)</p>
-              </section>
-            )}
-            {project.components.bess.enabled && (
-              <section className="card" aria-labelledby="h-econ-capex-bess">
-                <div className="card-header"><h2 id="h-econ-capex-bess">CAPEX BESS</h2></div>
-                {numField("econ-bess-capex", `CAPEX BESS (${curr}/kWh)`, fin.bess_capex_per_kwh, (v) => patchFinance({ bess_capex_per_kwh: v }), { min: 0 })}
-                <p className="note">Total pratinjau BESS: {formatCompactCurrency(capex.bess, curr, lang)}</p>
-              </section>
-            )}
-            {project.components.biomass.enabled && (
-              <section className="card" aria-labelledby="h-econ-capex-biomass">
-                <div className="card-header"><h2 id="h-econ-capex-biomass">CAPEX Biomass</h2></div>
-                {numField("econ-bio-capex", `CAPEX Biomass (${curr}/kW)`, fin.biomass_capex_per_kw, (v) => patchFinance({ biomass_capex_per_kw: v }), { min: 0 })}
-                <p className="note">Total pratinjau Biomass: {formatCompactCurrency(capex.biomass, curr, lang)}</p>
-              </section>
-            )}
-            {project.components.diesel.enabled && (
-              <section className="card" aria-labelledby="h-econ-capex-diesel">
-                <div className="card-header"><h2 id="h-econ-capex-diesel">CAPEX Diesel</h2></div>
-                {numField("econ-diesel-capex", `CAPEX Diesel (${curr}/kW)`, fin.diesel_capex_per_kw, (v) => patchFinance({ diesel_capex_per_kw: v }), { min: 0 })}
-                <p className="note">Total pratinjau Diesel: {formatCompactCurrency(capex.diesel, curr, lang)}</p>
-              </section>
-            )}
-          </div>
-          {capex.epc === 0 && (
-            <div className="state" role="status" style={{ marginTop: "1rem" }}>
-              <p>{tr(lang, "No active generation component yet. Enable PV, BESS, Biomass, or Diesel on the system design page.", "Belum ada komponen pembangkit aktif. Aktifkan PV, BESS, Biomass, atau Diesel di halaman desain sistem.", "有効な発電コンポーネントがありません。システム設計ページで有効化してください。")}</p>
-            </div>
-          )}
-          <section className="card" aria-labelledby="h-econ-capex-extra" style={{ marginTop: "1rem" }}>
-            <div className="card-header"><h2 id="h-econ-capex-extra">{tr(lang, "Development, Land, VAT & Working Capital", "Pengembangan, Lahan, PPN & Modal Kerja", "開発・土地・VAT・運転資金")}</h2></div>
-            <div className="grid-2">
-              {numField("econ-land", `${tr(lang, "Land & Site", "Lahan & Tapak", "土地・敷地")} (${curr})`, fin.land_and_site_capex, (v) => patchFinance({ land_and_site_capex: v }), { min: 0 })}
-              {numField("econ-dev", `${tr(lang, "Development & Consultancy", "Pengembangan & Konsultasi", "開発・コンサル費用")} (${curr})`, fin.development_and_consultancy_capex, (v) => patchFinance({ development_and_consultancy_capex: v }), { min: 0 })}
-            </div>
-            <div className="grid-2">
-              {numField("econ-bos", `${tr(lang, "BOS & Other Costs", "Biaya BOS & Lainnya", "BOS・その他費用")} (${curr})`, fin.bos_and_other_capex, (v) => patchFinance({ bos_and_other_capex: v }), { min: 0 })}
-              {pctField("econ-contingency", tr(lang, "Contingency (% of EPC)", "Contingency (% dari EPC)", "予備費（EPCの%）"), fin.contingency_fraction_of_epc, (v) => patchFinance({ contingency_fraction_of_epc: v }))}
-            </div>
-            <div className="grid-2">
-              {pctField("econ-vat", tr(lang, "CAPEX VAT Rate (%)", "Tarif PPN CAPEX (%)", "CAPEX VAT率（%）"), fin.vat_rate, (v) => patchFinance({ vat_rate: v }))}
-              {pctField("econ-vat-credit", tr(lang, "Creditable CAPEX VAT (%)", "PPN CAPEX Dapat Dikreditkan (%)", "仕入税額控除可能なCAPEX VAT（%）"), fin.capex_vat_creditable_fraction, (v) => patchFinance({ capex_vat_creditable_fraction: v }))}
-            </div>
-            <div className="grid-2">
-              {numField("econ-wc", tr(lang, "Working Capital (months of Year 1 OPEX)", "Modal Kerja (bulan OPEX Tahun 1)", "運転資金（初年度OPEXの月数）"), fin.working_capital_months_of_yr1_opex, (v) => patchFinance({ working_capital_months_of_yr1_opex: v }), { min: 0, step: 0.5 })}
-            </div>
-            <p className="note">{tr(lang, "Component CAPEX stays separate per active component. IDC and non-recoverable VAT are calculated by the backend.", "CAPEX tiap komponen aktif tetap terpisah. IDC dan PPN yang tidak dapat dikreditkan dihitung backend.", "有効コンポーネントごとのCAPEXは分離したままです。IDCと控除できないVATはバックエンドが計算します。")}</p>
-          </section>
-        </div>
+        <CapexBoqPanel
+          project={project}
+          lang={lang}
+          curr={curr}
+          patchFinance={patchFinance}
+          pctField={pctField}
+          onPreviewChange={setCapexPreview}
+        />
       )}
 
       {activeTab === "financing" && (

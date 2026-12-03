@@ -1,6 +1,8 @@
 import { API_URL, ApiError, NetworkError, parseProblems } from "@/lib/api";
 import type { LangCode } from "@/lib/preferences";
 import type {
+  BoqParseResponse,
+  CapexPreviewResponse,
   ElectricalAutoSizeResponse,
   ElectricalNetworkConfig,
   ElectricalPresetsResponse,
@@ -332,6 +334,12 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       finance_mode: cfg.finance.finance_mode ?? "simple",
       fx_idr_per_usd: cfg.finance.fx_idr_per_usd ?? 17500.0,
       fx_jpy_per_usd: cfg.finance.fx_jpy_per_usd ?? 155.0,
+      fx_jpy_to_idr: cfg.finance.fx_jpy_to_idr ?? 107.58,
+      capex_input_mode: cfg.finance.capex_input_mode ?? "unit_rate",
+      ...(cfg.finance.component_capex_breakdown != null
+        ? { component_capex_breakdown: cfg.finance.component_capex_breakdown }
+        : {}),
+      ...(cfg.finance.boq_packages != null ? { boq_packages: cfg.finance.boq_packages } : {}),
       construction_years: cfg.finance.construction_years ?? 0,
       operation_years: cfg.finance.operation_years ?? null,
       year_1_ramp_up_fraction: cfg.finance.year_1_ramp_up_fraction ?? 1.0,
@@ -487,6 +495,111 @@ export async function autoSizeElectricalNetwork(
       electrical_network: electricalNetwork,
       ...(componentPeakKw ? { component_peak_kw: componentPeakKw } : {}),
       ...(targetId ? { target_id: targetId } : {}),
+    },
+    signal,
+  );
+}
+
+export function getBoqTemplateUrl(
+  format: "xlsx" | "csv",
+  fxIdrPerUsd = 17500,
+  fxIdrPerJpy = 107.58,
+): string {
+  const qs = new URLSearchParams({
+    format,
+    fx_idr_per_usd: String(fxIdrPerUsd),
+    fx_idr_per_jpy: String(fxIdrPerJpy),
+  });
+  return `${API_URL}/v1/hybrid/boq/template?${qs.toString()}`;
+}
+
+export async function parseBoqFile(
+  file: File,
+  fxIdrPerUsd = 17500,
+  fxIdrPerJpy = 107.58,
+  signal?: AbortSignal,
+): Promise<BoqParseResponse> {
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("fx_idr_per_usd", String(fxIdrPerUsd));
+  fd.append("fx_idr_per_jpy", String(fxIdrPerJpy));
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/v1/hybrid/boq/parse`, {
+      method: "POST",
+      body: fd,
+      signal,
+    });
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    throw new NetworkError(`Tidak bisa terhubung ke mesin hitung di ${API_URL}.`);
+  }
+  if (res.status === 422) {
+    const data = await res.json();
+    throw new ApiError(parseProblems(data.detail));
+  }
+  if (!res.ok) {
+    throw new NetworkError(`Gagal memproses file BoQ (HTTP ${res.status}).`);
+  }
+  return res.json();
+}
+
+export async function parseBoqText(
+  rawText: string,
+  fxIdrPerUsd = 17500,
+  fxIdrPerJpy = 107.58,
+  signal?: AbortSignal,
+): Promise<BoqParseResponse> {
+  return postJson<BoqParseResponse>(
+    "/v1/hybrid/boq/parse",
+    {
+      raw_text: rawText,
+      fx_idr_per_usd: fxIdrPerUsd,
+      fx_idr_per_jpy: fxIdrPerJpy,
+    },
+    signal,
+  );
+}
+
+export async function previewHybridCapex(
+  cfg: HybridProjectConfig,
+  signal?: AbortSignal,
+): Promise<CapexPreviewResponse> {
+  const f = cfg.finance;
+  const c = cfg.components;
+  const bessKw = c.bess.enabled
+    ? Math.max(c.bess.max_charge_kw ?? 0, c.bess.max_discharge_kw ?? 0)
+    : 0;
+  return postJson<CapexPreviewResponse>(
+    "/v1/hybrid/capex/preview",
+    {
+      pv_kwp: c.pv.enabled ? c.pv.capacity_kwp : 0,
+      bess_kwh: c.bess.enabled ? c.bess.nominal_capacity_kwh : 0,
+      bess_kw: bessKw,
+      biomass_kwe: c.biomass.enabled ? c.biomass.rated_capacity_kw : 0,
+      diesel_kwe: c.diesel.enabled ? c.diesel.rated_capacity_kw : 0,
+      capex_input_mode: f.capex_input_mode ?? "unit_rate",
+      pv_capex: f.pv_capex ?? null,
+      pv_capex_per_kwp: f.pv_capex_per_kwp,
+      bess_capex: f.bess_capex ?? null,
+      bess_capex_per_kwh: f.bess_capex_per_kwh,
+      biomass_capex: f.biomass_capex ?? null,
+      biomass_capex_per_kw: f.biomass_capex_per_kw,
+      diesel_capex: f.diesel_capex ?? null,
+      diesel_capex_per_kw: f.diesel_capex_per_kw,
+      bos_and_other_capex: f.bos_and_other_capex,
+      land_and_site_capex: f.land_and_site_capex,
+      development_and_consultancy_capex: f.development_and_consultancy_capex,
+      fx_idr_per_usd: f.fx_idr_per_usd ?? 17500,
+      fx_jpy_to_idr: f.fx_jpy_to_idr ?? 107.58,
+      contingency_fraction_of_epc: f.contingency_fraction_of_epc,
+      vat_rate: f.vat_rate,
+      capex_vat_creditable_fraction: f.capex_vat_creditable_fraction,
+      ...(f.component_capex_breakdown != null
+        ? { component_capex_breakdown: f.component_capex_breakdown }
+        : {}),
+      ...(f.boq_packages != null ? { boq_packages: f.boq_packages } : {}),
     },
     signal,
   );

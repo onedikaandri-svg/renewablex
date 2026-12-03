@@ -1,3 +1,118 @@
+export type CapexInputMode = "unit_rate" | "component_breakdown" | "boq_upload";
+
+export type CapexCategory =
+  | "pv"
+  | "bess"
+  | "biomass"
+  | "diesel"
+  | "electrical_bos"
+  | "ems_scada"
+  | "civil_work"
+  | "indirect_epc"
+  | "non_epc";
+
+export type BoqCurrency = "IDR" | "USD" | "JPY";
+
+export interface ComponentCapexBreakdown {
+  module_idr_per_kwp: number;
+  inverter_idr_per_kwp: number;
+  mounting_idr_per_kwp: number;
+  bos_install_idr_per_kwp: number;
+  other_fixed_idr: number;
+  battery_pack_idr_per_kwh: number;
+  pcs_idr_per_kw: number;
+  ems_bms_fixed_idr: number;
+  install_civil_fixed_idr: number;
+  boiler_gasifier_idr_per_kwe: number;
+  turbine_gen_idr_per_kwe: number;
+  fuel_handling_fixed_idr: number;
+  civil_mechanical_fixed_idr: number;
+  electrical_interconnection_fixed_idr: number;
+  genset_idr_per_kwe: number;
+  fuel_system_fixed_idr: number;
+  install_sync_fixed_idr: number;
+  electrical_bos_fixed_idr: number;
+  ems_scada_fixed_idr: number;
+  civil_work_fixed_idr: number;
+  indirect_epc_fixed_idr: number;
+}
+
+export interface BoqLineItem {
+  category: CapexCategory;
+  item_name: string;
+  qty: number;
+  unit: string;
+  unit_price: number;
+  currency: BoqCurrency;
+}
+
+export interface BoqPackage {
+  package_id: string;
+  package_name: string;
+  vendor_name?: string | null;
+  profit_overhead_pct: number;
+  prices_include_vat: boolean;
+  items: BoqLineItem[];
+}
+
+export interface BoqParsedItem extends BoqLineItem {
+  subtotal_orig: number;
+  subtotal_idr: number;
+  category_inferred: boolean;
+}
+
+export interface BoqAuditWarning {
+  row: number;
+  item_name: string;
+  expected_idr: number;
+  reported_idr: number;
+  diff_idr: number;
+  message: string;
+}
+
+export interface BoqParseResponse {
+  fx_idr_per_usd: number;
+  fx_idr_per_jpy: number;
+  items: BoqParsedItem[];
+  category_subtotals_idr: Record<CapexCategory, number>;
+  total_idr: number;
+  audit_warnings: BoqAuditWarning[];
+}
+
+export interface CapexPreviewPackageSummary {
+  package_id: string;
+  package_name: string;
+  vendor_name: string | null;
+  direct_subtotal_idr: number;
+  profit_overhead_pct: number;
+  profit_overhead_idr: number;
+  gross_incl_oh_idr: number;
+  prices_include_vat: boolean;
+  extracted_vat_idr: number;
+  ex_vat_subtotal_idr: number;
+  item_count: number;
+}
+
+export interface CapexPreviewResponse {
+  capex_input_mode: CapexInputMode;
+  category_totals_idr: Record<CapexCategory, number>;
+  effective_unit_rates: {
+    pv_idr_per_kwp: number;
+    bess_idr_per_kwh: number;
+    biomass_idr_per_kwe: number;
+    diesel_idr_per_kwe: number;
+  };
+  epc_subtotal_idr: number;
+  non_epc_subtotal_idr: number;
+  profit_overhead_total_idr: number;
+  contingency_idr: number;
+  vat_idr: number;
+  non_recoverable_vat_idr: number;
+  total_capex_pre_idc_idr: number;
+  total_capex_incl_vat_idr: number;
+  package_summaries: CapexPreviewPackageSummary[];
+}
+
 export type DispatchStrategyId =
   | "self_consumption"
   | "load_following"
@@ -580,6 +695,11 @@ export interface HybridProjectConfig {
     tariff_escalation_pct_per_year?: number;
     fuel_escalation_pct_per_year?: number;
     om_escalation_pct_per_year?: number;
+    // CAPEX Multi-Mode (Unit Rate, Component Breakdown, BoQ Multi-Paket)
+    capex_input_mode?: CapexInputMode;
+    fx_jpy_to_idr?: number;
+    component_capex_breakdown?: ComponentCapexBreakdown | null;
+    boq_packages?: BoqPackage[] | null;
     grid_emission_region?: string | null;
     custom_grid_emission_factor_kg_per_kwh?: number | null;
     diesel_emission_factor_kg_per_liter?: number;
