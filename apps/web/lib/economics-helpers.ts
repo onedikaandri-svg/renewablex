@@ -1,4 +1,4 @@
-import type { HybridProjectConfig, YearlyProjectionRow } from "@/lib/hybrid-types";
+import type { CapexWarning, HybridProjectConfig, YearlyProjectionRow } from "@/lib/hybrid-types";
 
 export const FINANCE_CURRENCIES = ["IDR", "USD", "JPY"] as const;
 
@@ -92,19 +92,134 @@ export interface ActiveCapexBreakdown {
 // Pratinjau tampilan saja. Angka resmi CAPEX, IDC, dan PPN dihitung backend saat simulasi.
 export function computeActiveCapexBreakdown(project: HybridProjectConfig): ActiveCapexBreakdown {
   const { components, finance } = project;
-  const pv = components.pv.enabled
-    ? finance.pv_capex ?? components.pv.capacity_kwp * finance.pv_capex_per_kwp
-    : 0;
-  const bess = components.bess.enabled
-    ? finance.bess_capex ?? components.bess.nominal_capacity_kwh * finance.bess_capex_per_kwh
-    : 0;
-  const biomass = components.biomass.enabled
-    ? finance.biomass_capex ?? components.biomass.rated_capacity_kw * finance.biomass_capex_per_kw
-    : 0;
-  const diesel = components.diesel.enabled
-    ? finance.diesel_capex ?? components.diesel.rated_capacity_kw * finance.diesel_capex_per_kw
-    : 0;
+  const pv =
+    components.pv.enabled && components.pv.capacity_kwp > 0
+      ? finance.pv_capex ?? components.pv.capacity_kwp * finance.pv_capex_per_kwp
+      : 0;
+  const bess =
+    components.bess.enabled && components.bess.nominal_capacity_kwh > 0
+      ? finance.bess_capex ?? components.bess.nominal_capacity_kwh * finance.bess_capex_per_kwh
+      : 0;
+  const biomass =
+    components.biomass.enabled && components.biomass.rated_capacity_kw > 0
+      ? finance.biomass_capex ?? components.biomass.rated_capacity_kw * finance.biomass_capex_per_kw
+      : 0;
+  const diesel =
+    components.diesel?.enabled && components.diesel.rated_capacity_kw > 0
+      ? finance.diesel_capex ?? components.diesel.rated_capacity_kw * finance.diesel_capex_per_kw
+      : 0;
   return { pv, bess, biomass, diesel, epc: pv + bess + biomass + diesel };
+}
+
+export interface ActiveComponentInfo {
+  key: "pv" | "bess" | "biomass" | "diesel";
+  label: string;
+  capacity: number;
+  unit: "kWp" | "kWh" | "kWe";
+  mwUnit?: "MWp" | "MWh" | "MWe";
+}
+
+export function getActiveSystemComponents(project: HybridProjectConfig): ActiveComponentInfo[] {
+  const { pv, bess, biomass, diesel } = project.components;
+  const items: ActiveComponentInfo[] = [];
+  if (pv.enabled && pv.capacity_kwp > 0) {
+    items.push({ key: "pv", label: "PV", capacity: pv.capacity_kwp, unit: "kWp", mwUnit: "MWp" });
+  }
+  if (bess.enabled && bess.nominal_capacity_kwh > 0) {
+    items.push({ key: "bess", label: "BESS", capacity: bess.nominal_capacity_kwh, unit: "kWh", mwUnit: "MWh" });
+  }
+  if (biomass.enabled && biomass.rated_capacity_kw > 0) {
+    items.push({ key: "biomass", label: "Biomass", capacity: biomass.rated_capacity_kw, unit: "kWe", mwUnit: "MWe" });
+  }
+  if (diesel?.enabled && diesel.rated_capacity_kw > 0) {
+    items.push({ key: "diesel", label: "Diesel", capacity: diesel.rated_capacity_kw, unit: "kWe", mwUnit: "MWe" });
+  }
+  return items;
+}
+
+export function hasActiveGeneratingComponent(project: HybridProjectConfig): boolean {
+  const { pv, biomass, diesel } = project.components;
+  return (
+    (pv.enabled && pv.capacity_kwp > 0) ||
+    (biomass.enabled && biomass.rated_capacity_kw > 0) ||
+    Boolean(diesel?.enabled && diesel.rated_capacity_kw > 0)
+  );
+}
+
+export function hasNegativeCapexInput(project: HybridProjectConfig): boolean {
+  const f = project.finance;
+  const nums = [
+    f.pv_capex_per_kwp,
+    f.bess_capex_per_kwh,
+    f.biomass_capex_per_kw,
+    f.diesel_capex_per_kw ?? 0,
+    f.pv_capex ?? 0,
+    f.bess_capex ?? 0,
+    f.biomass_capex ?? 0,
+    f.diesel_capex ?? 0,
+    f.bos_and_other_capex,
+    f.land_and_site_capex,
+    f.development_and_consultancy_capex,
+  ];
+  return nums.some((n) => n < 0);
+}
+
+const CAPEX_WARNING_THRESHOLDS: Record<"pv" | "bess" | "biomass" | "diesel", number> = {
+  pv: 3_000_000,
+  bess: 1_000_000,
+  biomass: 10_000_000,
+  diesel: 1_000_000,
+};
+
+export function getEffectiveCapexWarnings(
+  project: HybridProjectConfig,
+  backendWarnings?: CapexWarning[],
+): CapexWarning[] {
+  if (backendWarnings && backendWarnings.length > 0) {
+    return backendWarnings;
+  }
+  const { pv, bess, biomass, diesel } = project.components;
+  const f = project.finance;
+  const mode = f.capex_input_mode ?? "unit_rate";
+  if (mode !== "unit_rate") return [];
+
+  const checks: Array<{
+    comp: "pv" | "bess" | "biomass" | "diesel";
+    active: boolean;
+    rate: number;
+  }> = [
+    { comp: "pv", active: pv.enabled && pv.capacity_kwp > 0, rate: f.pv_capex_per_kwp },
+    { comp: "bess", active: bess.enabled && bess.nominal_capacity_kwh > 0, rate: f.bess_capex_per_kwh },
+    { comp: "biomass", active: biomass.enabled && biomass.rated_capacity_kw > 0, rate: f.biomass_capex_per_kw },
+    { comp: "diesel", active: Boolean(diesel?.enabled && diesel.rated_capacity_kw > 0), rate: f.diesel_capex_per_kw ?? 0 },
+  ];
+
+  const out: CapexWarning[] = [];
+  for (const item of checks) {
+    if (!item.active) continue;
+    const minThresh = CAPEX_WARNING_THRESHOLDS[item.comp];
+    if (item.rate === 0) {
+      out.push({
+        code: "zero_capex_active_component",
+        severity: "warning",
+        component: item.comp,
+        current_value_idr: 0,
+        suggested_min_idr: minThresh,
+        suggested_multiplier: null,
+      });
+    } else if (item.rate > 0 && item.rate < minThresh) {
+      const mult = item.rate * 100 >= minThresh && item.rate < minThresh / 10 ? 100 : null;
+      out.push({
+        code: "low_unit_rate_warning",
+        severity: "warning",
+        component: item.comp,
+        current_value_idr: item.rate,
+        suggested_min_idr: minThresh,
+        suggested_multiplier: mult,
+      });
+    }
+  }
+  return out;
 }
 
 export function computeCapexPreIdcPreview(project: HybridProjectConfig): number {

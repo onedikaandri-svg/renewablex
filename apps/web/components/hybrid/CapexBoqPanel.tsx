@@ -1,9 +1,16 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { FormattedMoneyField, NumberField } from "@/components/hybrid/NumberField";
 import { getBoqTemplateUrl, parseBoqFile, parseBoqText, previewHybridCapex } from "@/lib/hybrid-api";
-import { computeActiveCapexBreakdown } from "@/lib/economics-helpers";
+import {
+  computeActiveCapexBreakdown,
+  getActiveSystemComponents,
+  getEffectiveCapexWarnings,
+  hasActiveGeneratingComponent,
+  hasNegativeCapexInput,
+} from "@/lib/economics-helpers";
 import { formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import type {
   BoqAuditWarning,
@@ -86,15 +93,22 @@ export function CapexBoqPanel({
   const [boqNotice, setBoqNotice] = useState<string | null>(null);
   const [boqWarnings, setBoqWarnings] = useState<BoqAuditWarning[]>([]);
   const [inferredKeys, setInferredKeys] = useState<Record<string, boolean>>({});
+  const [existingAssetMap, setExistingAssetMap] = useState<Record<string, boolean>>({});
+  const [dismissedLowRate, setDismissedLowRate] = useState<Record<string, number>>({});
 
   const localUnitCapex = computeActiveCapexBreakdown(project);
-  const pvKwp = project.components.pv.enabled ? project.components.pv.capacity_kwp : 0;
-  const bessKwh = project.components.bess.enabled ? project.components.bess.nominal_capacity_kwh : 0;
-  const bessKw = project.components.bess.enabled
+  const activeComponents = getActiveSystemComponents(project);
+  const hasGenActive = hasActiveGeneratingComponent(project);
+  const hasNegCapex = hasNegativeCapexInput(project);
+  const capexWarnings = getEffectiveCapexWarnings(project, preview?.warnings);
+  const currLabel = curr === "IDR" ? "Rp" : curr;
+  const pvKwp = project.components.pv.enabled && project.components.pv.capacity_kwp > 0 ? project.components.pv.capacity_kwp : 0;
+  const bessKwh = project.components.bess.enabled && project.components.bess.nominal_capacity_kwh > 0 ? project.components.bess.nominal_capacity_kwh : 0;
+  const bessKw = bessKwh > 0
     ? Math.max(project.components.bess.max_charge_kw ?? 0, project.components.bess.max_discharge_kw ?? 0)
     : 0;
-  const bioKwe = project.components.biomass.enabled ? project.components.biomass.rated_capacity_kw : 0;
-  const dieselKwe = project.components.diesel.enabled ? project.components.diesel.rated_capacity_kw : 0;
+  const bioKwe = project.components.biomass.enabled && project.components.biomass.rated_capacity_kw > 0 ? project.components.biomass.rated_capacity_kw : 0;
+  const dieselKwe = project.components.diesel.enabled && project.components.diesel.rated_capacity_kw > 0 ? project.components.diesel.rated_capacity_kw : 0;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -256,7 +270,7 @@ export function CapexBoqPanel({
         <div className="seg" role="group" aria-label={tr(lang, "Select CAPEX input mode", "Pilih mode masukan CAPEX", "CAPEX入力モード選択")}>
           <button
             type="button"
-            className="btn ghost"
+            className={`btn ${mode === "unit_rate" ? "primary" : "ghost"}`}
             aria-pressed={mode === "unit_rate"}
             onClick={() => patchFinance({ capex_input_mode: "unit_rate" })}
           >
@@ -264,7 +278,7 @@ export function CapexBoqPanel({
           </button>
           <button
             type="button"
-            className="btn ghost"
+            className={`btn ${mode === "component_breakdown" ? "primary" : "ghost"}`}
             aria-pressed={mode === "component_breakdown"}
             onClick={() =>
               patchFinance({
@@ -277,7 +291,7 @@ export function CapexBoqPanel({
           </button>
           <button
             type="button"
-            className="btn ghost"
+            className={`btn ${mode === "boq_upload" ? "primary" : "ghost"}`}
             aria-pressed={mode === "boq_upload"}
             onClick={() => {
               if (!fin.boq_packages || fin.boq_packages.length === 0) {
@@ -327,82 +341,221 @@ export function CapexBoqPanel({
         </p>
       </section>
 
+      {(!hasGenActive || hasNegCapex) && (
+        <div className="state bad" role="alert" style={{ marginBottom: "1rem" }}>
+          <p>
+            {!hasGenActive
+              ? tr(
+                  lang,
+                  "No active generating component with capacity > 0. Enable PV, Biomass, or Diesel on the System Design page.",
+                  "Belum ada komponen pembangkit aktif berkapasitas > 0. Aktifkan PV, Biomass, atau Diesel di halaman Desain Sistem.",
+                  "有効な発電コンポーネントがありません。システム設計ページで有効にしてください。",
+                )
+              : tr(
+                  lang,
+                  "CAPEX values cannot be negative.",
+                  "Nilai CAPEX tidak boleh bernilai negatif.",
+                  "CAPEXに負の値は入力できません。",
+                )}
+          </p>
+        </div>
+      )}
+
+      {mode !== "boq_upload" && (
+        <p className="note tabular-nums" style={{ marginBottom: "0.75rem" }}>
+          <strong>{tr(lang, "Active components from System Design:", "Komponen aktif dari Desain Sistem:", "システム設計の有効コンポーネント:")}</strong>{" "}
+          {activeComponents.length > 0
+            ? activeComponents
+                .map((c) => {
+                  const mwText =
+                    c.capacity >= 1000 && c.mwUnit
+                      ? ` / ${formatNumber(c.capacity / 1000, lang, 1)} ${c.mwUnit}`
+                      : "";
+                  return `${c.label} (${formatNumber(c.capacity, lang, 0)} ${c.unit}${mwText})`;
+                })
+                .join(", ")
+            : tr(lang, "None", "Belum ada", "なし")}
+        </p>
+      )}
+
       {mode === "unit_rate" && (
         <>
           <div className="grid-2">
-            {pvKwp > 0 && (
-              <section className="card" aria-labelledby="h-econ-capex-pv">
-                <div className="card-header"><h2 id="h-econ-capex-pv">CAPEX PV</h2></div>
-                <FormattedMoneyField
-                  id="econ-pv-capex"
-                  label={`CAPEX PV (${curr}/kWp)`}
-                  value={fin.pv_capex_per_kwp}
-                  onValue={(v) => patchFinance({ pv_capex_per_kwp: v })}
-                  currency={curr}
-                  lang={lang}
-                />
-                <p className="note tabular-nums">
-                  {formatNumber(pvKwp, lang, 1)} kWp x {formatCurrency(fin.pv_capex_per_kwp, curr, lang, 0)}/kWp ={" "}
-                  <strong>{formatCompactCurrency(localUnitCapex.pv, curr, lang)}</strong> (
-                  {formatPercent(localUnitCapex.epc > 0 ? localUnitCapex.pv / localUnitCapex.epc : 0, lang, 1)} dari EPC)
-                </p>
-              </section>
-            )}
-            {bessKwh > 0 && (
-              <section className="card" aria-labelledby="h-econ-capex-bess">
-                <div className="card-header"><h2 id="h-econ-capex-bess">CAPEX BESS</h2></div>
-                <FormattedMoneyField
-                  id="econ-bess-capex"
-                  label={`CAPEX BESS (${curr}/kWh)`}
-                  value={fin.bess_capex_per_kwh}
-                  onValue={(v) => patchFinance({ bess_capex_per_kwh: v })}
-                  currency={curr}
-                  lang={lang}
-                />
-                <p className="note tabular-nums">
-                  {formatNumber(bessKwh, lang, 1)} kWh x {formatCurrency(fin.bess_capex_per_kwh, curr, lang, 0)}/kWh ={" "}
-                  <strong>{formatCompactCurrency(localUnitCapex.bess, curr, lang)}</strong>
-                </p>
-              </section>
-            )}
-            {bioKwe > 0 && (
-              <section className="card" aria-labelledby="h-econ-capex-biomass">
-                <div className="card-header"><h2 id="h-econ-capex-biomass">CAPEX Biomass</h2></div>
-                <FormattedMoneyField
-                  id="econ-bio-capex"
-                  label={`CAPEX Biomass (${curr}/kWe)`}
-                  value={fin.biomass_capex_per_kw}
-                  onValue={(v) => patchFinance({ biomass_capex_per_kw: v })}
-                  currency={curr}
-                  lang={lang}
-                />
-                <p className="note tabular-nums">
-                  {formatNumber(bioKwe, lang, 1)} kWe x {formatCurrency(fin.biomass_capex_per_kw, curr, lang, 0)}/kWe ={" "}
-                  <strong>{formatCompactCurrency(localUnitCapex.biomass, curr, lang)}</strong>
-                </p>
-              </section>
-            )}
-            {dieselKwe > 0 && (
-              <section className="card" aria-labelledby="h-econ-capex-diesel">
-                <div className="card-header"><h2 id="h-econ-capex-diesel">CAPEX Diesel</h2></div>
-                <FormattedMoneyField
-                  id="econ-diesel-capex"
-                  label={`CAPEX Diesel (${curr}/kWe)`}
-                  value={fin.diesel_capex_per_kw}
-                  onValue={(v) => patchFinance({ diesel_capex_per_kw: v })}
-                  currency={curr}
-                  lang={lang}
-                />
-                <p className="note tabular-nums">
-                  {formatNumber(dieselKwe, lang, 1)} kWe x {formatCurrency(fin.diesel_capex_per_kw, curr, lang, 0)}/kWe ={" "}
-                  <strong>{formatCompactCurrency(localUnitCapex.diesel, curr, lang)}</strong>
-                </p>
-              </section>
-            )}
+            {[
+              pvKwp > 0
+                ? {
+                    key: "pv" as const,
+                    id: "econ-pv-capex",
+                    headingId: "h-econ-capex-pv",
+                    title: "CAPEX PV",
+                    cap: pvKwp,
+                    unit: "kWp",
+                    mwUnit: "MWp",
+                    rate: fin.pv_capex_per_kwp,
+                    total: localUnitCapex.pv,
+                    onRate: (v: number) => patchFinance({ pv_capex_per_kwp: v }),
+                  }
+                : null,
+              bessKwh > 0
+                ? {
+                    key: "bess" as const,
+                    id: "econ-bess-capex",
+                    headingId: "h-econ-capex-bess",
+                    title: "CAPEX BESS",
+                    cap: bessKwh,
+                    unit: "kWh",
+                    mwUnit: "MWh",
+                    rate: fin.bess_capex_per_kwh,
+                    total: localUnitCapex.bess,
+                    onRate: (v: number) => patchFinance({ bess_capex_per_kwh: v }),
+                  }
+                : null,
+              bioKwe > 0
+                ? {
+                    key: "biomass" as const,
+                    id: "econ-bio-capex",
+                    headingId: "h-econ-capex-biomass",
+                    title: "CAPEX Biomass",
+                    cap: bioKwe,
+                    unit: "kWe",
+                    mwUnit: "MWe",
+                    rate: fin.biomass_capex_per_kw,
+                    total: localUnitCapex.biomass,
+                    onRate: (v: number) => patchFinance({ biomass_capex_per_kw: v }),
+                  }
+                : null,
+              dieselKwe > 0
+                ? {
+                    key: "diesel" as const,
+                    id: "econ-diesel-capex",
+                    headingId: "h-econ-capex-diesel",
+                    title: "CAPEX Diesel",
+                    cap: dieselKwe,
+                    unit: "kWe",
+                    mwUnit: "MWe",
+                    rate: fin.diesel_capex_per_kw ?? 4_500_000,
+                    total: localUnitCapex.diesel,
+                    onRate: (v: number) => patchFinance({ diesel_capex_per_kw: v }),
+                  }
+                : null,
+            ]
+              .filter((item): item is NonNullable<typeof item> => item !== null)
+              .map((item) => {
+                const warn = capexWarnings.find((w) => w.component === item.key);
+                const isDismissed =
+                  warn?.code === "low_unit_rate_warning" && dismissedLowRate[item.key] === item.rate;
+                const fxEquiv =
+                  curr === "IDR" && fxUsd > 0
+                    ? ` (≈ USD ${formatNumber(item.rate / fxUsd, lang, 0)} / ${item.unit})`
+                    : curr === "USD" && fxUsd > 0
+                      ? ` (≈ Rp ${formatNumber(item.rate * fxUsd, lang, 0)} / ${item.unit})`
+                      : "";
+                const mwPart =
+                  item.cap >= 1000
+                    ? ` (${formatNumber(item.cap / 1000, lang, 1)} ${item.mwUnit})`
+                    : "";
+                const epcShare = localUnitCapex.epc > 0 ? item.total / localUnitCapex.epc : 0;
+
+                return (
+                  <section key={item.key} className="card" aria-labelledby={item.headingId}>
+                    <div className="card-header">
+                      <h2 id={item.headingId}>{item.title}</h2>
+                    </div>
+                    <FormattedMoneyField
+                      id={item.id}
+                      label={`${item.title} (${currLabel} / ${item.unit})`}
+                      value={item.rate}
+                      onValue={item.onRate}
+                      currency={curr}
+                      lang={lang}
+                      prefix={currLabel}
+                      suffix={`/ ${item.unit}`}
+                    />
+                    <p className="note tabular-nums" style={{ marginTop: "0.35rem" }}>
+                      {formatCompactCurrency(item.rate, curr, lang)} / {item.unit}
+                      {fxEquiv}
+                    </p>
+                    <p className="note tabular-nums">
+                      {formatNumber(item.cap, lang, 0)} {item.unit}
+                      {mwPart} x {formatCurrency(item.rate, curr, lang, 0)}/{item.unit} ={" "}
+                      <strong>{formatCompactCurrency(item.total, curr, lang)}</strong> (
+                      {formatPercent(epcShare, lang, 1)} dari EPC)
+                    </p>
+
+                    {warn?.code === "zero_capex_active_component" && (
+                      <div className="warn" role="note" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
+                        <p style={{ margin: 0 }}>
+                          {tr(
+                            lang,
+                            "CAPEX is Rp 0. Simulation remains allowed for existing assets or grants.",
+                            "CAPEX bernilai Rp 0. Simulasi tetap dapat dijalankan untuk skenario aset eksisting atau hibah.",
+                            "CAPEXが0です。既存設備や補助金シナリオとしてシミュレーションを実行できます。",
+                          )}
+                        </p>
+                        <label className="checkbox-row" style={{ marginTop: "0.4rem", fontSize: "0.875rem" }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(existingAssetMap[item.key])}
+                            onChange={(e) =>
+                              setExistingAssetMap((prev) => ({ ...prev, [item.key]: e.target.checked }))
+                            }
+                          />
+                          <span>
+                            {tr(
+                              lang,
+                              "Existing asset / grant (CAPEX 0)",
+                              "Aset eksisting / hibah (CAPEX Rp 0)",
+                              "既存設備・補助金（CAPEX 0）",
+                            )}
+                          </span>
+                        </label>
+                      </div>
+                    )}
+
+                    {warn?.code === "low_unit_rate_warning" && !isDismissed && (
+                      <div className="warn" role="note" style={{ marginTop: "0.75rem", marginBottom: 0 }}>
+                        <p style={{ margin: 0 }}>
+                          {tr(
+                            lang,
+                            `Unit rate is below the typical minimum (${formatCompactCurrency(warn.suggested_min_idr ?? 0, "IDR", lang)} / ${item.unit}). Check if the scale is missing zeros.`,
+                            `Unit rate di bawah kisaran wajar (${formatCompactCurrency(warn.suggested_min_idr ?? 0, "IDR", lang)} / ${item.unit}). Periksa apakah angka kurang nol.`,
+                            `単価が一般的な下限 (${formatCompactCurrency(warn.suggested_min_idr ?? 0, "IDR", lang)} / ${item.unit}) を下回っています。桁数を確認してください。`,
+                          )}
+                        </p>
+                        <div className="actions-inline" style={{ marginTop: "0.5rem" }}>
+                          {warn.suggested_multiplier === 100 && (
+                            <button
+                              type="button"
+                              className="btn btn-sm primary"
+                              onClick={() => item.onRate(item.rate * 100)}
+                            >
+                              {tr(lang, "Multiply 100x", "Kalikan 100x", "100倍にする")}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-sm ghost"
+                            onClick={() =>
+                              setDismissedLowRate((prev) => ({ ...prev, [item.key]: item.rate }))
+                            }
+                          >
+                            {tr(lang, "Keep Value", "Tetap Pakai", "このまま使う")}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
           </div>
-          {localUnitCapex.epc === 0 && (
+          {activeComponents.length === 0 && (
             <div className="state" role="status" style={{ marginTop: "1rem" }}>
-              <p>{tr(lang, "No active generation component with capacity > 0. Enable PV, BESS, Biomass, or Diesel on the system design page.", "Belum ada komponen pembangkit aktif berkapasitas > 0. Aktifkan PV, BESS, Biomass, atau Diesel di halaman desain sistem.", "有効な発電コンポーネントがありません。システム設計ページで設定してください。")}</p>
+              <p>{tr(lang, "No active generation component with capacity > 0. Enable PV, BESS, Biomass, or Diesel on the system design page.", "Belum ada komponen pembangkit aktif berkapasitas > 0. Aktifkan PV, BESS, Biomass, atau Diesel di halaman Desain Sistem.", "有効な発電コンポーネントがありません。システム設計ページで設定してください。")}</p>
+              <div style={{ marginTop: "0.5rem" }}>
+                <Link href={`/hybrid/${project.id}/system`} className="btn btn-sm primary">
+                  {tr(lang, "Back to System Design", "Kembali ke Desain Sistem", "システム設計へ戻る")}
+                </Link>
+              </div>
             </div>
           )}
         </>
@@ -497,6 +650,35 @@ export function CapexBoqPanel({
               <p>{boqNotice}</p>
             </div>
           )}
+
+          {(() => {
+            const inactiveCats = new Set<string>();
+            if (pvKwp <= 0) inactiveCats.add("pv");
+            if (bessKwh <= 0) inactiveCats.add("bess");
+            if (bioKwe <= 0) inactiveCats.add("biomass");
+            if (dieselKwe <= 0) inactiveCats.add("diesel");
+            const matched = Array.from(
+              new Set(
+                packages
+                  .flatMap((pkg) => pkg.items)
+                  .filter((it) => inactiveCats.has(it.category) && (it.qty * it.unit_price) > 0)
+                  .map((it) => it.category.toUpperCase()),
+              ),
+            );
+            if (matched.length === 0) return null;
+            return (
+              <div className="state" role="note" style={{ marginBottom: "0.75rem" }}>
+                <p className="note" style={{ margin: 0 }}>
+                  {tr(
+                    lang,
+                    `Info: BoQ includes items for ${matched.join(", ")}, which are currently inactive in System Design.`,
+                    `Info: BoQ memiliki item pada kategori ${matched.join(", ")} yang saat ini non-aktif di Desain Sistem.`,
+                    `注記: BoQにシステム設計で無効なカテゴリ (${matched.join(", ")}) の項目が含まれています。`,
+                  )}
+                </p>
+              </div>
+            );
+          })()}
           {boqWarnings.length > 0 && (
             <div className="banner-warn" role="status" style={{ marginBottom: "0.75rem" }}>
               <strong>Peringatan Audit BoQ:</strong>

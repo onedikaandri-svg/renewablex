@@ -7,6 +7,11 @@ import HybridShell from "@/components/hybrid/HybridShell";
 import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import { translateDetailText } from "@/lib/errors-id";
+import {
+  getEffectiveCapexWarnings,
+  hasActiveGeneratingComponent,
+  hasNegativeCapexInput,
+} from "@/lib/economics-helpers";
 import { slowEngineNoteFor, formatNumber, formatPercent } from "@/lib/format";
 import { getHybridJob, runHybridSimulate, submitHybridJob } from "@/lib/hybrid-api";
 import { saveSimulationResult } from "@/lib/hybrid-storage";
@@ -54,8 +59,13 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
   }
   if (!project) return <MissingProjectState />;
 
+  const hasGenActive = project ? hasActiveGeneratingComponent(project) : false;
+  const hasNegCapex = project ? hasNegativeCapexInput(project) : false;
+  const capexSoftWarnings = project ? getEffectiveCapexWarnings(project) : [];
+  const canRunSimulation = Boolean(project && validation.valid && hasGenActive && !hasNegCapex);
+
   async function handleRun() {
-    if (!project || !validation.valid) return;
+    if (!project || !canRunSimulation) return;
     setRunning(true);
     setErrors([]);
     setProgress(5);
@@ -223,6 +233,31 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
             </div>
           )}
 
+          {capexSoftWarnings.length > 0 && (
+            <div className="warn" role="note">
+              <h3>{tr(lang, "CAPEX Notes", "Catatan CAPEX", "CAPEXに関する注記")}</h3>
+              <ul>
+                {capexSoftWarnings.map((w, i) => (
+                  <li key={i}>
+                    {w.code === "zero_capex_active_component"
+                      ? tr(
+                          lang,
+                          `${w.component.toUpperCase()} CAPEX is Rp 0 (existing asset / grant). Simulation remains allowed.`,
+                          `CAPEX ${w.component.toUpperCase()} bernilai Rp 0 (aset eksisting / hibah). Simulasi tetap dapat dijalankan.`,
+                          `${w.component.toUpperCase()} のCAPEXが0です（既存設備・補助金）。シミュレーションは実行可能です。`,
+                        )
+                      : tr(
+                          lang,
+                          `${w.component.toUpperCase()} unit rate is below the typical range. You can adjust it in Economics.`,
+                          `Unit rate ${w.component.toUpperCase()} di bawah kisaran wajar. Anda dapat memeriksanya di halaman Ekonomi.`,
+                          `${w.component.toUpperCase()} の単価が一般的な下限を下回っています。経済性ページで確認できます。`,
+                        )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <p className="note">
             <strong>{tr(lang, "Location:", "Lokasi:", "地点:")}</strong> {project.project.latitude}, {project.project.longitude} ({project.project.timezone})
           </p>
@@ -243,7 +278,10 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
                 )}
           </p>
           <p className="note">
-            <strong>PV:</strong> {formatNumber(project.components.pv.capacity_kwp, lang, 0)} kWp ({project.components.pv.model})
+            <strong>PV:</strong>{" "}
+            {project.components.pv.enabled && project.components.pv.capacity_kwp > 0
+              ? `${formatNumber(project.components.pv.capacity_kwp, lang, 0)} kWp (${project.components.pv.model})`
+              : tr(lang, "Disabled", "Nonaktif", "無効")}
           </p>
           <p className="note">
             <strong>BESS:</strong>{" "}
@@ -323,7 +361,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
           </fieldset>
 
           <div className="row">
-            <button type="button" className="btn primary" disabled={running || !validation.valid} onClick={() => void handleRun()}>
+            <button type="button" className="btn primary" disabled={running || !canRunSimulation} onClick={() => void handleRun()}>
               {running
                 ? tr(lang, "Calculating...", "Lagi Menghitung...", "計算実行中...")
                 : tr(lang, "Run Simulation", "Gas Jalankan Simulasi", "シミュレーションを実行")}

@@ -114,16 +114,25 @@ interface FormattedMoneyFieldProps {
   lang?: LangCode;
   min?: number;
   showCompactHint?: boolean;
+  prefix?: string;
+  suffix?: string;
 }
 
-function parseFormattedNumberInput(raw: string, lang: LangCode): number | null {
+export function formatEditableNumber(value: number, lang: LangCode): string {
+  if (!Number.isFinite(value) || value === 0) return "0";
+  const raw = String(value);
+  return lang === "id" ? raw.replace(".", ",") : raw;
+}
+
+export function parseFormattedNumberInput(raw: string, lang: LangCode): number | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  // Hapus spasi dan pemisah ribuan sesuai locale, lalu normalisasi koma desimal jika perlu
   let cleaned = trimmed.replace(/\s+/g, "");
   if (lang === "id") {
+    // Pada locale ID, titik adalah pemisah ribuan dan koma adalah desimal.
     cleaned = cleaned.replace(/\./g, "").replace(",", ".");
   } else {
+    // Pada locale EN/JA, koma adalah pemisah ribuan dan titik adalah desimal.
     cleaned = cleaned.replace(/,/g, "");
   }
   if (!/^-?\d*(\.\d*)?$/.test(cleaned) || cleaned === "-" || cleaned === ".") return null;
@@ -141,6 +150,8 @@ export function FormattedMoneyField({
   lang = "id",
   min = 0,
   showCompactHint = false,
+  prefix,
+  suffix,
 }: FormattedMoneyFieldProps) {
   const [text, setText] = useState(() => formatNumber(value, lang, 2));
   const focusedRef = useRef(false);
@@ -151,35 +162,55 @@ export function FormattedMoneyField({
     }
   }, [value, lang]);
 
+  const inputEl = (
+    <input
+      id={id}
+      type="text"
+      inputMode="decimal"
+      style={{ fontVariantNumeric: "tabular-nums" }}
+      value={text}
+      onFocus={() => {
+        focusedRef.current = true;
+        setText(formatEditableNumber(value, lang));
+      }}
+      onChange={(e) => {
+        const next = e.target.value;
+        setText(next);
+        const parsed = parseFormattedNumberInput(next, lang);
+        if (parsed !== null && parsed >= min) {
+          onValue(parsed);
+        }
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        const parsed = parseFormattedNumberInput(text, lang);
+        const finalVal = parsed !== null && parsed >= min ? parsed : value;
+        if (finalVal !== value) onValue(finalVal);
+        setText(formatNumber(finalVal, lang, 2));
+      }}
+    />
+  );
+
   return (
     <div className="fld">
       <label htmlFor={id}>{label}</label>
-      <input
-        id={id}
-        type="text"
-        inputMode="decimal"
-        style={{ fontVariantNumeric: "tabular-nums" }}
-        value={text}
-        onFocus={() => {
-          focusedRef.current = true;
-          setText(value === 0 ? "0" : String(value));
-        }}
-        onChange={(e) => {
-          const next = e.target.value;
-          setText(next);
-          const parsed = parseFormattedNumberInput(next, lang);
-          if (parsed !== null && parsed >= min) {
-            onValue(parsed);
-          }
-        }}
-        onBlur={() => {
-          focusedRef.current = false;
-          const parsed = parseFormattedNumberInput(text, lang);
-          const finalVal = parsed !== null && parsed >= min ? parsed : value;
-          if (finalVal !== value) onValue(finalVal);
-          setText(formatNumber(finalVal, lang, 2));
-        }}
-      />
+      {prefix || suffix ? (
+        <div className="money-input-wrap">
+          {prefix && (
+            <span className="money-affix money-prefix" aria-hidden="true">
+              {prefix}
+            </span>
+          )}
+          {inputEl}
+          {suffix && (
+            <span className="money-affix money-suffix" aria-hidden="true">
+              {suffix}
+            </span>
+          )}
+        </div>
+      ) : (
+        inputEl
+      )}
       {showCompactHint && value >= 1_000_000 && (
         <p className="note tabular-nums" style={{ marginTop: "0.2rem" }}>
           = {formatCompactCurrency(value, currency, lang)}
