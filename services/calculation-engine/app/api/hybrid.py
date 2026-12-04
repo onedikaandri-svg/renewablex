@@ -32,6 +32,7 @@ from app.api.hybrid_schemas import (
 )
 from app.errors import EngineError
 from app.hybrid.bess import BESSComponent
+from app.hybrid.components import resolve_active_components, sanitize_finance_payload
 from app.hybrid.biomass import BIOMASS_FUEL_PRESETS, BIOMASS_PLANT_SAMPLES, BiomassComponent
 from app.hybrid.capex_boq import (
     BoqLineItemData,
@@ -96,7 +97,7 @@ from app.hybrid.sensitivity import run_hybrid_sensitivity
 from app.hybrid.simulator import SimulationConfig, SimulationResult, run_simulation
 from app.hybrid.sweep import run_hybrid_sweep, validate_sweep_axis, validate_sweep_limits
 from app.hybrid.time_grid import TimeConfig
-from app.hybrid.weather import PVGISTMYWeatherProvider, WeatherDataset, load_weather_from_json
+from app.hybrid.weather import PVGISTMYWeatherProvider, WeatherDataset, WeatherMetadata, load_weather_from_json
 from app.providers.base import ResourceError, ResourceErrorKind
 from app.version import ENGINE_VERSION
 
@@ -244,6 +245,38 @@ def _raise_resource_error(exc: ResourceError) -> None:
             "msg": msg,
         }],
     ) from exc
+
+
+def _make_zero_irradiance_weather(
+    latitude: float,
+    longitude: float,
+    time_config: TimeConfig,
+) -> WeatherDataset:
+    """Profil cuaca default tanpa iradiasi surya untuk simulasi non-PV (Biomass/Diesel/Grid)."""
+    import numpy as np
+
+    n = time_config.steps_per_year
+    zeros = np.zeros(n, dtype=np.float64)
+    return WeatherDataset(
+        ghi_w_m2=zeros,
+        dni_w_m2=zeros.copy(),
+        dhi_w_m2=zeros.copy(),
+        temp_air_c=np.full(n, 27.0, dtype=np.float64),
+        wind_speed_m_s=np.full(n, 2.0, dtype=np.float64),
+        time_config=time_config,
+        metadata=WeatherMetadata(
+            provider="none",
+            dataset="zero_irradiance",
+            dataset_version="1.0",
+            period="synthetic",
+            latitude=latitude,
+            longitude=longitude,
+            elevation_m=0.0,
+            timezone=time_config.timezone,
+            timezone_offset_hours=0.0,
+            retrieved_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        ),
+    )
 
 
 def _resolve_weather(
@@ -484,9 +517,18 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
         leap_day_policy=req.simulation.leap_day_policy,
     )
 
+    active = resolve_active_components(
+        req.components,
+        allow_grid_import=req.simulation.dispatch_params.allow_grid_import,
+    )
+    if not active.has_active_source:
+        raise EngineError(
+            "no_active_component",
+            "Minimal satu sumber energi (PV, Biomass, Diesel, atau Grid Import) harus aktif dengan kapasitas > 0.",
+        )
+
     pv_input = req.components.pv
-    pv_active = pv_input is not None and pv_input.enabled and pv_input.capacity_kwp > 0.0
-    if pv_active and pv_input is not None:
+    if active.pv and pv_input is not None:
         pv_raw = pv_input.model_dump(exclude_none=True)
     else:
         pv_raw = {
@@ -496,45 +538,20 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
         }
     pv_config = _parse_pv_config(pv_raw)
 
-    bess_raw = req.components.bess.model_dump(exclude_none=True) if req.components.bess is not None else None
-    if bess_raw is not None and (
-        not bess_raw.get("enabled", False) or float(bess_raw.get("nominal_capacity_kwh", 0.0)) == 0.0
-    ):
-        bess_raw = None
+    bess_raw = req.components.bess.model_dump(exclude_none=True) if (active.bess and req.components.bess is not None) else None
     bess_config = _parse_bess_config(bess_raw)
     if bess_config is not None:
         BESSComponent(bess_config).validate()
 
-    bio_raw = req.components.biomass.model_dump(exclude_none=True) if req.components.biomass is not None else None
-    if bio_raw is not None and (
-        not bio_raw.get("enabled", False)
-        or (bio_raw.get("rated_capacity_kw") is not None and float(bio_raw["rated_capacity_kw"]) == 0.0)
-    ):
-        bio_raw = None
+    bio_raw = req.components.biomass.model_dump(exclude_none=True) if (active.biomass and req.components.biomass is not None) else None
     biomass_config = _parse_biomass_config(bio_raw)
     if biomass_config is not None:
         BiomassComponent(biomass_config).validate()
 
-    diesel_raw = req.components.diesel.model_dump(exclude_none=True) if req.components.diesel is not None else None
-    if diesel_raw is not None and (
-        not diesel_raw.get("enabled", False)
-        or (diesel_raw.get("rated_capacity_kw") is not None and float(diesel_raw["rated_capacity_kw"]) == 0.0)
-    ):
-        diesel_raw = None
+    diesel_raw = req.components.diesel.model_dump(exclude_none=True) if (active.diesel and req.components.diesel is not None) else None
     diesel_config = _parse_diesel_config(diesel_raw)
     if diesel_config is not None:
         DieselComponent(diesel_config).validate()
-
-    has_active_generator = (
-        pv_active
-        or (biomass_config is not None and biomass_config.rated_capacity_kw > 0.0)
-        or (diesel_config is not None and diesel_config.rated_capacity_kw > 0.0)
-    )
-    if not has_active_generator:
-        raise EngineError(
-            "no_active_component",
-            "Minimal satu komponen pembangkit (PV, Biomass, atau Diesel) harus aktif dengan kapasitas > 0.",
-        )
 
     sim_raw = req.simulation.model_dump(exclude_none=True)
     dispatch_config = _parse_dispatch_config(sim_raw)
@@ -563,9 +580,7 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
     )
 
     fin_raw = req.finance.model_dump(exclude_none=True) if req.finance is not None else None
-    if fin_raw is not None and not pv_active:
-        fin_raw["inverter_replacement_year"] = None
-        fin_raw["inverter_replacement_cost"] = 0.0
+    fin_raw = sanitize_finance_payload(fin_raw, active)
     lifetime_cfg = resolve_lifetime_config(sim_raw, fin_raw)
     finance_cfg = resolve_finance_config(fin_raw, currency_code=req.project.currency_code) if fin_raw is not None else None
 
@@ -593,13 +608,28 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
 
         finance_cfg = _dc_replace(finance_cfg, grid_export_tariff_per_kwh=0.0)
 
-    weather = _resolve_weather(
-        latitude=req.project.latitude,
-        longitude=req.project.longitude,
-        time_config=time_config,
-        weather_source=req.simulation.weather_source,
-        weather_data=req.simulation.weather_data,
-    )
+    if active.pv:
+        weather = _resolve_weather(
+            latitude=req.project.latitude,
+            longitude=req.project.longitude,
+            time_config=time_config,
+            weather_source=req.simulation.weather_source,
+            weather_data=req.simulation.weather_data,
+        )
+    else:
+        if req.simulation.weather_source == "custom_json" and not req.simulation.weather_data:
+            weather = _make_zero_irradiance_weather(req.project.latitude, req.project.longitude, time_config)
+        else:
+            try:
+                weather = _resolve_weather(
+                    latitude=req.project.latitude,
+                    longitude=req.project.longitude,
+                    time_config=time_config,
+                    weather_source=req.simulation.weather_source,
+                    weather_data=req.simulation.weather_data,
+                )
+            except (EngineError, ResourceError):
+                weather = _make_zero_irradiance_weather(req.project.latitude, req.project.longitude, time_config)
     load_profile = _resolve_load(req.load_profile, time_config)
     return sim_config, lifetime_cfg, finance_cfg, weather, load_profile
 

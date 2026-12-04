@@ -365,6 +365,16 @@ def calculate_capex(
     else:
         raise EngineError("invalid_capex_input_mode", f"Mode input CAPEX tidak dikenal: '{capex_input_mode}'.")
 
+    # Sanitasi kategori komponen non-aktif pada mode boq_upload agar item draf sisa tidak ikut terhitung
+    if pv_kwp <= 0.0:
+        cat_totals["pv"] = 0.0
+    if bess_kwh <= 0.0 and bess_kw <= 0.0:
+        cat_totals["bess"] = 0.0
+    if biomass_kwe <= 0.0:
+        cat_totals["biomass"] = 0.0
+    if diesel_kwe <= 0.0:
+        cat_totals["diesel"] = 0.0
+
     epc_subtotal = sum(cat_totals[c] for c in EPC_CATEGORIES)
     non_epc_subtotal = cat_totals["non_epc"]
     contingency_idr = epc_subtotal * float(contingency_fraction_of_epc)
