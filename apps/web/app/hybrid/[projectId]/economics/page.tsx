@@ -4,6 +4,8 @@ import { use, useRef, useState } from "react";
 import { CapexBoqPanel } from "@/components/hybrid/CapexBoqPanel";
 import HybridShell from "@/components/hybrid/HybridShell";
 import { NullableNumberField, NumberField } from "@/components/hybrid/NumberField";
+import TabSaveBar from "@/components/hybrid/TabSaveBar";
+import { getActiveComponents } from "@/lib/active-components";
 import {
   computeActiveCapexBreakdown,
   computeCapexPreIdcPreview,
@@ -31,7 +33,17 @@ function pctInputValue(fraction: number): number {
 
 export default function HybridEconomicsPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
-  const { project, result, ready, updateProject } = useHybridProject(projectId);
+  const {
+    project,
+    savedProject,
+    result,
+    ready,
+    lastSavedAt,
+    isTabDirty,
+    updateProject,
+    saveDraft,
+    discardTab,
+  } = useHybridProject(projectId);
   const { lang } = usePreferences();
   const [activeTab, setActiveTab] = useState<EconomicsTab>("general");
   const [capexPreview, setCapexPreview] = useState<CapexPreviewResponse | null>(null);
@@ -47,6 +59,8 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
   if (!project) return <MissingProjectState />;
 
   const fin = project.finance;
+  const active = getActiveComponents(project);
+  const econDirty = isTabDirty("economics");
   const curr = resolveFinanceCurrency(project);
   const capex = computeActiveCapexBreakdown(project);
   const totalCapexPreIdc = computeCapexPreIdcPreview(project);
@@ -158,7 +172,18 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
         "すべての財務指標（NPV、IRR、LCOE、DSCR、IDC、税金、FCFF、FCFE）はバックエンド計算エンジンで算出されます。本ページでは資金構成と有効コンポーネントCAPEX合計のプレビューのみを表示します。",
       )}
       result={result}
+      savedProject={savedProject}
+      isDirty={econDirty}
+      onSaveAndContinue={saveDraft}
+      onDiscardAndContinue={() => discardTab("economics")}
     >
+      <TabSaveBar
+        isDirty={econDirty}
+        lastSavedAt={lastSavedAt}
+        onSave={saveDraft}
+        onDiscard={() => discardTab("economics")}
+        tabLabel={tr(lang, "Economics", "Ekonomi", "経済性")}
+      />
       <div className="system-summary-strip" aria-label={tr(lang, "Economics summary", "Ringkasan ekonomi", "経済サマリー")}>
         <div className="summary-metric-item">
           <span>{tr(lang, "Finance Mode", "Mode Keuangan", "財務モード")}</span>
@@ -408,39 +433,45 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
             </label>
             {Boolean(fin.enable_multi_year_degradation) && (
               <>
-                <div className="grid-2">
-                  {numField(
-                    "econ-pv-deg-pct",
-                    "Degradasi PV (%/thn)",
-                    fin.pv_degradation_pct_per_year ?? 0.5,
-                    (v) => patchFinance({ pv_degradation_pct_per_year: Math.max(0, Math.min(20, v)) }),
-                    { min: 0, max: 20, step: 0.1 },
-                  )}
-                  {numField(
-                    "econ-bess-deg-pct",
-                    "Degradasi BESS (%/thn)",
-                    fin.bess_degradation_pct_per_year ?? 2.0,
-                    (v) => patchFinance({ bess_degradation_pct_per_year: Math.max(0, Math.min(20, v)) }),
-                    { min: 0, max: 20, step: 0.1 },
-                  )}
-                </div>
-                <div className="grid-2">
-                  {nullableNumField(
-                    "econ-bess-repl-yr",
-                    "Tahun Penggantian BESS (kosongkan jika tanpa penggantian)",
-                    fin.bess_replacement_year ?? null,
-                    (v) => patchFinance({ bess_replacement_year: v === null ? null : Math.trunc(v) }),
-                    "Tanpa penggantian",
-                    { min: 1, max: project.simulation.project_lifetime_years, step: 1 },
-                  )}
-                  {numField(
-                    "econ-bess-repl-pct",
-                    "Biaya Penggantian BESS (% CAPEX BESS)",
-                    fin.bess_replacement_cost_pct ?? 60,
-                    (v) => patchFinance({ bess_replacement_cost_pct: Math.max(0, Math.min(200, v)) }),
-                    { min: 0, max: 200, step: 5 },
-                  )}
-                </div>
+                {(active.pv || active.bess) && (
+                  <div className="grid-2">
+                    {active.pv &&
+                      numField(
+                        "econ-pv-deg-pct",
+                        "Degradasi PV (%/thn)",
+                        fin.pv_degradation_pct_per_year ?? 0.5,
+                        (v) => patchFinance({ pv_degradation_pct_per_year: Math.max(0, Math.min(20, v)) }),
+                        { min: 0, max: 20, step: 0.1 },
+                      )}
+                    {active.bess &&
+                      numField(
+                        "econ-bess-deg-pct",
+                        "Degradasi BESS (%/thn)",
+                        fin.bess_degradation_pct_per_year ?? 2.0,
+                        (v) => patchFinance({ bess_degradation_pct_per_year: Math.max(0, Math.min(20, v)) }),
+                        { min: 0, max: 20, step: 0.1 },
+                      )}
+                  </div>
+                )}
+                {active.bess && (
+                  <div className="grid-2">
+                    {nullableNumField(
+                      "econ-bess-repl-yr",
+                      "Tahun Penggantian BESS (kosongkan jika tanpa penggantian)",
+                      fin.bess_replacement_year ?? null,
+                      (v) => patchFinance({ bess_replacement_year: v === null ? null : Math.trunc(v) }),
+                      "Tanpa penggantian",
+                      { min: 1, max: project.simulation.project_lifetime_years, step: 1 },
+                    )}
+                    {numField(
+                      "econ-bess-repl-pct",
+                      "Biaya Penggantian BESS (% CAPEX BESS)",
+                      fin.bess_replacement_cost_pct ?? 60,
+                      (v) => patchFinance({ bess_replacement_cost_pct: Math.max(0, Math.min(200, v)) }),
+                      { min: 0, max: 200, step: 5 },
+                    )}
+                  </div>
+                )}
                 <details className="inspector-accordion" style={{ marginTop: "0.75rem" }}>
                   <summary>
                     <span>Eskalasi Tahunan (Tarif PLN, Bahan Bakar, O&amp;M)</span>
@@ -828,30 +859,40 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
               {pctField("econ-esc-tar", tr(lang, "Tariff Escalation (%/yr)", "Eskalasi Tarif (%/thn)", "料金上昇率（%/年）"), fin.tariff_escalation_rate, (v) => patchFinance({ tariff_escalation_rate: v }))}
               {pctField("econ-esc-om", tr(lang, "O&M Inflation (%/yr)", "Inflasi O&M (%/thn)", "O&M上昇率（%/年）"), fin.om_escalation_rate, (v) => patchFinance({ om_escalation_rate: v }))}
             </div>
-            <div className="grid-2">
-              {pctField("econ-esc-fuel", tr(lang, "Fuel Escalation (%/yr)", "Eskalasi Harga Bahan Bakar (%/thn)", "燃料価格上昇率（%/年）"), fin.fuel_escalation_rate, (v) => patchFinance({ fuel_escalation_rate: v }))}
-              {numField("econ-fuel-step", tr(lang, "Fuel Escalation Step (years)", "Interval Kenaikan Bahan Bakar (tahun)", "燃料価格上昇間隔（年）"), fin.fuel_escalation_step_years, (v) => patchFinance({ fuel_escalation_step_years: Math.max(1, Math.trunc(v || 1)) }), { min: 1, max: 40 })}
-            </div>
-            <div className="grid-2">
-              {pctField("econ-pv-om", "O&M PV (% dari CAPEX/thn)", fin.pv_om_fraction_of_capex, (v) => patchFinance({ pv_om_fraction_of_capex: v }))}
-              {numField("econ-bess-om", `O&M BESS (${curr}/kWh/thn)`, fin.bess_fixed_om_per_kwh_year, (v) => patchFinance({ bess_fixed_om_per_kwh_year: v }), { min: 0 })}
-            </div>
+            {(active.biomass || active.diesel) && (
+              <div className="grid-2">
+                {pctField("econ-esc-fuel", tr(lang, "Fuel Escalation (%/yr)", "Eskalasi Harga Bahan Bakar (%/thn)", "燃料価格上昇率（%/年）"), fin.fuel_escalation_rate, (v) => patchFinance({ fuel_escalation_rate: v }))}
+                {numField("econ-fuel-step", tr(lang, "Fuel Escalation Step (years)", "Interval Kenaikan Bahan Bakar (tahun)", "燃料価格上昇間隔（年）"), fin.fuel_escalation_step_years, (v) => patchFinance({ fuel_escalation_step_years: Math.max(1, Math.trunc(v || 1)) }), { min: 1, max: 40 })}
+              </div>
+            )}
+            {(active.pv || active.bess) && (
+              <div className="grid-2">
+                {active.pv && pctField("econ-pv-om", "O&M PV (% dari CAPEX/thn)", fin.pv_om_fraction_of_capex, (v) => patchFinance({ pv_om_fraction_of_capex: v }))}
+                {active.bess && numField("econ-bess-om", `O&M BESS (${curr}/kWh/thn)`, fin.bess_fixed_om_per_kwh_year, (v) => patchFinance({ bess_fixed_om_per_kwh_year: v }), { min: 0 })}
+              </div>
+            )}
             <div className="grid-2">
               {pctField("econ-insurance", tr(lang, "Annual Insurance (% of CAPEX incl. IDC)", "Asuransi Tahunan (% dari CAPEX termasuk IDC)", "年間保険料（IDC含むCAPEXの%）"), fin.insurance_fraction_of_capex_incl_idc, (v) => patchFinance({ insurance_fraction_of_capex_incl_idc: v }))}
               {pctField("econ-om-vat", tr(lang, "Creditable O&M VAT (%)", "PPN O&M Dapat Dikreditkan (%)", "控除可能なO&M VAT（%）"), fin.om_vat_creditable_fraction, (v) => patchFinance({ om_vat_creditable_fraction: v }))}
             </div>
-            <div className="grid-2">
-              {nullableNumField("econ-inv-yr", tr(lang, "Inverter Replacement Year (blank if none)", "Tahun Penggantian Inverter (kosongkan jika tidak ada)", "インバータ交換年（なしは空欄）"), fin.inverter_replacement_year, (v) => patchFinance({ inverter_replacement_year: v === null ? null : Math.trunc(v) }), tr(lang, "No replacement", "Tidak ada penggantian", "交換なし"), { min: 1, max: project.simulation.project_lifetime_years })}
-              {numField("econ-inv-cost", `${tr(lang, "Inverter Replacement Cost", "Biaya Penggantian Inverter", "インバータ交換費用")} (${curr})`, fin.inverter_replacement_cost, (v) => patchFinance({ inverter_replacement_cost: v }), { min: 0 })}
-            </div>
-            <div className="grid-2">
-              {numField("econ-bess-life", tr(lang, "BESS Design Life (years)", "Umur Desain BESS (tahun)", "BESS設計寿命（年）"), fin.bess_design_life_years, (v) => patchFinance({ bess_design_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
-              {numField("econ-inv-life", tr(lang, "PV Inverter Design Life (years)", "Umur Desain Inverter PV (tahun)", "PVインバータ設計寿命（年）"), fin.inverter_design_life_years, (v) => patchFinance({ inverter_design_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
-            </div>
-            <div className="grid-2">
-              {numField("econ-bio-life", tr(lang, "Biomass Overhaul Life (years)", "Umur Overhaul Biomass (tahun)", "バイオマスオーバーホール寿命（年）"), fin.biomass_overhaul_life_years, (v) => patchFinance({ biomass_overhaul_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
-              {numField("econ-diesel-life", tr(lang, "Diesel Overhaul Life (years)", "Umur Overhaul Diesel (tahun)", "ディーゼルオーバーホール寿命（年）"), fin.diesel_overhaul_life_years, (v) => patchFinance({ diesel_overhaul_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
-            </div>
+            {active.pv && (
+              <div className="grid-2">
+                {nullableNumField("econ-inv-yr", tr(lang, "Inverter Replacement Year (blank if none)", "Tahun Penggantian Inverter (kosongkan jika tidak ada)", "インバータ交換年（なしは空欄）"), fin.inverter_replacement_year, (v) => patchFinance({ inverter_replacement_year: v === null ? null : Math.trunc(v) }), tr(lang, "No replacement", "Tidak ada penggantian", "交換なし"), { min: 1, max: project.simulation.project_lifetime_years })}
+                {numField("econ-inv-cost", `${tr(lang, "Inverter Replacement Cost", "Biaya Penggantian Inverter", "インバータ交換費用")} (${curr})`, fin.inverter_replacement_cost, (v) => patchFinance({ inverter_replacement_cost: v }), { min: 0 })}
+              </div>
+            )}
+            {(active.bess || active.pv) && (
+              <div className="grid-2">
+                {active.bess && numField("econ-bess-life", tr(lang, "BESS Design Life (years)", "Umur Desain BESS (tahun)", "BESS設計寿命（年）"), fin.bess_design_life_years, (v) => patchFinance({ bess_design_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
+                {active.pv && numField("econ-inv-life", tr(lang, "PV Inverter Design Life (years)", "Umur Desain Inverter PV (tahun)", "PVインバータ設計寿命（年）"), fin.inverter_design_life_years, (v) => patchFinance({ inverter_design_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
+              </div>
+            )}
+            {(active.biomass || active.diesel) && (
+              <div className="grid-2">
+                {active.biomass && numField("econ-bio-life", tr(lang, "Biomass Overhaul Life (years)", "Umur Overhaul Biomass (tahun)", "バイオマスオーバーホール寿命（年）"), fin.biomass_overhaul_life_years, (v) => patchFinance({ biomass_overhaul_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
+                {active.diesel && numField("econ-diesel-life", tr(lang, "Diesel Overhaul Life (years)", "Umur Overhaul Diesel (tahun)", "ディーゼルオーバーホール寿命（年）"), fin.diesel_overhaul_life_years, (v) => patchFinance({ diesel_overhaul_life_years: v }), { min: 0.5, max: 30, step: 0.5 })}
+              </div>
+            )}
             <div className="grid-2">
               {numField("econ-emission", tr(lang, "Grid Emission Factor (kg CO2e/kWh)", "Faktor Emisi Grid (kg CO2e/kWh)", "系統排出係数（kg CO2e/kWh）"), fin.grid_emission_factor_kg_co2e_per_kwh, (v) => patchFinance({ grid_emission_factor_kg_co2e_per_kwh: v }), { min: 0, step: 0.01 })}
               {pctField("econ-replacement-esc", tr(lang, "Replacement Escalation (%/yr)", "Eskalasi Biaya Penggantian (%/thn)", "交換費用上昇率（%/年）"), fin.replacement_escalation_rate, (v) => patchFinance({ replacement_escalation_rate: v }))}

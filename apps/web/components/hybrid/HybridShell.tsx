@@ -1,8 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { useState, type MouseEvent, type ReactNode } from "react";
 import { IconChevronLeft, IconChevronRight } from "@/components/Icons";
+import UnsavedChangesDialog from "@/components/hybrid/UnsavedChangesDialog";
 import { isSimulationResultStale } from "@/lib/hybrid-storage";
 import { tr, usePreferences } from "@/lib/preferences";
 import { stripRealDataTag } from "@/lib/system-design-helpers";
@@ -56,24 +58,41 @@ export function ViabilityChip({
 
 export default function HybridShell({
   project,
+  savedProject,
   activeStep,
   title,
   subtitle,
   result,
+  isDirty = false,
+  onSaveAndContinue,
+  onDiscardAndContinue,
   children,
 }: {
   project: HybridProjectConfig;
+  savedProject?: HybridProjectConfig | null;
   activeStep: HybridStepKey;
   title: string;
   subtitle: string;
   result?: HybridSimulateResponse | null;
+  isDirty?: boolean;
+  onSaveAndContinue?: () => void;
+  onDiscardAndContinue?: () => void;
   children: ReactNode;
 }) {
   const { lang } = usePreferences();
+  const router = useRouter();
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
   const currentIdx = STEPS.findIndex((s) => s.key === activeStep);
   const prevStep = currentIdx > 0 ? STEPS[currentIdx - 1] : null;
   const nextStep = currentIdx >= 0 && currentIdx < STEPS.length - 1 ? STEPS[currentIdx + 1] : null;
-  const isStale = Boolean(result && isSimulationResultStale(project, result));
+  const staleSource = savedProject ?? project;
+  const isStale = Boolean(result && isSimulationResultStale(staleSource, result));
+
+  function handleNavClick(e: MouseEvent<HTMLAnchorElement>, href: string) {
+    if (!isDirty) return;
+    e.preventDefault();
+    setPendingHref(href);
+  }
 
   return (
     <>
@@ -86,9 +105,23 @@ export default function HybridShell({
               href={s.href(project.id)}
               className="step-pill"
               aria-current={isCurrent ? "step" : undefined}
+              onClick={(e) => handleNavClick(e, s.href(project.id))}
             >
               <span className="step-num">{s.num}</span>
               <span>{tr(lang, s.en, s.id, s.ja)}</span>
+              {isCurrent && isDirty && (
+                <span
+                  aria-label={tr(lang, "Unsaved changes", "Perubahan belum disimpan", "未保存の変更")}
+                  style={{
+                    width: "7px",
+                    height: "7px",
+                    borderRadius: "50%",
+                    background: "var(--warntext)",
+                    display: "inline-block",
+                    marginLeft: "0.25rem",
+                  }}
+                />
+              )}
             </Link>
           );
         })}
@@ -118,14 +151,20 @@ export default function HybridShell({
                 "前回のシミュレーション実行後にプロジェクト設定が変更されました。ダッシュボードのグラフや出力レポートを最新の状態にするため、再計算を実行してください。",
               )}
             </p>
-            <Link href={`/hybrid/${project.id}/run`} className="btn btn-sm primary">
-              {tr(
-                lang,
-                "Go to Step 7: Re-run Simulation",
-                "Ke Halaman 7: Hitung Ulang",
-                "ステップ7へ: 再計算を実行",
-              )}
-            </Link>
+            {activeStep !== "run" && (
+              <Link
+                href={`/hybrid/${project.id}/run`}
+                className="btn btn-sm primary"
+                onClick={(e) => handleNavClick(e, `/hybrid/${project.id}/run`)}
+              >
+                {tr(
+                  lang,
+                  "Go to Step 7: Re-run Simulation",
+                  "Ke Halaman 7: Hitung Ulang",
+                  "ステップ7へ: 再計算を実行",
+                )}
+              </Link>
+            )}
           </div>
         </div>
       )}
@@ -135,7 +174,11 @@ export default function HybridShell({
       <div className="row no-print" style={{ justifyContent: "space-between", marginTop: "2rem" }}>
         <div>
           {prevStep && (
-            <Link href={prevStep.href(project.id)} className="btn ghost">
+            <Link
+              href={prevStep.href(project.id)}
+              className="btn ghost"
+              onClick={(e) => handleNavClick(e, prevStep.href(project.id))}
+            >
               <IconChevronLeft size={15} />
               {tr(
                 lang,
@@ -148,7 +191,11 @@ export default function HybridShell({
         </div>
         <div>
           {nextStep && (
-            <Link href={nextStep.href(project.id)} className="btn primary">
+            <Link
+              href={nextStep.href(project.id)}
+              className="btn primary"
+              onClick={(e) => handleNavClick(e, nextStep.href(project.id))}
+            >
               {tr(
                 lang,
                 `Next: ${nextStep.en}`,
@@ -160,6 +207,23 @@ export default function HybridShell({
           )}
         </div>
       </div>
+
+      <UnsavedChangesDialog
+        open={pendingHref !== null}
+        onSaveAndContinue={() => {
+          const target = pendingHref;
+          onSaveAndContinue?.();
+          setPendingHref(null);
+          if (target) router.push(target);
+        }}
+        onDiscardAndContinue={() => {
+          const target = pendingHref;
+          onDiscardAndContinue?.();
+          setPendingHref(null);
+          if (target) router.push(target);
+        }}
+        onStay={() => setPendingHref(null)}
+      />
     </>
   );
 }

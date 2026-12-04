@@ -1,24 +1,35 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getProject,
   getSimulationResult,
   HYBRID_PROJECT_UPDATED_EVENT,
-  saveProject,
 } from "@/lib/hybrid-storage";
+import {
+  discardTabChanges,
+  isTabDirty,
+  saveProjectSnapshot,
+  type HybridConfigTabKey,
+} from "@/lib/project-persistence";
 import { tr, usePreferences } from "@/lib/preferences";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 
+const CONFIG_TABS: HybridConfigTabKey[] = ["project", "location", "load", "system", "ems", "economics"];
+
 export function useHybridProject(projectId: string) {
+  const [savedProject, setSavedProject] = useState<HybridProjectConfig | null>(null);
   const [project, setProject] = useState<HybridProjectConfig | null>(null);
   const [result, setResult] = useState<HybridSimulateResponse | null>(null);
+  const [lastSavedAt, setLastSavedAt] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
     const loaded = getProject(projectId);
+    setSavedProject(loaded);
     setProject(loaded);
+    setLastSavedAt(loaded?.updatedAt ?? null);
     setResult(loaded ? getSimulationResult(projectId) : null);
     setReady(true);
 
@@ -26,7 +37,9 @@ export function useHybridProject(projectId: string) {
       const detail = (e as CustomEvent<{ projectId?: string }>).detail;
       if (detail?.projectId && detail.projectId !== projectId) return;
       const refreshed = getProject(projectId);
+      setSavedProject(refreshed);
       setProject(refreshed);
+      setLastSavedAt(refreshed?.updatedAt ?? null);
       setResult(refreshed ? getSimulationResult(projectId) : null);
     }
 
@@ -36,15 +49,82 @@ export function useHybridProject(projectId: string) {
     };
   }, [projectId]);
 
-  function updateProject(updater: (prev: HybridProjectConfig) => HybridProjectConfig) {
-    setProject((prev) => {
-      if (!prev) return prev;
-      const next = saveProject(updater(prev));
-      return next;
-    });
-  }
+  const dirtyTabs = useMemo(() => {
+    const set = new Set<HybridConfigTabKey>();
+    for (const tab of CONFIG_TABS) {
+      if (isTabDirty(project, savedProject, tab)) {
+        set.add(tab);
+      }
+    }
+    return set;
+  }, [project, savedProject]);
 
-  return { project, result, setResult, ready, updateProject };
+  const isAnyDirty = dirtyTabs.size > 0;
+
+  useEffect(() => {
+    if (!isAnyDirty) return;
+    function handleBeforeUnload(e: BeforeUnloadEvent) {
+      e.preventDefault();
+      e.returnValue = "";
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, [isAnyDirty]);
+
+  const updateProject = useCallback((updater: (prev: HybridProjectConfig) => HybridProjectConfig) => {
+    setProject((prev) => (prev ? updater(prev) : prev));
+  }, []);
+
+  const saveDraft = useCallback((): HybridProjectConfig | null => {
+    if (!project) return null;
+    const { project: saved, lastSavedAt: savedTime } = saveProjectSnapshot(projectId, project);
+    setSavedProject(saved);
+    setProject(saved);
+    setLastSavedAt(savedTime);
+    return saved;
+  }, [project, projectId]);
+
+  const updateAndSaveProject = useCallback(
+    (updater: (prev: HybridProjectConfig) => HybridProjectConfig): HybridProjectConfig | null => {
+      if (!project) return null;
+      const next = updater(project);
+      const { project: saved, lastSavedAt: savedTime } = saveProjectSnapshot(projectId, next);
+      setSavedProject(saved);
+      setProject(saved);
+      setLastSavedAt(savedTime);
+      return saved;
+    },
+    [project, projectId],
+  );
+
+  const discardTab = useCallback(
+    (tabKey: HybridConfigTabKey) => {
+      if (!project || !savedProject) return;
+      setProject(discardTabChanges(project, savedProject, tabKey));
+    },
+    [project, savedProject],
+  );
+
+  const checkTabDirty = useCallback(
+    (tabKey: HybridConfigTabKey) => dirtyTabs.has(tabKey),
+    [dirtyTabs],
+  );
+
+  return {
+    project,
+    savedProject,
+    result,
+    setResult,
+    ready,
+    lastSavedAt,
+    dirtyTabs,
+    isAnyDirty,
+    isTabDirty: checkTabDirty,
+    updateProject,
+    saveDraft,
+    updateAndSaveProject,
+    discardTab,
+  };
 }
 
 export function MissingProjectState() {

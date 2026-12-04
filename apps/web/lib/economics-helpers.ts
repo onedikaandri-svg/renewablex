@@ -1,3 +1,4 @@
+import { getActiveComponents } from "@/lib/active-components";
 import type { CapexWarning, HybridProjectConfig, YearlyProjectionRow } from "@/lib/hybrid-types";
 
 export const FINANCE_CURRENCIES = ["IDR", "USD", "JPY"] as const;
@@ -138,12 +139,7 @@ export function getActiveSystemComponents(project: HybridProjectConfig): ActiveC
 }
 
 export function hasActiveGeneratingComponent(project: HybridProjectConfig): boolean {
-  const { pv, biomass, diesel } = project.components;
-  return (
-    (pv.enabled && pv.capacity_kwp > 0) ||
-    (biomass.enabled && biomass.rated_capacity_kw > 0) ||
-    Boolean(diesel?.enabled && diesel.rated_capacity_kw > 0)
-  );
+  return getActiveComponents(project).hasActiveSource;
 }
 
 export function hasNegativeCapexInput(project: HybridProjectConfig): boolean {

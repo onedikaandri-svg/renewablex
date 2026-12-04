@@ -4,6 +4,7 @@ import { use, useEffect, useMemo, useRef, useState } from "react";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
 import HybridShell from "@/components/hybrid/HybridShell";
 import RangeNumberField from "@/components/hybrid/RangeNumberField";
+import TabSaveBar from "@/components/hybrid/TabSaveBar";
 import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import { slowEngineNoteFor, formatNumber, formatPercent } from "@/lib/format";
@@ -30,7 +31,17 @@ const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Se
 
 export default function HybridLoadPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
-  const { project, result, ready, updateProject } = useHybridProject(projectId);
+  const {
+    project,
+    savedProject,
+    result,
+    ready,
+    lastSavedAt,
+    isTabDirty,
+    updateProject,
+    saveDraft,
+    discardTab,
+  } = useHybridProject(projectId);
   const { pushToast } = useToast();
   const { theme, lang } = usePreferences();
   const colors = useMemo(() => getChartThemeColors(theme), [theme]);
@@ -412,7 +423,18 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
         "パラメータから時間別負荷プロファイルを合成するか、8,760時間の年間CSVファイルをアップロードします。",
       )}
       result={result}
+      savedProject={savedProject}
+      isDirty={isTabDirty("load")}
+      onSaveAndContinue={saveDraft}
+      onDiscardAndContinue={() => discardTab("load")}
     >
+      <TabSaveBar
+        isDirty={isTabDirty("load")}
+        lastSavedAt={lastSavedAt}
+        onSave={saveDraft}
+        onDiscard={() => discardTab("load")}
+        tabLabel={tr(lang, "Load Profile", "Profil Beban", "負荷プロファイル")}
+      />
       <div className="grid-hybrid">
         <section className="card" aria-labelledby="h-load-in">
           <div className="card-header">

@@ -1,4 +1,5 @@
 import { API_URL, ApiError, NetworkError, parseProblems } from "@/lib/api";
+import { getActiveComponents } from "@/lib/active-components";
 import type { LangCode } from "@/lib/preferences";
 import type {
   AuditFilterMode,
@@ -128,10 +129,11 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
   const lp = cfg.load_profile;
   const isCustomWeather = cfg.simulation.weather_source === "custom_json";
 
-  const pvActive = pv.enabled && pv.capacity_kwp > 0;
-  const bessActive = bess.enabled && bess.nominal_capacity_kwh > 0;
-  const bioActive = biomass.enabled && biomass.rated_capacity_kw > 0;
-  const dieselActive = Boolean(diesel?.enabled && diesel.rated_capacity_kw > 0);
+  const active = getActiveComponents(cfg);
+  const pvActive = active.pvSimActive;
+  const bessActive = active.bessSimActive;
+  const bioActive = active.biomassSimActive;
+  const dieselActive = active.dieselSimActive;
 
   const bioPayload: Record<string, unknown> = bioActive
     ? {
@@ -319,8 +321,8 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       biomass_capex_per_kw: bioActive ? cfg.finance.biomass_capex_per_kw : 0.0,
       diesel_capex_per_kw: dieselActive ? (cfg.finance.diesel_capex_per_kw ?? 4_500_000.0) : 0.0,
       bos_and_other_capex: cfg.finance.bos_and_other_capex,
-      pv_om_fraction_of_capex: cfg.finance.pv_om_fraction_of_capex,
-      bess_fixed_om_per_kwh_year: cfg.finance.bess_fixed_om_per_kwh_year,
+      pv_om_fraction_of_capex: pvActive ? cfg.finance.pv_om_fraction_of_capex : 0.0,
+      bess_fixed_om_per_kwh_year: bessActive ? cfg.finance.bess_fixed_om_per_kwh_year : 0.0,
       capital_grant_amount: cfg.finance.capital_grant_amount,
       tax_credit_fraction: cfg.finance.tax_credit_fraction,
       corporate_tax_rate: cfg.finance.corporate_tax_rate,
@@ -399,16 +401,16 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
         ? { enable_multi_year_degradation: cfg.finance.enable_multi_year_degradation }
         : {}),
       ...(cfg.finance.pv_degradation_pct_per_year != null
-        ? { pv_degradation_pct_per_year: cfg.finance.pv_degradation_pct_per_year }
+        ? { pv_degradation_pct_per_year: pvActive ? cfg.finance.pv_degradation_pct_per_year : 0.0 }
         : {}),
       ...(cfg.finance.bess_degradation_pct_per_year != null
-        ? { bess_degradation_pct_per_year: cfg.finance.bess_degradation_pct_per_year }
+        ? { bess_degradation_pct_per_year: bessActive ? cfg.finance.bess_degradation_pct_per_year : 0.0 }
         : {}),
-      ...(cfg.finance.bess_replacement_year != null
+      ...(bessActive && cfg.finance.bess_replacement_year != null
         ? { bess_replacement_year: cfg.finance.bess_replacement_year }
         : {}),
       ...(cfg.finance.bess_replacement_cost_pct != null
-        ? { bess_replacement_cost_pct: cfg.finance.bess_replacement_cost_pct }
+        ? { bess_replacement_cost_pct: bessActive ? cfg.finance.bess_replacement_cost_pct : 0.0 }
         : {}),
       ...(cfg.finance.tariff_escalation_pct_per_year != null
         ? { tariff_escalation_pct_per_year: cfg.finance.tariff_escalation_pct_per_year }
@@ -582,10 +584,11 @@ export async function previewHybridCapex(
 ): Promise<CapexPreviewResponse> {
   const f = cfg.finance;
   const c = cfg.components;
-  const pvActive = c.pv.enabled && c.pv.capacity_kwp > 0;
-  const bessActive = c.bess.enabled && c.bess.nominal_capacity_kwh > 0;
-  const bioActive = c.biomass.enabled && c.biomass.rated_capacity_kw > 0;
-  const dieselActive = c.diesel.enabled && c.diesel.rated_capacity_kw > 0;
+  const active = getActiveComponents(cfg);
+  const pvActive = active.pvSimActive;
+  const bessActive = active.bessSimActive;
+  const bioActive = active.biomassSimActive;
+  const dieselActive = active.dieselSimActive;
   const bessKw = bessActive
     ? Math.max(c.bess.max_charge_kw ?? 0, c.bess.max_discharge_kw ?? 0)
     : 0;

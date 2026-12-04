@@ -113,18 +113,24 @@ describe("hybrid-topology: validasi dan keputusan 2a / 3a", () => {
     expect(reconnected.project.components.bess.nominal_capacity_kwh).toBe(950);
   });
 
-  it("keputusan 3a: komponen wajib terkunci dari hapus, tetapi memutus kabelnya memicu error pemblokir", () => {
+  it("keputusan 3a: komponen wajib (AC Bus & Beban) terkunci dari hapus, memutus beban atau semua sumber memicu error pemblokir, dan Biomass-only valid tanpa PV", () => {
     const p = buildSampleProject("uji-3a");
-    for (const kind of ["ac_bus", "pv", "load"] as const) {
+    for (const kind of ["ac_bus", "load"] as const) {
       const rem = removeTopologyNode(p, getNodeIdForKind(kind));
       expect(rem.removed).toBe(false);
     }
 
-    const noPv = disconnectNodeFromBus(p, getNodeIdForKind("pv"));
-    expect(noPv.components.pv.enabled).toBe(false);
-    const valPv = validateSystemTopology(noPv);
-    expect(valPv.valid).toBe(false);
-    expect(valPv.errors.some((e) => e.code === "pv_not_connected")).toBe(true);
+    // Memutus PV saat Biomass aktif tetap valid (component-agnostic)
+    const noPvWithBiomass = disconnectNodeFromBus(p, getNodeIdForKind("pv"));
+    expect(noPvWithBiomass.components.pv.enabled).toBe(false);
+    const valBiomassOnly = validateSystemTopology(noPvWithBiomass);
+    expect(valBiomassOnly.valid).toBe(true);
+
+    // Memutus semua sumber energi (PV & Biomass) memicu error no_active_component
+    const noSource = disconnectNodeFromBus(noPvWithBiomass, getNodeIdForKind("biomass"));
+    const valNoSource = validateSystemTopology(noSource);
+    expect(valNoSource.valid).toBe(false);
+    expect(valNoSource.errors.some((e) => e.code === "no_active_component")).toBe(true);
 
     const noLoad = disconnectNodeFromBus(p, getNodeIdForKind("load"));
     const valLoad = validateSystemTopology(noLoad);

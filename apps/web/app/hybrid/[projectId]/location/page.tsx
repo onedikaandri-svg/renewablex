@@ -4,8 +4,10 @@ import dynamic from "next/dynamic";
 import { use, useEffect, useMemo, useState } from "react";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
 import HybridShell from "@/components/hybrid/HybridShell";
+import TabSaveBar from "@/components/hybrid/TabSaveBar";
 import { IconClipboard, IconClose, IconCopy, IconMapPin, IconSearch } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
+import { getActiveComponents } from "@/lib/active-components";
 import { ApiError } from "@/lib/api";
 import { slowEngineNoteFor, formatNumber } from "@/lib/format";
 import { fetchHybridPresets, previewHybridWeather } from "@/lib/hybrid-api";
@@ -43,7 +45,17 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "
 
 export default function HybridLocationPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
-  const { project, result, ready, updateProject } = useHybridProject(projectId);
+  const {
+    project,
+    savedProject,
+    result,
+    ready,
+    lastSavedAt,
+    isTabDirty,
+    updateProject,
+    saveDraft,
+    discardTab,
+  } = useHybridProject(projectId);
   const { pushToast } = useToast();
   const { theme, lang } = usePreferences();
   const colors = useMemo(() => getChartThemeColors(theme), [theme]);
@@ -147,6 +159,8 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
 
   const locations = presets?.location_presets ?? FALLBACK_LOCATIONS;
   const formattedActiveCoords = formatCoordinatePair(project.project.latitude, project.project.longitude, 4);
+  const active = getActiveComponents(project);
+  const locationDirty = isTabDirty("location");
 
   function applyCoordinates(nextLat: number, nextLon: number, sourceLabel?: string) {
     const suggestedTz = suggestIndonesiaTimezone(nextLat, nextLon);
@@ -298,7 +312,30 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
         "都市・工業団地を検索するか地図上で地点を選択し、PVGIS v5.3 から時間別TMY気象データを取得します。",
       )}
       result={result}
+      savedProject={savedProject}
+      isDirty={locationDirty}
+      onSaveAndContinue={saveDraft}
+      onDiscardAndContinue={() => discardTab("location")}
     >
+      <TabSaveBar
+        isDirty={locationDirty}
+        lastSavedAt={lastSavedAt}
+        onSave={saveDraft}
+        onDiscard={() => discardTab("location")}
+        tabLabel={tr(lang, "Location & Weather", "Lokasi & Cuaca", "地点・気象")}
+      />
+      {!active.pv && (
+        <div className="warn" role="note" style={{ marginBottom: "1rem" }}>
+          <p style={{ margin: 0 }}>
+            {tr(
+              lang,
+              "Solar PV is currently disabled. Solar irradiation data on this page is optional and will not block Biomass, Diesel, or Grid simulation.",
+              "Solar PV saat ini non-aktif. Data iradiasi surya di halaman ini bersifat opsional dan tidak akan menghambat simulasi Biomass, Diesel, atau Grid.",
+              "現在Solar PVは無効です。このページの日射気象データは任意であり、Biomass・Diesel・Gridのシミュレーションを妨げません。",
+            )}
+          </p>
+        </div>
+      )}
       <div className="location-steps-stack">
         {/* Kartu 1: Tentukan Titik */}
         <section className="card" aria-labelledby="h-loc">
