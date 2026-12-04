@@ -187,6 +187,7 @@ function getEconomicsSubTabSlice(project: HybridProjectConfig, subTab: Economics
         electricity_tariff_per_kwh: f.electricity_tariff_per_kwh,
         grid_import_tariff_per_kwh: f.grid_import_tariff_per_kwh,
         grid_export_tariff_per_kwh: f.grid_export_tariff_per_kwh,
+        ppa_tariff_idr_per_kwh: f.ppa_tariff_idr_per_kwh ?? null,
         unmet_load_penalty_per_kwh: f.unmet_load_penalty_per_kwh ?? null,
         tariff_mode: f.tariff_mode ?? null,
         lwbp_tariff_idr_per_kwh: f.lwbp_tariff_idr_per_kwh ?? null,

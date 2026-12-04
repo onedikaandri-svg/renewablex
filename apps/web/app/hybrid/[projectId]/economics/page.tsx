@@ -1,10 +1,12 @@
 "use client";
 
-import { use, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { use, useEffect, useRef, useState } from "react";
 import { CapexBoqPanel } from "@/components/hybrid/CapexBoqPanel";
 import HybridShell from "@/components/hybrid/HybridShell";
 import { NullableNumberField, NumberField } from "@/components/hybrid/NumberField";
 import MinimalSaveControl from "@/components/hybrid/MinimalSaveControl";
+import NumericUnitInput from "@/components/hybrid/NumericUnitInput";
 import { getDirtyEconomicsSubTabs } from "@/lib/project-persistence";
 import { getActiveComponents } from "@/lib/active-components";
 import {
@@ -46,9 +48,27 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
     discardTab,
   } = useHybridProject(projectId);
   const { lang } = usePreferences();
+  const searchParams = useSearchParams();
   const [activeTab, setActiveTab] = useState<EconomicsTab>("general");
   const [capexPreview, setCapexPreview] = useState<CapexPreviewResponse | null>(null);
   const tabRefs = useRef<Partial<Record<EconomicsTab, HTMLButtonElement | null>>>({});
+
+  useEffect(() => {
+    const rawTab = searchParams.get("tab");
+    if (!rawTab) return;
+    const mapped: Record<string, EconomicsTab> = {
+      general: "general",
+      capex: "capex",
+      capex_ppn: "capex",
+      financing: "financing",
+      pembiayaan: "financing",
+      tariffs: "tariffs",
+      tarif_om: "tariffs",
+      tax: "tax",
+    };
+    const nextTab = mapped[rawTab];
+    if (nextTab) setActiveTab(nextTab);
+  }, [searchParams]);
 
   if (!ready) {
     return (
@@ -627,14 +647,27 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
               </div>
               {numField("econ-grant-simple", `${tr(lang, "Capital Grant, Simple Mode", "Hibah Modal Mode Ringkas", "資本補助金、シンプルモード")} (${curr})`, fin.capital_grant_amount, (v) => patchFinance({ capital_grant_amount: v }), { min: 0 })}
             </div>
-            <div className="grid-2">
-              {pctField("econ-debt-rate", tr(lang, "Debt Interest Rate (%/yr)", "Suku Bunga Utang (%/thn)", "借入金利（%/年）"), fin.debt_interest_rate, (v) => patchFinance({ debt_interest_rate: v }))}
-              {numField("econ-tenor", tr(lang, "Loan Tenor (years)", "Tenor Utang (tahun)", "借入期間（年）"), fin.loan_tenor_years, (v) => patchFinance({ loan_tenor_years: Math.trunc(v) }), { min: 0, max: 40 })}
-            </div>
-            <div className="grid-2">
-              {nullableNumField("econ-grace", tr(lang, "Grace Period (years, blank follows construction)", "Masa Tenggang (tahun, kosongkan untuk mengikuti konstruksi)", "据置期間（年、空欄は建設期間に従う）"), fin.grace_period_years, (v) => patchFinance({ grace_period_years: v === null ? null : Math.trunc(v) }), tr(lang, "Follow construction", "Ikuti konstruksi", "建設期間に従う"), { min: 0, max: 10 })}
-              {nullableNumField("econ-coe", tr(lang, "Cost of Equity (%, blank follows discount rate)", "Cost of Equity (%, kosongkan untuk mengikuti diskonto)", "資本コスト（%、空欄は割引率に従う）"), fin.cost_of_equity === null ? null : pctInputValue(fin.cost_of_equity), (v) => patchFinance({ cost_of_equity: v === null ? null : v / 100 }), tr(lang, "Follow discount rate", "Ikuti diskonto", "割引率に従う"), { step: 0.1 })}
-            </div>
+            {(fin.finance_mode === "project_finance" && debtRatio > 1e-9) ? (
+              <>
+                <div className="grid-2">
+                  {pctField("econ-debt-rate", tr(lang, "Debt Interest Rate (%/yr)", "Suku Bunga Utang (%/thn)", "借入金利（%/年）"), fin.debt_interest_rate, (v) => patchFinance({ debt_interest_rate: v }))}
+                  {numField("econ-tenor", tr(lang, "Loan Tenor (years)", "Tenor Utang (tahun)", "借入期間（年）"), fin.loan_tenor_years, (v) => patchFinance({ loan_tenor_years: Math.trunc(v) }), { min: 0, max: 40 })}
+                </div>
+                <div className="grid-2">
+                  {nullableNumField("econ-grace", tr(lang, "Grace Period (years, blank follows construction)", "Masa Tenggang (tahun, kosongkan untuk mengikuti konstruksi)", "据置期間（年、空欄は建設期間に従う）"), fin.grace_period_years, (v) => patchFinance({ grace_period_years: v === null ? null : Math.trunc(v) }), tr(lang, "Follow construction", "Ikuti konstruksi", "建設期間に従う"), { min: 0, max: 10 })}
+                  {nullableNumField("econ-coe", tr(lang, "Cost of Equity (%, blank follows discount rate)", "Cost of Equity (%, kosongkan untuk mengikuti diskonto)", "資本コスト（%、空欄は割引率に従う）"), fin.cost_of_equity === null ? null : pctInputValue(fin.cost_of_equity), (v) => patchFinance({ cost_of_equity: v === null ? null : v / 100 }), tr(lang, "Follow discount rate", "Ikuti diskonto", "割引率に従う"), { step: 0.1 })}
+                </div>
+              </>
+            ) : (
+              <p className="note" style={{ marginBottom: "0.75rem" }}>
+                {tr(
+                  lang,
+                  "Bank loan parameters (tenor, interest rate, grace period) are hidden because Debt Ratio is 0% or Simple Mode is active.",
+                  "Parameter pinjaman bank (tenor, suku bunga, masa tenggang) disembunyikan karena Rasio Utang 0% atau Mode Ringkas aktif.",
+                  "負債比率が0%またはシンプルモードのため、銀行融資パラメータ（期間・金利・据置期間）は非表示です。",
+                )}
+              </p>
+            )}
             <div className="grid-2">
               {nullableNumField("econ-wacc-override", "WACC Override (%, kosongkan untuk otomatis)", fin.wacc_override === null ? null : pctInputValue(fin.wacc_override), (v) => patchFinance({ wacc_override: v === null ? null : v / 100 }), "Otomatis dari backend", { step: 0.1 })}
             </div>
@@ -648,11 +681,49 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
           <section className="card" aria-labelledby="h-econ-tariffs">
             <div className="card-header"><h2 id="h-econ-tariffs">{tabLabels.tariffs}</h2></div>
 
-            <div className="fld" style={{ marginBottom: "1rem" }}>
-              <span className="lbl" style={{ display: "block", marginBottom: "0.35rem" }}>
-                {tr(lang, "Grid Tariff Mode", "Mode Tarif Listrik PLN", "系統電力料金モード")}
-              </span>
-              <div className="seg" role="group" aria-label={tr(lang, "Grid Tariff Mode", "Mode Tarif Listrik PLN", "系統電力料金モード")}>
+            {!active.grid ? (
+              <div style={{ marginBottom: "1rem" }}>
+                <div
+                  className={(fin.ppa_tariff_idr_per_kwh ?? fin.electricity_tariff_per_kwh) <= 0 ? "state bad" : "warn"}
+                  role="note"
+                  style={{ marginBottom: "0.75rem" }}
+                >
+                  <p style={{ margin: 0 }}>
+                    {tr(
+                      lang,
+                      "Off-Grid Mode is active: Electricity Sale Tariff (PPA) is required (> 0) so NPV, IRR, and Payback can be calculated.",
+                      "Mode Off-Grid aktif: Tarif Jual Listrik (PPA) wajib diisi (> 0) agar perhitungan NPV, IRR, dan Payback dapat dijalankan.",
+                      "オフグリッドモードが有効です。NPV・IRR・回収期間を計算するため、売電単価（PPA > 0）の入力が必須です。",
+                    )}
+                  </p>
+                </div>
+                <div className="grid-2">
+                  <NumericUnitInput
+                    id="econ-offgrid-ppa"
+                    label={tr(
+                      lang,
+                      `Off-Grid Electricity Sale Tariff / PPA (${curr}/kWh)`,
+                      `Tarif Jual Listrik / PPA Off-Grid (${curr}/kWh)`,
+                      `オフグリッド売電単価 / PPA (${curr}/kWh)`,
+                    )}
+                    value={fin.ppa_tariff_idr_per_kwh ?? fin.electricity_tariff_per_kwh}
+                    currency={curr}
+                    lang={lang}
+                    min={0}
+                    prefix={curr === "IDR" ? "Rp" : curr}
+                    suffix="/ kWh"
+                    showCompactHint={false}
+                    onValue={(v) => patchFinance({ ppa_tariff_idr_per_kwh: v, electricity_tariff_per_kwh: v })}
+                  />
+                </div>
+              </div>
+            ) : (
+              <>
+                <div className="fld" style={{ marginBottom: "1rem" }}>
+                  <span className="lbl" style={{ display: "block", marginBottom: "0.35rem" }}>
+                    {tr(lang, "Grid Tariff Mode", "Mode Tarif Listrik PLN", "系統電力料金モード")}
+                  </span>
+                  <div className="seg" role="group" aria-label={tr(lang, "Grid Tariff Mode", "Mode Tarif Listrik PLN", "系統電力料金モード")}>
                 <button
                   type="button"
                   className={`seg-btn ${(fin.tariff_mode ?? "flat") === "flat" ? "active" : ""}`}
@@ -861,21 +932,27 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                 </div>
               );
             })()}
+              </>
+            )}
 
-            <div className="grid-2">
-              <div className="fld">
-                <label htmlFor="econ-rev">{tr(lang, "Revenue Mode", "Mode Pendapatan", "収益モード")}</label>
-                <select id="econ-rev" value={fin.revenue_mode} onChange={(e) => patchFinance({ revenue_mode: e.target.value as Finance["revenue_mode"] })}>
-                  <option value="avoided_cost">Penghematan Biaya Listrik (Avoided Cost)</option>
-                  <option value="ppa_generation">Penjualan Listrik PPA</option>
-                </select>
-              </div>
-              {numField("econ-tariff", `${tr(lang, "Reference / PPA Tariff", "Tarif Acuan / PPA", "基準・PPA料金")} (${curr}/kWh)`, fin.electricity_tariff_per_kwh, (v) => patchFinance({ electricity_tariff_per_kwh: v }), { min: 0 })}
-            </div>
-            <div className="grid-2">
-              {numField("econ-grid-imp", `${tr(lang, "Grid Import Tariff", "Tarif Impor Grid", "系統輸入料金")} (${curr}/kWh)`, fin.grid_import_tariff_per_kwh, (v) => patchFinance({ grid_import_tariff_per_kwh: v }), { min: 0 })}
-              {numField("econ-grid-exp", `${tr(lang, "Grid Export Tariff", "Tarif Ekspor Grid", "系統輸出料金")} (${curr}/kWh)`, fin.grid_export_tariff_per_kwh, (v) => patchFinance({ grid_export_tariff_per_kwh: v }), { min: 0 })}
-            </div>
+            {active.grid && (
+              <>
+                <div className="grid-2">
+                  <div className="fld">
+                    <label htmlFor="econ-rev">{tr(lang, "Revenue Mode", "Mode Pendapatan", "収益モード")}</label>
+                    <select id="econ-rev" value={fin.revenue_mode} onChange={(e) => patchFinance({ revenue_mode: e.target.value as Finance["revenue_mode"] })}>
+                      <option value="avoided_cost">Penghematan Biaya Listrik (Avoided Cost)</option>
+                      <option value="ppa_generation">Penjualan Listrik PPA</option>
+                    </select>
+                  </div>
+                  {numField("econ-tariff", `${tr(lang, "Reference / PPA Tariff", "Tarif Acuan / PPA", "基準・PPA料金")} (${curr}/kWh)`, fin.electricity_tariff_per_kwh, (v) => patchFinance({ electricity_tariff_per_kwh: v }), { min: 0 })}
+                </div>
+                <div className="grid-2">
+                  {numField("econ-grid-imp", `${tr(lang, "Grid Import Tariff", "Tarif Impor Grid", "系統輸入料金")} (${curr}/kWh)`, fin.grid_import_tariff_per_kwh, (v) => patchFinance({ grid_import_tariff_per_kwh: v }), { min: 0 })}
+                  {numField("econ-grid-exp", `${tr(lang, "Grid Export Tariff", "Tarif Ekspor Grid", "系統輸出料金")} (${curr}/kWh)`, fin.grid_export_tariff_per_kwh, (v) => patchFinance({ grid_export_tariff_per_kwh: v }), { min: 0 })}
+                </div>
+              </>
+            )}
             <div className="grid-2">
               {pctField("econ-esc-tar", tr(lang, "Tariff Escalation (%/yr)", "Eskalasi Tarif (%/thn)", "料金上昇率（%/年）"), fin.tariff_escalation_rate, (v) => patchFinance({ tariff_escalation_rate: v }))}
               {pctField("econ-esc-om", tr(lang, "O&M Inflation (%/yr)", "Inflasi O&M (%/thn)", "O&M上昇率（%/年）"), fin.om_escalation_rate, (v) => patchFinance({ om_escalation_rate: v }))}
