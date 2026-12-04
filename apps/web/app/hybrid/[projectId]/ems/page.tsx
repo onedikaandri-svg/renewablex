@@ -2,7 +2,7 @@
 
 import { use, useEffect, useState } from "react";
 import HybridShell from "@/components/hybrid/HybridShell";
-import TabSaveBar from "@/components/hybrid/TabSaveBar";
+import MinimalSaveControl from "@/components/hybrid/MinimalSaveControl";
 import { getActiveComponents } from "@/lib/active-components";
 import { ApiError } from "@/lib/api";
 import { translateIssue } from "@/lib/errors-id";
@@ -595,16 +595,18 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
       result={result}
       savedProject={savedProject}
       isDirty={isTabDirty("ems")}
+      saveControl={
+        <MinimalSaveControl
+          isDirty={isTabDirty("ems")}
+          lastSavedAt={lastSavedAt}
+          onSave={saveDraft}
+          onDiscard={() => discardTab("ems")}
+          tabLabel={tr(lang, "EMS", "EMS", "EMS")}
+        />
+      }
       onSaveAndContinue={saveDraft}
       onDiscardAndContinue={() => discardTab("ems")}
     >
-      <TabSaveBar
-        isDirty={isTabDirty("ems")}
-        lastSavedAt={lastSavedAt}
-        onSave={saveDraft}
-        onDiscard={() => discardTab("ems")}
-        tabLabel={tr(lang, "EMS", "EMS", "EMS")}
-      />
       <div className="grid-hybrid">
         <section aria-labelledby="h-ems-strat">
           <h2 id="h-ems-strat" style={{ marginTop: 0 }}>

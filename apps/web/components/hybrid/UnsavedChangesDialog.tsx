@@ -70,7 +70,7 @@ export default function UnsavedChangesDialog({
         </p>
         <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: "0.5rem" }}>
           <button type="button" className="btn ghost" style={{ minHeight: "44px" }} onClick={onStay}>
-            {tr(lang, "Stay on This Tab", "Tetap di Tab Ini", "このタブにとどまる")}
+            {tr(lang, "Stay Here", "Tetap di Sini", "ここにとどまる")}
           </button>
           <button type="button" className="btn ghost" style={{ minHeight: "44px" }} onClick={onDiscardAndContinue}>
             {tr(lang, "Discard Changes", "Abaikan Perubahan", "変更を破棄")}

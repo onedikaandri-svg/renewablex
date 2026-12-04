@@ -64,6 +64,7 @@ export default function HybridShell({
   subtitle,
   result,
   isDirty = false,
+  saveControl,
   onSaveAndContinue,
   onDiscardAndContinue,
   children,
@@ -75,6 +76,7 @@ export default function HybridShell({
   subtitle: string;
   result?: HybridSimulateResponse | null;
   isDirty?: boolean;
+  saveControl?: ReactNode;
   onSaveAndContinue?: () => void;
   onDiscardAndContinue?: () => void;
   children: ReactNode;
@@ -135,8 +137,9 @@ export default function HybridShell({
           <h1>{title}</h1>
           <p className="lead">{subtitle}</p>
         </div>
-        <div className="actions-inline">
+        <div className="actions-inline" style={{ justifyContent: "flex-end" }}>
           <ViabilityChip status={result?.finance_summary?.viability_status ?? null} stale={isStale} />
+          {saveControl}
         </div>
       </div>
 

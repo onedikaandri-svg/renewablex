@@ -47,9 +47,10 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
   }, []);
 
   const validation = useMemo(() => {
-    if (!project) return { valid: true, errors: [], warnings: [] };
-    return validateSystemTopology(project);
-  }, [project]);
+    const cfg = savedProject ?? project;
+    if (!cfg) return { valid: true, errors: [], warnings: [] };
+    return validateSystemTopology(cfg);
+  }, [savedProject, project]);
 
   if (!ready) {
     return (
@@ -59,15 +60,16 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
     );
   }
   if (!project) return <MissingProjectState />;
+  const runConfig = savedProject ?? project;
 
-  const active = getActiveComponents(project);
-  const hasGenActive = active.hasActiveSource && hasActiveGeneratingComponent(project);
-  const hasNegCapex = project ? hasNegativeCapexInput(project) : false;
-  const capexSoftWarnings = project ? getEffectiveCapexWarnings(project) : [];
-  const canRunSimulation = Boolean(project && validation.valid && hasGenActive && !hasNegCapex);
+  const active = getActiveComponents(runConfig);
+  const hasGenActive = active.hasActiveSource && hasActiveGeneratingComponent(runConfig);
+  const hasNegCapex = hasNegativeCapexInput(runConfig);
+  const capexSoftWarnings = getEffectiveCapexWarnings(runConfig);
+  const canRunSimulation = Boolean(runConfig && validation.valid && hasGenActive && !hasNegCapex);
 
   async function handleRun() {
-    if (!project || !canRunSimulation) return;
+    if (!runConfig || !canRunSimulation) return;
     setRunning(true);
     setErrors([]);
     setProgress(5);
@@ -81,7 +83,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
     );
 
     try {
-      if (project.simulation.multi_year_mode === "scaled_year_1") {
+      if (runConfig.simulation.multi_year_mode === "scaled_year_1") {
         setStepLabel(
           tr(
             lang,
@@ -91,9 +93,9 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
           ),
         );
         setProgress(35);
-        const res = await runHybridSimulate(project);
+        const res = await runHybridSimulate(runConfig);
         if (cancelledRef.current) return;
-        saveSimulationResult(project.id, res, project);
+        saveSimulationResult(runConfig.id, res, runConfig);
         setResult(res);
         setProgress(100);
         setStepLabel(tr(lang, "Simulation completed.", "Simulasi beres!", "シミュレーション完了。"));
@@ -106,9 +108,9 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
           ),
           "success",
         );
-        router.push(`/hybrid/${project.id}/results`);
+        router.push(`/hybrid/${runConfig.id}/results`);
       } else {
-        const created = await submitHybridJob(project);
+        const created = await submitHybridJob(runConfig);
         setProgress(Math.max(created.progress_percent, 5));
         setStepLabel(created.current_step_label);
 
@@ -120,7 +122,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
           setStepLabel(job.current_step_label);
 
           if (job.status === "completed" && job.result) {
-            saveSimulationResult(project.id, job.result, project);
+            saveSimulationResult(runConfig.id, job.result, runConfig);
             setResult(job.result);
             pushToast(
               tr(
@@ -131,7 +133,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
               ),
               "success",
             );
-            router.push(`/hybrid/${project.id}/results`);
+            router.push(`/hybrid/${runConfig.id}/results`);
             return;
           }
           if (job.status === "failed") {
