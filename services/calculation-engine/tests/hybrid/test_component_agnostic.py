@@ -305,8 +305,8 @@ def test_sld_detail_biomass_only_ignores_disconnected_inactive_pv_bess():
     presets = preset_res.json()["presets"]
     lv_item = next(item for item in presets if item["id"] == "hybrid_20kv_full")
     sld = copy.deepcopy(lv_item)
-    # Putuskan kabel PV/BESS non-aktif dari graf untuk memastikan node non-aktif tidak memicu disconnected_node
-    inactive_node_ids = {sn["id"] for sn in sld["source_nodes"] if sn["kind"] in ("pv", "bess")}
+    # Putuskan kabel PV/BESS/Diesel non-aktif dari graf untuk memastikan node non-aktif tidak memicu disconnected_node
+    inactive_node_ids = {sn["id"] for sn in sld["source_nodes"] if sn["kind"] in ("pv", "bess", "diesel")}
     sld["cables"] = [
         c for c in sld["cables"] if c["source_id"] not in inactive_node_ids and c["target_id"] not in inactive_node_ids
     ]

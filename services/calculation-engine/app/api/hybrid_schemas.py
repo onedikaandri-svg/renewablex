@@ -361,6 +361,7 @@ class HybridFinanceInput(HybridStrictModel):
     fuel_escalation_rate: float = 0.02
     replacement_escalation_rate: float = 0.0
     electricity_tariff_per_kwh: float = 1445.0
+    ppa_tariff_idr_per_kwh: float | None = Field(default=None, ge=0.0)
     grid_import_tariff_per_kwh: float = 1445.0
     grid_export_tariff_per_kwh: float = 0.0
     unmet_load_penalty_per_kwh: float = 0.0

@@ -32,7 +32,8 @@ from app.api.hybrid_schemas import (
 )
 from app.errors import EngineError
 from app.hybrid.bess import BESSComponent
-from app.hybrid.components import resolve_active_components, sanitize_finance_payload
+from app.hybrid.components import sanitize_finance_payload
+from app.hybrid.effective_system import resolve_effective_system
 from app.hybrid.biomass import BIOMASS_FUEL_PRESETS, BIOMASS_PLANT_SAMPLES, BiomassComponent
 from app.hybrid.capex_boq import (
     BoqLineItemData,
@@ -517,19 +518,21 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
         leap_day_policy=req.simulation.leap_day_policy,
     )
 
-    active = resolve_active_components(
-        req.components,
-        allow_grid_import=req.simulation.dispatch_params.allow_grid_import,
-    )
-    if not active.has_active_source:
-        raise EngineError(
-            "no_active_component",
-            "Minimal satu sumber energi (PV, Biomass, Diesel, atau Grid Import) harus aktif dengan kapasitas > 0.",
-        )
+    effective = resolve_effective_system(req)
+    if effective.errors:
+        first_err = effective.errors[0]
+        raise EngineError(first_err.code, first_err.msg)
+
+    active = effective.active
 
     pv_input = req.components.pv
-    if active.pv and pv_input is not None:
-        pv_raw = pv_input.model_dump(exclude_none=True)
+    if active.pv:
+        pv_raw = pv_input.model_dump(exclude_none=True) if pv_input is not None else {"model": "pvwatts_v1"}
+        pv_raw["enabled"] = True
+        if active.pv_kwp > 0.0:
+            pv_raw["capacity_kwp"] = active.pv_kwp
+            if pv_raw.get("inverter_ac_kw") is None or float(pv_raw.get("inverter_ac_kw", 0.0)) <= 0.0:
+                pv_raw["inverter_ac_kw"] = active.pv_kwp
     else:
         pv_raw = {
             "model": pv_input.model if pv_input is not None else "pvwatts_v1",
@@ -538,29 +541,41 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
         }
     pv_config = _parse_pv_config(pv_raw)
 
-    bess_raw = req.components.bess.model_dump(exclude_none=True) if (active.bess and req.components.bess is not None) else None
+    if active.bess:
+        bess_raw = req.components.bess.model_dump(exclude_none=True) if req.components.bess is not None else {}
+        bess_raw["enabled"] = True
+        if active.bess_kwh > 0.0:
+            bess_raw["nominal_capacity_kwh"] = active.bess_kwh
+    else:
+        bess_raw = None
     bess_config = _parse_bess_config(bess_raw)
     if bess_config is not None:
         BESSComponent(bess_config).validate()
 
-    bio_raw = req.components.biomass.model_dump(exclude_none=True) if (active.biomass and req.components.biomass is not None) else None
+    if active.biomass:
+        bio_raw = req.components.biomass.model_dump(exclude_none=True) if req.components.biomass is not None else {}
+        bio_raw["enabled"] = True
+        if active.biomass_kwe > 0.0:
+            bio_raw["rated_capacity_kw"] = active.biomass_kwe
+    else:
+        bio_raw = None
     biomass_config = _parse_biomass_config(bio_raw)
     if biomass_config is not None:
         BiomassComponent(biomass_config).validate()
 
-    diesel_raw = req.components.diesel.model_dump(exclude_none=True) if (active.diesel and req.components.diesel is not None) else None
+    if active.diesel:
+        diesel_raw = req.components.diesel.model_dump(exclude_none=True) if req.components.diesel is not None else {}
+        diesel_raw["enabled"] = True
+        if active.diesel_kwe > 0.0:
+            diesel_raw["rated_capacity_kw"] = active.diesel_kwe
+    else:
+        diesel_raw = None
     diesel_config = _parse_diesel_config(diesel_raw)
     if diesel_config is not None:
         DieselComponent(diesel_config).validate()
 
     sim_raw = req.simulation.model_dump(exclude_none=True)
     dispatch_config = _parse_dispatch_config(sim_raw)
-
-    if req.simulation.topology_mode == "sld_detail" and req.simulation.electrical_network is None:
-        raise EngineError(
-            "missing_electrical_network",
-            "electrical_network wajib diisi saat topology_mode adalah sld_detail.",
-        )
 
     sim_config = SimulationConfig(
         project_name=req.project.project_name,
@@ -574,7 +589,7 @@ def _build_core_inputs(req: HybridSimulateRequest) -> tuple[SimulationConfig, An
         topology_mode=req.simulation.topology_mode,
         electrical_network=(
             req.simulation.electrical_network.model_dump()
-            if req.simulation.electrical_network is not None
+            if (req.simulation.topology_mode == "sld_detail" and req.simulation.electrical_network is not None)
             else None
         ),
     )
@@ -1042,6 +1057,40 @@ def preview_load(req: HybridLoadPreviewRequest) -> dict[str, Any]:
         "daily_average_24h": daily_24h,
         "monthly": monthly,
         "hourly_load_kw": _round_list(arr, 3),
+    }
+
+
+@router.post("/validate")
+def validate_hybrid_preflight(req: HybridSimulateRequest) -> dict[str, Any]:
+    """Validasi pre-flight cepat (Otoritas Mode Tunggal) tanpa simulasi 8.760 jam."""
+    effective = resolve_effective_system(req)
+    act = effective.active
+    active_list: list[dict[str, Any]] = []
+    if act.pv:
+        active_list.append({"id": "pv", "capacity": round(act.pv_kwp, 3), "unit": "kWp"})
+    if act.bess:
+        active_list.append({"id": "bess", "capacity": round(act.bess_kwh, 3), "unit": "kWh"})
+    if act.biomass:
+        active_list.append({"id": "biomass", "capacity": round(act.biomass_kwe, 3), "unit": "kWe"})
+    if act.diesel:
+        active_list.append({"id": "diesel", "capacity": round(act.diesel_kwe, 3), "unit": "kWe"})
+    if act.grid:
+        active_list.append({"id": "grid", "capacity": None, "unit": "kW"})
+
+    return {
+        "engine_version": ENGINE_VERSION,
+        "contract_version": req.contract_version,
+        "status": effective.status,
+        "effective_mode": {
+            "topology_mode": effective.effective_mode.topology_mode,
+            "capex_input_mode": effective.effective_mode.capex_input_mode,
+            "finance_mode": effective.effective_mode.finance_mode,
+            "load_mode": effective.effective_mode.load_mode,
+            "horizon_mode": effective.effective_mode.horizon_mode,
+        },
+        "active_components": active_list,
+        "errors": [e.to_dict() for e in effective.errors],
+        "warnings": [w.to_dict() for w in effective.warnings],
     }
 
 
