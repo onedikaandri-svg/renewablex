@@ -308,13 +308,13 @@ def validate_finance_config(config: FinanceConfig) -> None:
         if opt_frac is not None and (not math.isfinite(opt_frac) or opt_frac < 0.0):
             raise EngineError("invalid_finance_config", f"{name} tidak boleh negatif.")
 
-    for name, life in (
-        ("bess_design_life_years", config.bess_design_life_years),
-        ("inverter_design_life_years", config.inverter_design_life_years),
-        ("biomass_overhaul_life_years", config.biomass_overhaul_life_years),
-        ("diesel_overhaul_life_years", config.diesel_overhaul_life_years),
+    for name, life, enabled_flag in (
+        ("bess_design_life_years", config.bess_design_life_years, True),
+        ("inverter_design_life_years", config.inverter_design_life_years, True),
+        ("biomass_overhaul_life_years", config.biomass_overhaul_life_years, True),
+        ("diesel_overhaul_life_years", config.diesel_overhaul_life_years, True),
     ):
-        if life is not None and (not math.isfinite(life) or life <= 0.0):
+        if enabled_flag and life is not None and (not math.isfinite(life) or life <= 0.0):
             raise EngineError("invalid_finance_config", f"{name} harus lebih besar dari 0.")
 
     if config.depreciation_years is not None and (

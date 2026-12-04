@@ -412,7 +412,7 @@ def resolve_active_components(
 
 
 def sanitize_finance_payload(fin_raw: dict[str, Any] | None, active: ActiveComponents) -> dict[str, Any] | None:
-    """Memaksa CAPEX, O&M, dan replacement komponen non-aktif menjadi 0 agar tidak ada biaya hantu."""
+    """Memaksa CAPEX, O&M, umur desain, degradasi, dan replacement komponen non-aktif menjadi 0/None."""
     if fin_raw is None:
         return None
     sanitized = dict(fin_raw)
@@ -423,6 +423,8 @@ def sanitize_finance_payload(fin_raw: dict[str, Any] | None, active: ActiveCompo
         sanitized["pv_om_fraction_of_capex"] = 0.0
         sanitized["inverter_replacement_year"] = None
         sanitized["inverter_replacement_cost"] = 0.0
+        sanitized["inverter_design_life_years"] = None
+        sanitized["pv_degradation_pct_per_year"] = 0.0
     if not active.bess:
         sanitized["bess_capex"] = 0.0
         sanitized["bess_capex_per_kwh"] = 0.0
@@ -430,12 +432,19 @@ def sanitize_finance_payload(fin_raw: dict[str, Any] | None, active: ActiveCompo
         sanitized["bess_om_fraction_of_capex"] = 0.0
         sanitized["bess_replacement_year"] = None
         sanitized["bess_replacement_cost_pct"] = 0.0
+        sanitized["bess_design_life_years"] = None
+        sanitized["bess_degradation_pct_per_year"] = 0.0
     if not active.biomass:
         sanitized["biomass_capex"] = 0.0
         sanitized["biomass_capex_per_kw"] = 0.0
         sanitized["biomass_fixed_om_override"] = None
+        sanitized["biomass_overhaul_life_years"] = None
     if not active.diesel:
         sanitized["diesel_capex"] = 0.0
         sanitized["diesel_capex_per_kw"] = 0.0
         sanitized["diesel_fixed_om_override"] = None
+        sanitized["diesel_overhaul_life_years"] = None
+    ppa_val = sanitized.pop("ppa_tariff_idr_per_kwh", None)
+    if ppa_val is not None and not active.grid:
+        sanitized["electricity_tariff_per_kwh"] = float(ppa_val)
     return sanitized
