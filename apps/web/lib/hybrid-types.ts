@@ -637,6 +637,7 @@ export interface HybridProjectConfig {
     fuel_escalation_rate: number;
     replacement_escalation_rate: number;
     electricity_tariff_per_kwh: number;
+    ppa_tariff_idr_per_kwh?: number | null;
     grid_import_tariff_per_kwh: number;
     grid_export_tariff_per_kwh: number;
     unmet_load_penalty_per_kwh?: number;
@@ -1209,6 +1210,35 @@ export interface HybridSimulateResponse {
 }
 
 export type AuditFilterMode = "all" | "wbp" | "curtailment" | "diesel_active" | "unmet";
+
+export interface HybridValidateIssue {
+  code: string;
+  step: number;
+  sub_tab: string | null;
+  field: string | null;
+  msg: string;
+  suggested_multiplier?: number | null;
+}
+
+export interface HybridValidateResponse {
+  engine_version: string;
+  contract_version: string;
+  status: "ready" | "warning" | "blocked";
+  effective_mode: {
+    topology_mode: "simple" | "sld_detail";
+    capex_input_mode: string;
+    finance_mode: string;
+    load_mode: string;
+    horizon_mode: "single_year" | "multi_year";
+  };
+  active_components: Array<{
+    id: "pv" | "bess" | "biomass" | "diesel" | "grid";
+    capacity: number | null;
+    unit: string;
+  }>;
+  errors: HybridValidateIssue[];
+  warnings: HybridValidateIssue[];
+}
 
 export interface EnergyAuditHourlyRow {
   hour_index: number;

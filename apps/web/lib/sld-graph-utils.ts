@@ -625,6 +625,52 @@ export function deleteSldElement(
   };
 }
 
+function formatVoltageLabel(v: number): string {
+  return v >= 1000 ? `${Number((v / 1000).toFixed(2))} kV` : `${Math.round(v)} V`;
+}
+
+function resolveConnectionVoltages(
+  network: ElectricalNetworkConfig,
+  srcNode: SldUnifiedNode,
+  dstNode: SldUnifiedNode,
+): { srcV: number; dstV: number } {
+  let srcV = srcNode.voltage_v;
+  let dstV = dstNode.voltage_v;
+  if (srcNode.category === "transformer") {
+    const tr = network.transformers.find((t) => t.id === srcNode.id);
+    if (tr) srcV = tr.secondary_voltage_v;
+  }
+  if (dstNode.category === "transformer") {
+    const tr = network.transformers.find((t) => t.id === dstNode.id);
+    if (tr) dstV = tr.primary_voltage_v;
+  }
+  return { srcV, dstV };
+}
+
+export function findVoltageMismatchCables(network: ElectricalNetworkConfig): CableFeederConfig[] {
+  const allNodes = getAllSldNodes(network);
+  const byId = new Map(allNodes.map((n) => [n.id, n]));
+  const mismatched: CableFeederConfig[] = [];
+  for (const c of network.cables) {
+    const src = byId.get(c.source_id);
+    const dst = byId.get(c.target_id);
+    if (!src || !dst) continue;
+    const { srcV, dstV } = resolveConnectionVoltages(network, src, dst);
+    if (src.category === "transformer" || dst.category === "transformer") {
+      const tr = network.transformers.find((t) => t.id === (src.category === "transformer" ? src.id : dst.id));
+      const otherV = src.category === "transformer" ? dstV : srcV;
+      if (tr && Math.abs(otherV - tr.primary_voltage_v) > 1e-3 && Math.abs(otherV - tr.secondary_voltage_v) > 1e-3) {
+        mismatched.push(c);
+      }
+      continue;
+    }
+    if (Math.abs(srcV - dstV) > 1e-3) {
+      mismatched.push(c);
+    }
+  }
+  return mismatched;
+}
+
 export function addSldCable(
   network: ElectricalNetworkConfig,
   sourceId: string,
@@ -650,16 +696,18 @@ export function addSldCable(
     return { network, cable: null, error: "Node asal atau tujuan tidak ditemukan." };
   }
 
-  // Tentukan kelas tegangan default berdasar level tegangan node ujung
-  let voltageV = srcNode.voltage_v;
-  if (srcNode.category === "transformer") {
-    const tr = network.transformers.find((t) => t.id === srcNode.id);
-    if (tr) voltageV = tr.secondary_voltage_v;
-  } else if (dstNode.category === "transformer") {
-    const tr = network.transformers.find((t) => t.id === dstNode.id);
-    if (tr) voltageV = tr.primary_voltage_v;
+  const { srcV, dstV } = resolveConnectionVoltages(network, srcNode, dstNode);
+  if (Math.abs(srcV - dstV) > 1e-3) {
+    return {
+      network,
+      cable: null,
+      error: `Koneksi ditolak: tegangan tidak cocok (${srcNode.name} ${formatVoltageLabel(srcV)} harus dihubungkan ke Bus/Port ${formatVoltageLabel(srcV)}, bukan ${formatVoltageLabel(dstV)}).`,
+    };
   }
-  const isMv = voltageV >= 1000 || dstNode.voltage_v >= 1000 && srcNode.category !== "transformer";
+
+  // Tentukan kelas tegangan default berdasar level tegangan node ujung
+  const voltageV = srcV;
+  const isMv = voltageV >= 1000;
   const existingIds = collectExistingIds(network);
   const id = makeUniqueId("cbl", existingIds);
 

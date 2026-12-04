@@ -40,6 +40,7 @@ import {
   autoLayoutSldNetwork,
   computeRoutedEdgeMap,
   deleteSldElement,
+  findVoltageMismatchCables,
   getNodePositionMap,
   moveSldNode,
   snapToSldGrid,
@@ -387,6 +388,7 @@ export default function SldDetailCanvas({
     () => computeRoutedEdgeMap(network.cables, nodePositions),
     [network.cables, nodePositions],
   );
+  const mismatchedCables = useMemo(() => findVoltageMismatchCables(network), [network]);
 
   const focusIssueTarget = useCallback(
     (targetType: "node" | "edge" | "network", targetId: string) => {
@@ -1969,6 +1971,18 @@ export default function SldDetailCanvas({
         "詳細マルチ電圧SLDキャンバス",
       )}
     >
+      {mismatchedCables.length > 0 && (
+        <div className="state bad" role="alert" style={{ margin: "0 0 0.75rem" }}>
+          <p style={{ margin: 0 }}>
+            {tr(
+              lang,
+              `Detected ${mismatchedCables.length} cable(s) connecting mismatched voltage ports (${mismatchedCables.map((c) => c.name).join(", ")}). Please delete and reconnect them to matching voltage buses.`,
+              `Terdeteksi ${mismatchedCables.length} kabel menghubungkan port beda tegangan (${mismatchedCables.map((c) => c.name).join(", ")}). Hapus dan sambungkan ulang ke bus bertegangan cocok.`,
+              `異なる電圧ポート間のケーブル接続が ${mismatchedCables.length} 件検出されました。削除して適切な電圧バスに再接続してください。`,
+            )}
+          </p>
+        </div>
+      )}
       <div className="sld-normal-toolbar" ref={toolbarRef}>
         <div className="sld-toolbar-cluster">
           {renderToolSegmented()}

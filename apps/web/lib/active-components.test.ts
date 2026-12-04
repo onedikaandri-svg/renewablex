@@ -1,7 +1,9 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { getActiveComponents } from "@/lib/active-components";
+import { getActiveComponents, syncSldToSimpleProject } from "@/lib/active-components";
+import { DEFAULT_HYBRID_20KV_PRESET } from "@/lib/electrical-preview";
 import { buildHybridSimulatePayload } from "@/lib/hybrid-api";
 import { buildSampleProject } from "@/lib/hybrid-storage";
+import { addSldCable, findVoltageMismatchCables } from "@/lib/sld-graph-utils";
 import {
   discardTabChanges,
   isTabDirty,
@@ -96,5 +98,78 @@ describe("project-persistence: draft vs saved snapshot & dirty state", () => {
     expect(res.project.finance.discount_rate).toBe(0.14);
     expect(res.lastSavedAt).toBeTruthy();
     expect(isTabDirty(draft, res.project, "economics")).toBe(false);
+  });
+});
+
+describe("exclusive mode sync & SLD voltage lock", () => {
+  it("syncSldToSimpleProject menyinkronkan Mode Ringkas agar mengikuti Mode SLD Detail tanpa membawa PV/BESS sisa", () => {
+    const p = buildSampleProject("sld-sync");
+    p.components.pv.enabled = true;
+    p.components.pv.capacity_kwp = 5000;
+    p.components.bess.enabled = true;
+    p.components.bess.nominal_capacity_kwh = 5000;
+    p.simulation.topology_mode = "sld_detail";
+
+    const sld = structuredClone(DEFAULT_HYBRID_20KV_PRESET);
+    const sourceNodes = sld.source_nodes ?? [];
+    const removeIds = new Set(sourceNodes.filter((s) => s.kind !== "biomass" && s.kind !== "load").map((s) => s.id));
+    sld.source_nodes = sourceNodes.filter((s) => !removeIds.has(s.id));
+    sld.cables = sld.cables.filter((c) => !removeIds.has(c.source_id) && !removeIds.has(c.target_id));
+    for (const sn of sld.source_nodes) {
+      if (sn.kind === "biomass") sn.rated_kw = 12000;
+    }
+    p.simulation.electrical_network = sld;
+
+    const eff = getActiveComponents(p);
+    expect(eff.pv).toBe(false);
+    expect(eff.bess).toBe(false);
+    expect(eff.biomass).toBe(true);
+
+    const synced = syncSldToSimpleProject(p);
+    expect(synced.components.pv.enabled).toBe(false);
+    expect(synced.components.bess.enabled).toBe(false);
+    expect(synced.components.biomass.enabled).toBe(true);
+    expect(synced.components.biomass.rated_capacity_kw).toBe(12000);
+    // Preserved draft tetap ada
+    expect(synced.components.pv.capacity_kwp).toBe(5000);
+  });
+
+  it("addSldCable menolak sambungan antar-port beda tegangan (20 kV ke 11 kV) dan menerima 20 kV ke 20 kV", () => {
+    const net = structuredClone(DEFAULT_HYBRID_20KV_PRESET);
+    net.source_nodes = [
+      ...(net.source_nodes ?? []),
+      {
+        id: "grid-20kv",
+        name: "Grid PLN",
+        kind: "grid",
+        voltage_v: 20000,
+        rated_kw: 5000,
+        x: 800,
+        y: 100,
+      },
+    ];
+    net.transformers.push({
+      id: "tr-11-20",
+      name: "Trafo 11/20 kV",
+      role: "step_up",
+      rating_kva: 10000,
+      primary_voltage_v: 11000,
+      secondary_voltage_v: 20000,
+      nominal_efficiency_pct: 98.5,
+      impedance_z_pct: 6,
+      vector_group: "Dyn11",
+      cooling: "ONAN",
+    });
+
+    // Grid 20 kV -> sisi primary 11 kV Trafo harus ditolak
+    const rejected = addSldCable(net, "grid-20kv", "tr-11-20");
+    expect(rejected.cable).toBeNull();
+    expect(rejected.error).toContain("tegangan tidak cocok");
+
+    // Grid 20 kV -> MV Bus 20 kV harus diterima
+    const accepted = addSldCable(net, "grid-20kv", "mv-bus-20kv");
+    expect(accepted.cable).not.toBeNull();
+    expect(accepted.error).toBeUndefined();
+    expect(findVoltageMismatchCables(accepted.network)).toHaveLength(0);
   });
 });

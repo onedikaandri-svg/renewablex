@@ -22,6 +22,7 @@ import type {
   HybridSweepJobResponse,
   HybridSweepRequestInput,
   HybridSweepResult,
+  HybridValidateResponse,
   HybridWeatherPreviewResponse,
 } from "@/lib/hybrid-types";
 
@@ -314,6 +315,9 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       fuel_escalation_rate: cfg.finance.fuel_escalation_rate,
       replacement_escalation_rate: cfg.finance.replacement_escalation_rate,
       electricity_tariff_per_kwh: cfg.finance.electricity_tariff_per_kwh,
+      ...(cfg.finance.ppa_tariff_idr_per_kwh != null
+        ? { ppa_tariff_idr_per_kwh: cfg.finance.ppa_tariff_idr_per_kwh }
+        : {}),
       grid_import_tariff_per_kwh: cfg.finance.grid_import_tariff_per_kwh,
       grid_export_tariff_per_kwh: cfg.finance.grid_export_tariff_per_kwh,
       pv_capex_per_kwp: pvActive ? cfg.finance.pv_capex_per_kwp : 0.0,
@@ -443,6 +447,17 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       include_trace_reasons: true,
     },
   };
+}
+
+export async function validateHybridPreflight(
+  cfg: HybridProjectConfig,
+  signal?: AbortSignal,
+): Promise<HybridValidateResponse> {
+  return postJson<HybridValidateResponse>(
+    "/v1/hybrid/validate",
+    buildHybridSimulatePayload(cfg),
+    signal,
+  );
 }
 
 export async function runHybridSimulate(

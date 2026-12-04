@@ -13,6 +13,7 @@ import SldDetailCanvas, {
 } from "@/components/hybrid/SldDetailCanvas";
 import TabSaveBar from "@/components/hybrid/TabSaveBar";
 import { useToast } from "@/components/Toast";
+import { syncSldToSimpleProject } from "@/lib/active-components";
 import {
   autoSizeElectricalNetworkClient,
   computeComponentPeakKw,
@@ -173,14 +174,16 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
           canRedo: nextHist.future.length > 0,
         });
       }
-      updateProject((prev) => ({
-        ...prev,
-        simulation: {
-          ...prev.simulation,
-          topology_mode: "sld_detail",
-          electrical_network: nextNetwork,
-        },
-      }));
+      updateProject((prev) =>
+        syncSldToSimpleProject({
+          ...prev,
+          simulation: {
+            ...prev.simulation,
+            topology_mode: "sld_detail",
+            electrical_network: nextNetwork,
+          },
+        }),
+      );
     },
     [updateProject, activeNetwork],
   );
@@ -380,13 +383,16 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
     } else {
       setIsFullscreen(false);
       setEditingSourceComponentKind(null);
-      updateProject((prev) => ({
-        ...prev,
-        simulation: {
-          ...prev.simulation,
-          topology_mode: "simple",
-        },
-      }));
+      updateProject((prev) => {
+        const synced = syncSldToSimpleProject(prev);
+        return {
+          ...synced,
+          simulation: {
+            ...synced.simulation,
+            topology_mode: "simple",
+          },
+        };
+      });
     }
   }
 
