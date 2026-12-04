@@ -2,15 +2,11 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  getProject,
-  getSimulationResult,
-  HYBRID_PROJECT_UPDATED_EVENT,
-} from "@/lib/hybrid-storage";
+import { HYBRID_PROJECT_UPDATED_EVENT } from "@/lib/hybrid-storage";
 import {
   discardTabChanges,
   isTabDirty,
-  saveProjectSnapshot,
+  projectStorageAdapter,
   type HybridConfigTabKey,
 } from "@/lib/project-persistence";
 import { tr, usePreferences } from "@/lib/preferences";
@@ -26,21 +22,21 @@ export function useHybridProject(projectId: string) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
-    const loaded = getProject(projectId);
+    const loaded = projectStorageAdapter.load(projectId);
     setSavedProject(loaded);
     setProject(loaded);
     setLastSavedAt(loaded?.updatedAt ?? null);
-    setResult(loaded ? getSimulationResult(projectId) : null);
+    setResult(loaded ? projectStorageAdapter.loadSimulationResult(projectId) : null);
     setReady(true);
 
     function handleExternalUpdate(e: Event) {
       const detail = (e as CustomEvent<{ projectId?: string }>).detail;
       if (detail?.projectId && detail.projectId !== projectId) return;
-      const refreshed = getProject(projectId);
+      const refreshed = projectStorageAdapter.load(projectId);
       setSavedProject(refreshed);
       setProject(refreshed);
       setLastSavedAt(refreshed?.updatedAt ?? null);
-      setResult(refreshed ? getSimulationResult(projectId) : null);
+      setResult(refreshed ? projectStorageAdapter.loadSimulationResult(projectId) : null);
     }
 
     window.addEventListener(HYBRID_PROJECT_UPDATED_EVENT, handleExternalUpdate);
@@ -77,7 +73,7 @@ export function useHybridProject(projectId: string) {
 
   const saveDraft = useCallback((): HybridProjectConfig | null => {
     if (!project) return null;
-    const { project: saved, lastSavedAt: savedTime } = saveProjectSnapshot(projectId, project);
+    const { project: saved, lastSavedAt: savedTime } = projectStorageAdapter.save(projectId, project);
     setSavedProject(saved);
     setProject(saved);
     setLastSavedAt(savedTime);
@@ -88,7 +84,7 @@ export function useHybridProject(projectId: string) {
     (updater: (prev: HybridProjectConfig) => HybridProjectConfig): HybridProjectConfig | null => {
       if (!project) return null;
       const next = updater(project);
-      const { project: saved, lastSavedAt: savedTime } = saveProjectSnapshot(projectId, next);
+      const { project: saved, lastSavedAt: savedTime } = projectStorageAdapter.save(projectId, next);
       setSavedProject(saved);
       setProject(saved);
       setLastSavedAt(savedTime);

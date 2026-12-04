@@ -5,8 +5,9 @@ import { use, useEffect, useRef, useState } from "react";
 import { CapexBoqPanel } from "@/components/hybrid/CapexBoqPanel";
 import HybridShell from "@/components/hybrid/HybridShell";
 import { NullableNumberField, NumberField } from "@/components/hybrid/NumberField";
+import MinimalSaveControl from "@/components/hybrid/MinimalSaveControl";
 import NumericUnitInput from "@/components/hybrid/NumericUnitInput";
-import TabSaveBar from "@/components/hybrid/TabSaveBar";
+import { getDirtyEconomicsSubTabs } from "@/lib/project-persistence";
 import { getActiveComponents } from "@/lib/active-components";
 import {
   computeActiveCapexBreakdown,
@@ -146,7 +147,10 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
     );
   }
 
+  const dirtySubTabs = getDirtyEconomicsSubTabs(project, savedProject);
+
   function tabButton(id: EconomicsTab, label: string) {
+    const subDirty = dirtySubTabs.has(id);
     return (
       <button
         ref={(el) => {
@@ -162,7 +166,22 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
         onClick={() => setActiveTab(id)}
         onKeyDown={(e) => handleTabKeyDown(e, id)}
       >
-        {label}
+        <span>{label}</span>
+        {subDirty && (
+          <span
+            aria-label={tr(lang, "Unsaved changes", "Belum disimpan", "未保存")}
+            title={tr(lang, "Unsaved changes", "Perubahan belum disimpan", "未保存の変更")}
+            style={{
+              width: "6px",
+              height: "6px",
+              borderRadius: "50%",
+              background: "var(--warntext)",
+              display: "inline-block",
+              marginLeft: "0.35rem",
+              verticalAlign: "middle",
+            }}
+          />
+        )}
       </button>
     );
   }
@@ -194,16 +213,18 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
       result={result}
       savedProject={savedProject}
       isDirty={econDirty}
+      saveControl={
+        <MinimalSaveControl
+          isDirty={econDirty}
+          lastSavedAt={lastSavedAt}
+          onSave={saveDraft}
+          onDiscard={() => discardTab("economics")}
+          tabLabel={tr(lang, "Economics", "Ekonomi", "経済性")}
+        />
+      }
       onSaveAndContinue={saveDraft}
       onDiscardAndContinue={() => discardTab("economics")}
     >
-      <TabSaveBar
-        isDirty={econDirty}
-        lastSavedAt={lastSavedAt}
-        onSave={saveDraft}
-        onDiscard={() => discardTab("economics")}
-        tabLabel={tr(lang, "Economics", "Ekonomi", "経済性")}
-      />
       <div className="system-summary-strip" aria-label={tr(lang, "Economics summary", "Ringkasan ekonomi", "経済サマリー")}>
         <div className="summary-metric-item">
           <span>{tr(lang, "Finance Mode", "Mode Keuangan", "財務モード")}</span>

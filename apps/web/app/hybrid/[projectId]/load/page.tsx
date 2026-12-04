@@ -4,7 +4,7 @@ import { use, useEffect, useMemo, useRef, useState } from "react";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
 import HybridShell from "@/components/hybrid/HybridShell";
 import RangeNumberField from "@/components/hybrid/RangeNumberField";
-import TabSaveBar from "@/components/hybrid/TabSaveBar";
+import MinimalSaveControl from "@/components/hybrid/MinimalSaveControl";
 import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import { slowEngineNoteFor, formatNumber, formatPercent } from "@/lib/format";
@@ -425,16 +425,18 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
       result={result}
       savedProject={savedProject}
       isDirty={isTabDirty("load")}
+      saveControl={
+        <MinimalSaveControl
+          isDirty={isTabDirty("load")}
+          lastSavedAt={lastSavedAt}
+          onSave={saveDraft}
+          onDiscard={() => discardTab("load")}
+          tabLabel={tr(lang, "Load Profile", "Profil Beban", "負荷プロファイル")}
+        />
+      }
       onSaveAndContinue={saveDraft}
       onDiscardAndContinue={() => discardTab("load")}
     >
-      <TabSaveBar
-        isDirty={isTabDirty("load")}
-        lastSavedAt={lastSavedAt}
-        onSave={saveDraft}
-        onDiscard={() => discardTab("load")}
-        tabLabel={tr(lang, "Load Profile", "Profil Beban", "負荷プロファイル")}
-      />
       <div className="grid-hybrid">
         <section className="card" aria-labelledby="h-load-in">
           <div className="card-header">

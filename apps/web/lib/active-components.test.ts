@@ -6,7 +6,9 @@ import { buildSampleProject } from "@/lib/hybrid-storage";
 import { addSldCable, findVoltageMismatchCables } from "@/lib/sld-graph-utils";
 import {
   discardTabChanges,
+  getDirtyEconomicsSubTabs,
   isTabDirty,
+  projectStorageAdapter,
   saveProjectSnapshot,
 } from "@/lib/project-persistence";
 
@@ -98,6 +100,28 @@ describe("project-persistence: draft vs saved snapshot & dirty state", () => {
     expect(res.project.finance.discount_rate).toBe(0.14);
     expect(res.lastSavedAt).toBeTruthy();
     expect(isTabDirty(draft, res.project, "economics")).toBe(false);
+  });
+
+  it("projectStorageAdapter menyimpan dan memuat proyek dari localStorage serta getDirtyEconomicsSubTabs melacak 5 sub-tab Ekonomi", () => {
+    const base = buildSampleProject("persist-econ");
+    const savedRes = projectStorageAdapter.save(base.id, base);
+    const loaded = projectStorageAdapter.load(base.id);
+    expect(loaded?.id).toBe(base.id);
+    expect(savedRes.lastSavedAt).toBeTruthy();
+
+    const draft = structuredClone(savedRes.project);
+    expect(getDirtyEconomicsSubTabs(draft, savedRes.project).size).toBe(0);
+
+    draft.finance.pv_capex_per_kwp = (draft.finance.pv_capex_per_kwp ?? 0) + 500000;
+    const dirtyAfterCapex = getDirtyEconomicsSubTabs(draft, savedRes.project);
+    expect(dirtyAfterCapex.has("capex")).toBe(true);
+    expect(dirtyAfterCapex.has("tariffs")).toBe(false);
+
+    draft.finance.grid_import_tariff_per_kwh = 1699;
+    const dirtyAfterTariff = getDirtyEconomicsSubTabs(draft, savedRes.project);
+    expect(dirtyAfterTariff.has("capex")).toBe(true);
+    expect(dirtyAfterTariff.has("tariffs")).toBe(true);
+    expect(dirtyAfterTariff.has("general")).toBe(false);
   });
 });
 

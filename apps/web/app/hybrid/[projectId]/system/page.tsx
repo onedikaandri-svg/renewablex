@@ -11,7 +11,7 @@ import SldDetailCanvas, {
   type SldSelection,
   type SldTemplateId,
 } from "@/components/hybrid/SldDetailCanvas";
-import TabSaveBar from "@/components/hybrid/TabSaveBar";
+import MinimalSaveControl from "@/components/hybrid/MinimalSaveControl";
 import { useToast } from "@/components/Toast";
 import { syncSldToSimpleProject } from "@/lib/active-components";
 import {
@@ -604,16 +604,18 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
       result={result}
       savedProject={savedProject}
       isDirty={isTabDirty("system")}
+      saveControl={
+        <MinimalSaveControl
+          isDirty={isTabDirty("system")}
+          lastSavedAt={lastSavedAt}
+          onSave={saveDraft}
+          onDiscard={() => discardTab("system")}
+          tabLabel={tr(lang, "System Design", "Desain Sistem", "システム設計")}
+        />
+      }
       onSaveAndContinue={saveDraft}
       onDiscardAndContinue={() => discardTab("system")}
     >
-      <TabSaveBar
-        isDirty={isTabDirty("system")}
-        lastSavedAt={lastSavedAt}
-        onSave={saveDraft}
-        onDiscard={() => discardTab("system")}
-        tabLabel={tr(lang, "System Design", "Desain Sistem", "システム設計")}
-      />
       {/* Header Aksi Atas: Segmented Control Mode & Aksi Cepat */}
       <div className="topology-mode-bar">
         <div

@@ -4,7 +4,7 @@ import dynamic from "next/dynamic";
 import { use, useEffect, useMemo, useState } from "react";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
 import HybridShell from "@/components/hybrid/HybridShell";
-import TabSaveBar from "@/components/hybrid/TabSaveBar";
+import MinimalSaveControl from "@/components/hybrid/MinimalSaveControl";
 import { IconClipboard, IconClose, IconCopy, IconMapPin, IconSearch } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { getActiveComponents } from "@/lib/active-components";
@@ -314,16 +314,18 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
       result={result}
       savedProject={savedProject}
       isDirty={locationDirty}
+      saveControl={
+        <MinimalSaveControl
+          isDirty={locationDirty}
+          lastSavedAt={lastSavedAt}
+          onSave={saveDraft}
+          onDiscard={() => discardTab("location")}
+          tabLabel={tr(lang, "Location & Weather", "Lokasi & Cuaca", "地点・気象")}
+        />
+      }
       onSaveAndContinue={saveDraft}
       onDiscardAndContinue={() => discardTab("location")}
     >
-      <TabSaveBar
-        isDirty={locationDirty}
-        lastSavedAt={lastSavedAt}
-        onSave={saveDraft}
-        onDiscard={() => discardTab("location")}
-        tabLabel={tr(lang, "Location & Weather", "Lokasi & Cuaca", "地点・気象")}
-      />
       {!active.pv && (
         <div className="warn" role="note" style={{ marginBottom: "1rem" }}>
           <p style={{ margin: 0 }}>
