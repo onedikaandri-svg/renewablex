@@ -362,7 +362,23 @@ export default function ComponentInspector({
         role="tabpanel"
         aria-labelledby={`inspector-tab-${selectedNode.id}`}
       >
-        {selectedNode.kind === "pv" && (
+        {selectedNode.kind === "pv" && !pv.enabled && (
+          <div className="state" role="note" style={{ marginTop: "0.5rem" }}>
+            <p className="note" style={{ marginBottom: "0.75rem" }}>
+              {tr(
+                lang,
+                "Solar PV is currently disabled. Activate and connect it to AC Bus to configure PV parameters (saved draft values are preserved).",
+                "Solar PV sedang non-aktif. Aktifkan dan sambungkan ke AC Bus untuk mengatur parameter PV (nilai draf sebelumnya tetap tersimpan).",
+                "Solar PVは現在無効です。有効化してACバスに接続するとパラメータを設定できます（以前の下書きは保持されます）。",
+              )}
+            </p>
+            <button type="button" className="btn btn-sm primary" onClick={handleConnect}>
+              {tr(lang, "Activate & Connect Solar PV", "Aktifkan & Sambungkan Solar PV", "Solar PVを有効化して接続")}
+            </button>
+          </div>
+        )}
+
+        {selectedNode.kind === "pv" && pv.enabled && (
           <div>
             {/* Zona 1: Mode Model */}
             <div className="inspector-zone">
@@ -1109,7 +1125,23 @@ export default function ComponentInspector({
           </div>
         )}
 
-        {selectedNode.kind === "bess" && (
+        {selectedNode.kind === "bess" && !bess.enabled && (
+          <div className="state" role="note" style={{ marginTop: "0.5rem" }}>
+            <p className="note" style={{ marginBottom: "0.75rem" }}>
+              {tr(
+                lang,
+                "BESS is currently disabled. Activate and connect it to AC Bus to configure battery parameters (saved draft values are preserved).",
+                "BESS sedang non-aktif. Aktifkan dan sambungkan ke AC Bus untuk mengatur parameter baterai (nilai draf sebelumnya tetap tersimpan).",
+                "BESSは現在無効です。有効化してACバスに接続すると蓄電池パラメータを設定できます（以前の下書きは保持されます）。",
+              )}
+            </p>
+            <button type="button" className="btn btn-sm primary" onClick={handleConnect}>
+              {tr(lang, "Activate & Connect BESS", "Aktifkan & Sambungkan BESS", "BESSを有効化して接続")}
+            </button>
+          </div>
+        )}
+
+        {selectedNode.kind === "bess" && bess.enabled && (
           <div>
             {/* Zona 2: Mode Simple */}
             <div className="inspector-zone">
@@ -1485,7 +1517,23 @@ export default function ComponentInspector({
           </div>
         )}
 
-        {selectedNode.kind === "biomass" && (
+        {selectedNode.kind === "biomass" && !biomass.enabled && (
+          <div className="state" role="note" style={{ marginTop: "0.5rem" }}>
+            <p className="note" style={{ marginBottom: "0.75rem" }}>
+              {tr(
+                lang,
+                "Biomass is currently disabled. Activate and connect it to AC Bus to configure generator parameters (saved draft values are preserved).",
+                "Biomass sedang non-aktif. Aktifkan dan sambungkan ke AC Bus untuk mengatur parameter pembangkit (nilai draf sebelumnya tetap tersimpan).",
+                "Biomassは現在無効です。有効化してACバスに接続すると発電機パラメータを設定できます（以前の下書きは保持されます）。",
+              )}
+            </p>
+            <button type="button" className="btn btn-sm primary" onClick={handleConnect}>
+              {tr(lang, "Activate & Connect Biomass", "Aktifkan & Sambungkan Biomass", "Biomassを有効化して接続")}
+            </button>
+          </div>
+        )}
+
+        {selectedNode.kind === "biomass" && biomass.enabled && (
           <div>
             {/* Zona 1: Profil Pembangkit */}
             <div className="inspector-zone">
@@ -1809,7 +1857,23 @@ export default function ComponentInspector({
           </div>
         )}
 
-        {selectedNode.kind === "diesel" && (
+        {selectedNode.kind === "diesel" && !diesel.enabled && (
+          <div className="state" role="note" style={{ marginTop: "0.5rem" }}>
+            <p className="note" style={{ marginBottom: "0.75rem" }}>
+              {tr(
+                lang,
+                "Diesel Generator is currently disabled. Activate and connect it to AC Bus to configure genset parameters (saved draft values are preserved).",
+                "Diesel Generator sedang non-aktif. Aktifkan dan sambungkan ke AC Bus untuk mengatur parameter genset (nilai draf sebelumnya tetap tersimpan).",
+                "Diesel発電機は現在無効です。有効化してACバスに接続すると発電機パラメータを設定できます（以前の下書きは保持されます）。",
+              )}
+            </p>
+            <button type="button" className="btn btn-sm primary" onClick={handleConnect}>
+              {tr(lang, "Activate & Connect Diesel", "Aktifkan & Sambungkan Diesel", "Dieselを有効化して接続")}
+            </button>
+          </div>
+        )}
+
+        {selectedNode.kind === "diesel" && diesel.enabled && (
           <div>
             {/* Zona 2: Mode Simple */}
             <div className="inspector-zone">

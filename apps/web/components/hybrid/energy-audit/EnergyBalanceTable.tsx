@@ -205,36 +205,36 @@ export default function EnergyBalanceTable({
             </tr>
           </thead>
           <tbody style={{ fontVariantNumeric: "tabular-nums" }}>
-            <tr style={{ borderBottom: "1px solid var(--border)" }}>
-              <td style={{ padding: "6px 8px" }}>PV AC Output</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>{fmt(busIn.pv_ac)}</td>
-              <td style={{ padding: "6px 8px" }}>{tr(lang, "Load Served", "Beban Terlayani", "供給負荷")}</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>{fmt(busOut.load_served)}</td>
-            </tr>
-            <tr style={{ borderBottom: "1px solid var(--border)" }}>
-              <td style={{ padding: "6px 8px" }}>{tr(lang, "Biomass", "Biomassa", "バイオマス")}</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>{fmt(busIn.biomass)}</td>
-              <td style={{ padding: "6px 8px" }}>BESS Charge</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>{fmt(busOut.bess_charge)}</td>
-            </tr>
-            <tr style={{ borderBottom: "1px solid var(--border)" }}>
-              <td style={{ padding: "6px 8px" }}>Diesel</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>{fmt(busIn.diesel)}</td>
-              <td style={{ padding: "6px 8px" }}>{tr(lang, "Grid Export", "Ekspor Grid", "系統売電")}</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>{fmt(busOut.grid_export)}</td>
-            </tr>
-            <tr style={{ borderBottom: "1px solid var(--border)" }}>
-              <td style={{ padding: "6px 8px" }}>BESS Discharge</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>{fmt(busIn.bess_discharge)}</td>
-              <td style={{ padding: "6px 8px" }}>{tr(lang, "System Losses", "Rugi Sistem", "システム損失")}</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>{fmt(busOut.system_losses)}</td>
-            </tr>
-            <tr style={{ borderBottom: "1px solid var(--border)" }}>
-              <td style={{ padding: "6px 8px" }}>{tr(lang, "Grid Import", "Grid Impor", "系統買電")}</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>{fmt(busIn.grid_import)}</td>
-              <td style={{ padding: "6px 8px", color: "var(--muted)" }}>&nbsp;</td>
-              <td style={{ padding: "6px 8px", textAlign: "right" }}>&nbsp;</td>
-            </tr>
+            {(() => {
+              const inRows = [
+                { label: "PV AC Output", val: busIn.pv_ac },
+                { label: tr(lang, "Biomass", "Biomassa", "バイオマス"), val: busIn.biomass },
+                { label: "Diesel", val: busIn.diesel },
+                { label: "BESS Discharge", val: busIn.bess_discharge },
+                { label: tr(lang, "Grid Import", "Grid Impor", "系統買電"), val: busIn.grid_import },
+              ].filter((r) => r.val > 1e-6);
+
+              const outRows = [
+                { label: tr(lang, "Load Served", "Beban Terlayani", "供給負荷"), val: busOut.load_served },
+                { label: "BESS Charge", val: busOut.bess_charge },
+                { label: tr(lang, "Grid Export", "Ekspor Grid", "系統売電"), val: busOut.grid_export },
+                { label: tr(lang, "System Losses", "Rugi Sistem", "システム損失"), val: busOut.system_losses },
+              ].filter((r, idx) => idx === 0 || r.val > 1e-6);
+
+              const rowCount = Math.max(inRows.length, outRows.length, 1);
+              return Array.from({ length: rowCount }).map((_, idx) => {
+                const left = inRows[idx];
+                const right = outRows[idx];
+                return (
+                  <tr key={idx} style={{ borderBottom: "1px solid var(--border)" }}>
+                    <td style={{ padding: "6px 8px" }}>{left ? left.label : "\u00A0"}</td>
+                    <td style={{ padding: "6px 8px", textAlign: "right" }}>{left ? fmt(left.val) : "\u00A0"}</td>
+                    <td style={{ padding: "6px 8px" }}>{right ? right.label : "\u00A0"}</td>
+                    <td style={{ padding: "6px 8px", textAlign: "right" }}>{right ? fmt(right.val) : "\u00A0"}</td>
+                  </tr>
+                );
+              });
+            })()}
             <tr style={{ background: "var(--surface-subtle)", fontWeight: 700 }}>
               <td style={{ padding: "7px 8px", color: "var(--navytext)" }}>
                 {tr(lang, "Total In", "Total Masuk", "総入力")}

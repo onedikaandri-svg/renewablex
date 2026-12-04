@@ -11,6 +11,7 @@ import SldDetailCanvas, {
   type SldSelection,
   type SldTemplateId,
 } from "@/components/hybrid/SldDetailCanvas";
+import TabSaveBar from "@/components/hybrid/TabSaveBar";
 import { useToast } from "@/components/Toast";
 import {
   autoSizeElectricalNetworkClient,
@@ -56,7 +57,17 @@ import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project"
 
 export default function HybridSystemPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
-  const { project, result, ready, updateProject } = useHybridProject(projectId);
+  const {
+    project,
+    savedProject,
+    result,
+    ready,
+    lastSavedAt,
+    isTabDirty,
+    updateProject,
+    saveDraft,
+    discardTab,
+  } = useHybridProject(projectId);
   const { lang } = usePreferences();
   const { pushToast } = useToast();
   const [presets, setPresets] = useState<HybridPresetsResponse | null>(null);
@@ -585,7 +596,18 @@ export default function HybridSystemPage({ params }: { params: Promise<{ project
         "キャンバス上に機器を配置・配線し、各機器を選択して技術パラメータを設定します。",
       )}
       result={result}
+      savedProject={savedProject}
+      isDirty={isTabDirty("system")}
+      onSaveAndContinue={saveDraft}
+      onDiscardAndContinue={() => discardTab("system")}
     >
+      <TabSaveBar
+        isDirty={isTabDirty("system")}
+        lastSavedAt={lastSavedAt}
+        onSave={saveDraft}
+        onDiscard={() => discardTab("system")}
+        tabLabel={tr(lang, "System Design", "Desain Sistem", "システム設計")}
+      />
       {/* Header Aksi Atas: Segmented Control Mode & Aksi Cepat */}
       <div className="topology-mode-bar">
         <div

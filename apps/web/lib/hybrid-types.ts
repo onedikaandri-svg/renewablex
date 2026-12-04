@@ -229,8 +229,17 @@ export type TopologyIssueSeverity = "error" | "warning";
 
 export type TopologyIssueCode =
   | "missing_ac_bus"
+  | "no_active_component"
   | "missing_pv_node"
   | "pv_not_connected"
+  | "missing_bess_node"
+  | "bess_not_connected"
+  | "missing_biomass_node"
+  | "biomass_not_connected"
+  | "missing_diesel_node"
+  | "diesel_not_connected"
+  | "missing_grid_node"
+  | "grid_not_connected"
   | "missing_load_node"
   | "load_not_connected"
   | "invalid_edge_connection"

@@ -7,6 +7,7 @@ import ElectricalResultsSection from "@/components/hybrid/ElectricalResultsSecti
 import EnergyAuditTab from "@/components/hybrid/energy-audit/EnergyAuditTab";
 import { ProjectFinanceKpiStrip, ProjectFinancePanel } from "@/components/hybrid/ProjectFinancePanel";
 import SystemSchematicSvg from "@/components/hybrid/SystemSchematicSvg";
+import { getActiveComponents } from "@/lib/active-components";
 import { translateDetailText, translateWarning } from "@/lib/errors-id";
 import { formatYearlyProjectionRow, getEsdmRegionLabel } from "@/lib/economics-helpers";
 import { downloadFile, formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
@@ -43,6 +44,7 @@ export default function HybridDashboard({
 }) {
   const { theme, lang } = usePreferences();
   const colors = useMemo(() => getChartThemeColors(theme), [theme]);
+  const active = useMemo(() => getActiveComponents(config), [config]);
   const [activeTab, setActiveTab] = useState<DashboardTab>("overview");
   const [startDay, setStartDay] = useState(1);
   const [windowDays, setWindowDays] = useState<1 | 3 | 7>(3);
@@ -111,11 +113,13 @@ export default function HybridDashboard({
         splitLine: { lineStyle: { color: colors.border } },
       },
       series: [
-        { name: "PV", type: "bar", stack: "supply", color: colors.pv, data: pv },
-        { name: "Biomass", type: "bar", stack: "supply", color: colors.biomass, data: bio },
-        { name: "Diesel", type: "bar", stack: "supply", color: colors.diesel, data: diesel },
-        { name: "BESS Discharge", type: "bar", stack: "supply", color: colors.bess, data: dis },
-        { name: "Grid Import", type: "bar", stack: "supply", color: colors.grid, data: imp },
+        ...(active.pvSimActive ? [{ name: "PV", type: "bar" as const, stack: "supply", color: colors.pv, data: pv }] : []),
+        ...(active.biomassSimActive ? [{ name: "Biomass", type: "bar" as const, stack: "supply", color: colors.biomass, data: bio }] : []),
+        ...(active.dieselSimActive ? [{ name: "Diesel", type: "bar" as const, stack: "supply", color: colors.diesel, data: diesel }] : []),
+        ...(active.bessSimActive ? [{ name: "BESS Discharge", type: "bar" as const, stack: "supply", color: colors.bess, data: dis }] : []),
+        ...(active.gridImport || imp.some((v) => v > 0)
+          ? [{ name: "Grid Import", type: "bar" as const, stack: "supply", color: colors.grid, data: imp }]
+          : []),
         {
           name: lang === "en" ? "Load" : "Beban",
           type: "line",
@@ -254,12 +258,24 @@ export default function HybridDashboard({
         splitLine: { lineStyle: { color: colors.border } },
       },
       series: [
-        { name: "PV", type: "line", stack: "gen", areaStyle: { opacity: 0.7 }, symbol: "none", color: colors.pv, data: pv },
-        { name: "Biomass", type: "line", stack: "gen", areaStyle: { opacity: 0.7 }, symbol: "none", color: colors.biomass, data: bio },
-        { name: "Diesel", type: "line", stack: "gen", areaStyle: { opacity: 0.7 }, symbol: "none", color: colors.diesel, data: diesel },
-        { name: "BESS Discharge", type: "line", stack: "gen", areaStyle: { opacity: 0.65 }, symbol: "none", color: colors.bess, data: dis },
-        { name: "Grid Import", type: "line", stack: "gen", areaStyle: { opacity: 0.55 }, symbol: "none", color: colors.grid, data: imp },
-        { name: "Unmet Load", type: "line", stack: "gen", areaStyle: { opacity: 0.5 }, symbol: "none", color: colors.unmet, data: unmet },
+        ...(active.pvSimActive
+          ? [{ name: "PV", type: "line" as const, stack: "gen", areaStyle: { opacity: 0.7 }, symbol: "none", color: colors.pv, data: pv }]
+          : []),
+        ...(active.biomassSimActive
+          ? [{ name: "Biomass", type: "line" as const, stack: "gen", areaStyle: { opacity: 0.7 }, symbol: "none", color: colors.biomass, data: bio }]
+          : []),
+        ...(active.dieselSimActive
+          ? [{ name: "Diesel", type: "line" as const, stack: "gen", areaStyle: { opacity: 0.7 }, symbol: "none", color: colors.diesel, data: diesel }]
+          : []),
+        ...(active.bessSimActive
+          ? [{ name: "BESS Discharge", type: "line" as const, stack: "gen", areaStyle: { opacity: 0.65 }, symbol: "none", color: colors.bess, data: dis }]
+          : []),
+        ...(active.gridImport || imp.some((v) => v > 0)
+          ? [{ name: "Grid Import", type: "line" as const, stack: "gen", areaStyle: { opacity: 0.55 }, symbol: "none", color: colors.grid, data: imp }]
+          : []),
+        ...(unmet.some((v) => v > 0)
+          ? [{ name: "Unmet Load", type: "line" as const, stack: "gen", areaStyle: { opacity: 0.5 }, symbol: "none", color: colors.unmet, data: unmet }]
+          : []),
         {
           name: lang === "en" ? "Load" : "Beban",
           type: "line",
@@ -567,49 +583,59 @@ export default function HybridDashboard({
         splitLine: { lineStyle: { color: colors.border } },
       },
       series: [
-        {
-          name: "PV",
-          type: "line",
-          symbol: "none",
-          color: colors.pv,
-          areaStyle: { opacity: 0.25 },
-          lineStyle: { width: 2 },
-          data: diurnalData.pvKw,
-        },
-        {
-          name: "Biomass",
-          type: "line",
-          symbol: "none",
-          color: colors.biomass,
-          areaStyle: { opacity: 0.2 },
-          lineStyle: { width: 2 },
-          data: diurnalData.biomassKw,
-        },
-        {
-          name: "Diesel",
-          type: "line",
-          symbol: "none",
-          color: colors.diesel,
-          areaStyle: { opacity: 0.2 },
-          lineStyle: { width: 2 },
-          data: diurnalData.dieselKw,
-        },
-        {
-          name: "BESS Discharge",
-          type: "line",
-          symbol: "none",
-          color: colors.bess,
-          lineStyle: { width: 2 },
-          data: diurnalData.bessDischargeKw,
-        },
-        {
-          name: "BESS Charge",
-          type: "line",
-          symbol: "none",
-          color: colors.bess,
-          lineStyle: { width: 1.75, type: "dotted" },
-          data: diurnalData.bessChargeKw,
-        },
+        ...(active.pvSimActive
+          ? [{
+              name: "PV",
+              type: "line" as const,
+              symbol: "none",
+              color: colors.pv,
+              areaStyle: { opacity: 0.25 },
+              lineStyle: { width: 2 },
+              data: diurnalData.pvKw,
+            }]
+          : []),
+        ...(active.biomassSimActive
+          ? [{
+              name: "Biomass",
+              type: "line" as const,
+              symbol: "none",
+              color: colors.biomass,
+              areaStyle: { opacity: 0.2 },
+              lineStyle: { width: 2 },
+              data: diurnalData.biomassKw,
+            }]
+          : []),
+        ...(active.dieselSimActive
+          ? [{
+              name: "Diesel",
+              type: "line" as const,
+              symbol: "none",
+              color: colors.diesel,
+              areaStyle: { opacity: 0.2 },
+              lineStyle: { width: 2 },
+              data: diurnalData.dieselKw,
+            }]
+          : []),
+        ...(active.bessSimActive
+          ? [
+              {
+                name: "BESS Discharge",
+                type: "line" as const,
+                symbol: "none",
+                color: colors.bess,
+                lineStyle: { width: 2 },
+                data: diurnalData.bessDischargeKw,
+              },
+              {
+                name: "BESS Charge",
+                type: "line" as const,
+                symbol: "none",
+                color: colors.bess,
+                lineStyle: { width: 1.75, type: "dotted" as const },
+                data: diurnalData.bessChargeKw,
+              },
+            ]
+          : []),
         {
           name: "Grid Import",
           type: "line",

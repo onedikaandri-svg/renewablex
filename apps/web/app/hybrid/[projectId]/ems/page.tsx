@@ -2,6 +2,8 @@
 
 import { use, useEffect, useState } from "react";
 import HybridShell from "@/components/hybrid/HybridShell";
+import TabSaveBar from "@/components/hybrid/TabSaveBar";
+import { getActiveComponents } from "@/lib/active-components";
 import { ApiError } from "@/lib/api";
 import { translateIssue } from "@/lib/errors-id";
 import { fetchHybridPresets, validateHybridEmsRules } from "@/lib/hybrid-api";
@@ -309,7 +311,17 @@ function createDefaultVisualDraft(nextIndex: number): VisualEmsRuleDraft {
 
 export default function HybridEmsPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
-  const { project, result, ready, updateProject } = useHybridProject(projectId);
+  const {
+    project,
+    savedProject,
+    result,
+    ready,
+    lastSavedAt,
+    isTabDirty,
+    updateProject,
+    saveDraft,
+    discardTab,
+  } = useHybridProject(projectId);
   const { lang } = usePreferences();
   const [presets, setPresets] = useState<HybridPresetsResponse | null>(null);
   const [jsonEditorOpen, setJsonEditorOpen] = useState(false);
@@ -334,6 +346,7 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
   }
   if (!project) return <MissingProjectState />;
 
+  const active = getActiveComponents(project);
   const strategies = presets?.dispatch_strategies ?? FALLBACK_STRATEGIES;
   const rulePresets = presets?.ems_rule_presets ?? FALLBACK_EMS_RULE_PRESETS;
   const activeStrategy = project.simulation.dispatch_strategy;
@@ -580,7 +593,18 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
         "標準ディスパッチ戦略を選択するか、プリセットとビジュアルルールビルダーでカスタム監視EMSルールを構成します。",
       )}
       result={result}
+      savedProject={savedProject}
+      isDirty={isTabDirty("ems")}
+      onSaveAndContinue={saveDraft}
+      onDiscardAndContinue={() => discardTab("ems")}
     >
+      <TabSaveBar
+        isDirty={isTabDirty("ems")}
+        lastSavedAt={lastSavedAt}
+        onSave={saveDraft}
+        onDiscard={() => discardTab("ems")}
+        tabLabel={tr(lang, "EMS", "EMS", "EMS")}
+      />
       <div className="grid-hybrid">
         <section aria-labelledby="h-ems-strat">
           <h2 id="h-ems-strat" style={{ marginTop: 0 }}>
@@ -588,12 +612,18 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
           </h2>
           <div style={{ display: "grid", gap: "0.75rem" }}>
             {strategies
-              .filter(
-                (s) =>
-                  s.id !== "wbp_peak_shaving" ||
-                  activeStrategy === "wbp_peak_shaving" ||
-                  (project.components.bess.enabled && project.finance.tariff_mode === "pln_tou"),
-              )
+              .filter((s) => {
+                if (s.id === "wbp_peak_shaving") {
+                  return (
+                    activeStrategy === "wbp_peak_shaving" ||
+                    (active.bess && project.finance.tariff_mode === "pln_tou")
+                  );
+                }
+                if (s.id === "time_of_use_arbitrage" || s.id === "cycle_charging") {
+                  return activeStrategy === s.id || active.bess;
+                }
+                return true;
+              })
               .map((s) => {
               const meta = formatEmsStrategyMeta(s, lang);
               return (
@@ -673,7 +703,7 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
             </span>
           </label>
 
-          {activeStrategy === "cycle_charging" && (
+          {activeStrategy === "cycle_charging" && active.bess && (
             <div className="fld">
               <label htmlFor="ems-target-soc">
                 {tr(lang, "Cycle Charging Target SOC (%)", "Target SOC Pengisian Siklus (%)", "サイクル充電目標SOC (%)")}
@@ -728,7 +758,7 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
             </div>
           )}
 
-          {activeStrategy === "time_of_use_arbitrage" && (
+          {activeStrategy === "time_of_use_arbitrage" && active.bess && (
             <>
               <div className="grid-2">
                 <div className="fld">

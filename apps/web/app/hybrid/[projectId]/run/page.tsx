@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import HybridShell from "@/components/hybrid/HybridShell";
 import { useToast } from "@/components/Toast";
+import { getActiveComponents } from "@/lib/active-components";
 import { ApiError } from "@/lib/api";
 import { translateDetailText } from "@/lib/errors-id";
 import {
@@ -23,7 +24,7 @@ import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project"
 export default function HybridRunPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
   const router = useRouter();
-  const { project, result, setResult, ready, updateProject } = useHybridProject(projectId);
+  const { project, savedProject, result, setResult, ready, updateAndSaveProject } = useHybridProject(projectId);
   const { pushToast } = useToast();
   const { lang } = usePreferences();
 
@@ -59,7 +60,8 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
   }
   if (!project) return <MissingProjectState />;
 
-  const hasGenActive = project ? hasActiveGeneratingComponent(project) : false;
+  const active = getActiveComponents(project);
+  const hasGenActive = active.hasActiveSource && hasActiveGeneratingComponent(project);
   const hasNegCapex = project ? hasNegativeCapexInput(project) : false;
   const capexSoftWarnings = project ? getEffectiveCapexWarnings(project) : [];
   const canRunSimulation = Boolean(project && validation.valid && hasGenActive && !hasNegCapex);
@@ -185,6 +187,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
         "プロジェクト設定の概要を確認し、複数年の計算モードを選択してシミュレーションを実行します。",
       )}
       result={result}
+      savedProject={savedProject}
     >
       <div className="grid-hybrid">
         <section className="card" aria-labelledby="h-run-cfg">
@@ -277,30 +280,51 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
                   `合成プロファイル ${formatNumber(project.load_profile.base_load_kw, lang, 0)} 〜 ${formatNumber(project.load_profile.peak_load_kw, lang, 0)} kW`,
                 )}
           </p>
-          <p className="note">
-            <strong>PV:</strong>{" "}
-            {project.components.pv.enabled && project.components.pv.capacity_kwp > 0
-              ? `${formatNumber(project.components.pv.capacity_kwp, lang, 0)} kWp (${project.components.pv.model})`
-              : tr(lang, "Disabled", "Nonaktif", "無効")}
-          </p>
-          <p className="note">
-            <strong>BESS:</strong>{" "}
-            {project.components.bess.enabled
-              ? `${formatNumber(project.components.bess.nominal_capacity_kwh, lang, 0)} kWh (${formatNumber(project.components.bess.max_charge_kw, lang, 0)} kW)`
-              : tr(lang, "Disabled", "Nonaktif", "無効")}
-          </p>
-          <p className="note">
-            <strong>Biomass:</strong>{" "}
-            {project.components.biomass.enabled
-              ? `${formatNumber(project.components.biomass.rated_capacity_kw, lang, 0)} kW (${project.components.biomass.fuel_preset})`
-              : tr(lang, "Disabled", "Nonaktif", "無効")}
-          </p>
-          <p className="note">
-            <strong>Diesel Generator:</strong>{" "}
-            {project.components.diesel?.enabled
-              ? `${formatNumber(project.components.diesel.rated_capacity_kw, lang, 0)} kW (${tr(lang, "non-renewable", "non-terbarukan", "非再エネ")})`
-              : tr(lang, "Disabled", "Nonaktif", "無効")}
-          </p>
+          {active.pv && (
+            <p className="note">
+              <strong>PV:</strong>{" "}
+              {formatNumber(project.components.pv.capacity_kwp, lang, 0)} kWp ({project.components.pv.model})
+            </p>
+          )}
+          {active.bess && (
+            <p className="note">
+              <strong>BESS:</strong>{" "}
+              {formatNumber(project.components.bess.nominal_capacity_kwh, lang, 0)} kWh ({formatNumber(project.components.bess.max_charge_kw, lang, 0)} kW)
+            </p>
+          )}
+          {active.biomass && (
+            <p className="note">
+              <strong>Biomass:</strong>{" "}
+              {formatNumber(project.components.biomass.rated_capacity_kw, lang, 0)} kW ({project.components.biomass.fuel_preset})
+            </p>
+          )}
+          {active.diesel && (
+            <p className="note">
+              <strong>Diesel Generator:</strong>{" "}
+              {formatNumber(project.components.diesel.rated_capacity_kw, lang, 0)} kW ({tr(lang, "non-renewable", "non-terbarukan", "非再エネ")})
+            </p>
+          )}
+          {active.grid && (
+            <p className="note">
+              <strong>Grid PLN:</strong>{" "}
+              {[
+                active.gridImport ? tr(lang, "Import enabled", "Impor aktif", "買電有効") : null,
+                active.gridExport ? tr(lang, "Export enabled", "Ekspor aktif", "売電有効") : null,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </p>
+          )}
+          {!active.hasActiveSource && (
+            <p className="err">
+              {tr(
+                lang,
+                "No active energy source configured. Enable at least 1 source (PV, Biomass, Diesel, or Grid Import).",
+                "Belum ada sumber energi aktif. Aktifkan minimal 1 sumber (PV, Biomass, Diesel, atau Grid Import).",
+                "有効な電源がありません。PV、Biomass、Diesel、または系統買電のいずれか1つ以上を有効にしてください。",
+              )}
+            </p>
+          )}
           <p className="note">
             <strong>{tr(lang, "EMS Strategy:", "Strategi EMS:", "EMS戦略:")}</strong> {project.simulation.dispatch_strategy}
           </p>
@@ -322,7 +346,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
                 name="multi-year-mode"
                 checked={mode === "scaled_year_1"}
                 onChange={() =>
-                  updateProject((p) => ({
+                  updateAndSaveProject((p) => ({
                     ...p,
                     simulation: { ...p.simulation, multi_year_mode: "scaled_year_1" as MultiYearMode },
                   }))
@@ -343,7 +367,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
                 name="multi-year-mode"
                 checked={mode === "full_hourly"}
                 onChange={() =>
-                  updateProject((p) => ({
+                  updateAndSaveProject((p) => ({
                     ...p,
                     simulation: { ...p.simulation, multi_year_mode: "full_hourly" as MultiYearMode },
                   }))
@@ -420,7 +444,51 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
             </div>
           )}
 
-          {!running && errors.length === 0 && (
+          {!running && errors.length === 0 && !canRunSimulation && (
+            <div className="state bad" role="alert">
+              <h3>
+                {tr(
+                  lang,
+                  "Blocked: fix configuration before running",
+                  "Belum siap dijalankan: ada parameter yang perlu diperbaiki",
+                  "実行ブロック: 実行前に設定を修正してください",
+                )}
+              </h3>
+              <ul>
+                {!validation.valid &&
+                  validation.errors.map((err, i) => (
+                    <li key={`val-${i}`}>{lang === "id" ? err.messageId : err.messageEn}</li>
+                  ))}
+                {!hasGenActive && (
+                  <li>
+                    {tr(
+                      lang,
+                      "At least 1 energy source (PV, Biomass, Diesel, or Grid Import) must be active with capacity > 0.",
+                      "Minimal 1 sumber energi (PV, Biomass, Diesel, atau Grid Import) harus aktif dengan kapasitas > 0.",
+                      "少なくとも1つの電源（PV、Biomass、Diesel、または系統買電）を有効にしてください。",
+                    )}
+                  </li>
+                )}
+                {hasNegCapex && (
+                  <li>
+                    {tr(
+                      lang,
+                      "CAPEX values cannot be negative.",
+                      "Nilai CAPEX tidak boleh negatif.",
+                      "CAPEXに負の値は指定できません。",
+                    )}
+                  </li>
+                )}
+              </ul>
+              <div className="row" style={{ borderTop: 0, paddingTop: "0.5rem" }}>
+                <Link href={`/hybrid/${project.id}/system`} className="btn btn-sm primary">
+                  {tr(lang, "Review System Design (Step 4)", "Cek Desain Sistem (Langkah 4)", "ステップ4へ戻る")}
+                </Link>
+              </div>
+            </div>
+          )}
+
+          {!running && errors.length === 0 && canRunSimulation && (
             <div className="state">
               <h3>{tr(lang, "Ready to run", "Siap digas!", "実行準備完了")}</h3>
               <p>

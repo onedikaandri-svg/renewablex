@@ -1,3 +1,4 @@
+import { getActiveComponents } from "@/lib/active-components";
 import type {
   HybridProjectConfig,
   HybridSystemTopology,
@@ -41,7 +42,7 @@ export const DEFAULT_NODE_POSITIONS: Record<TopologyNodeKind, { x: number; y: nu
   grid: { x: 680, y: 280 },
 };
 
-export const LOCKED_REQUIRED_KINDS = new Set<TopologyNodeKind>(["ac_bus", "pv", "load"]);
+export const LOCKED_REQUIRED_KINDS = new Set<TopologyNodeKind>(["ac_bus", "load"]);
 
 const NODE_IDS: Record<TopologyNodeKind, string> = {
   ac_bus: "node-ac-bus",
@@ -146,13 +147,13 @@ function cloneTopology(topology: HybridSystemTopology): HybridSystemTopology {
 
 export function deriveDefaultTopology(project: HybridProjectConfig): HybridSystemTopology {
   const nodes: TopologyNode[] = [
-    { id: NODE_IDS.pv, kind: "pv", ...DEFAULT_NODE_POSITIONS.pv },
     { id: NODE_IDS.ac_bus, kind: "ac_bus", ...DEFAULT_NODE_POSITIONS.ac_bus },
     { id: NODE_IDS.load, kind: "load", ...DEFAULT_NODE_POSITIONS.load },
   ];
   const edges: TopologyEdge[] = [];
 
   if (project.components.pv.enabled) {
+    nodes.unshift({ id: NODE_IDS.pv, kind: "pv", ...DEFAULT_NODE_POSITIONS.pv });
     edges.push({
       id: makeEdgeId("pv"),
       source: NODE_IDS.pv,
@@ -359,7 +360,7 @@ export function removeTopologyNode(
     return {
       project,
       removed: false,
-      reason: "Komponen wajib (AC Bus, Solar PV, dan Beban) dikunci dan tidak dapat dihapus.",
+      reason: "Komponen wajib (AC Bus dan Beban) dikunci dan tidak dapat dihapus.",
     };
   }
 
@@ -523,8 +524,13 @@ export function validateSystemTopology(project: HybridProjectConfig): TopologyVa
   const errors: TopologyIssue[] = [];
   const warnings: TopologyIssue[] = [];
 
+  const active = getActiveComponents(project);
   const acBus = topo.nodes.find((n) => n.kind === "ac_bus");
   const pvNode = topo.nodes.find((n) => n.kind === "pv");
+  const bessNode = topo.nodes.find((n) => n.kind === "bess");
+  const biomassNode = topo.nodes.find((n) => n.kind === "biomass");
+  const dieselNode = topo.nodes.find((n) => n.kind === "diesel");
+  const gridNode = topo.nodes.find((n) => n.kind === "grid");
   const loadNode = topo.nodes.find((n) => n.kind === "load");
 
   if (!acBus) {
@@ -536,21 +542,49 @@ export function validateSystemTopology(project: HybridProjectConfig): TopologyVa
     });
   }
 
-  if (!pvNode) {
+  const hasAnyEnabledSource =
+    active.pv || active.biomass || active.diesel || active.gridImport;
+  if (!hasAnyEnabledSource) {
     errors.push({
-      code: "missing_pv_node",
+      code: "no_active_component",
       severity: "error",
-      messageId: "Komponen Solar PV wajib ada pada skema sistem.",
-      messageEn: "Solar PV component is required in the schematic.",
+      messageId: "Minimal 1 sumber energi aktif (PV, Biomass, Diesel, atau Grid Import) wajib terhubung ke AC Bus.",
+      messageEn: "At least 1 active energy source (PV, Biomass, Diesel, or Grid Import) must be connected to AC Bus.",
     });
-  } else if (acBus && !topo.edges.some((e) => isEdgeConnecting(e, pvNode.id, acBus.id))) {
-    errors.push({
-      code: "pv_not_connected",
-      severity: "error",
-      nodeId: pvNode.id,
-      messageId: "Solar PV wajib terhubung ke AC Bus sebelum simulasi dijalankan.",
-      messageEn: "Solar PV must be connected to AC Bus before running simulation.",
-    });
+  }
+
+  const activeSourceChecks: Array<{
+    enabled: boolean;
+    node: TopologyNode | undefined;
+    kind: TopologyNodeKind;
+    labelId: string;
+    labelEn: string;
+  }> = [
+    { enabled: active.pv, node: pvNode, kind: "pv", labelId: "Solar PV", labelEn: "Solar PV" },
+    { enabled: active.bess, node: bessNode, kind: "bess", labelId: "BESS", labelEn: "BESS" },
+    { enabled: active.biomass, node: biomassNode, kind: "biomass", labelId: "Biomass", labelEn: "Biomass" },
+    { enabled: active.diesel, node: dieselNode, kind: "diesel", labelId: "Diesel Generator", labelEn: "Diesel Generator" },
+    { enabled: active.grid, node: gridNode, kind: "grid", labelId: "Grid PLN", labelEn: "Grid" },
+  ];
+
+  for (const item of activeSourceChecks) {
+    if (!item.enabled) continue;
+    if (!item.node) {
+      errors.push({
+        code: `missing_${item.kind}_node` as TopologyIssue["code"],
+        severity: "error",
+        messageId: `Komponen aktif ${item.labelId} belum ada pada skema sistem.`,
+        messageEn: `Active component ${item.labelEn} is missing from the schematic.`,
+      });
+    } else if (acBus && !topo.edges.some((e) => isEdgeConnecting(e, item.node!.id, acBus.id))) {
+      errors.push({
+        code: `${item.kind}_not_connected` as TopologyIssue["code"],
+        severity: "error",
+        nodeId: item.node.id,
+        messageId: `${item.labelId} aktif wajib terhubung ke AC Bus sebelum simulasi dijalankan.`,
+        messageEn: `Active ${item.labelEn} must be connected to AC Bus before running simulation.`,
+      });
+    }
   }
 
   if (!loadNode) {
