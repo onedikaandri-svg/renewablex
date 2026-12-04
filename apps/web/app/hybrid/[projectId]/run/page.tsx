@@ -14,10 +14,10 @@ import {
   hasNegativeCapexInput,
 } from "@/lib/economics-helpers";
 import { slowEngineNoteFor, formatNumber, formatPercent } from "@/lib/format";
-import { getHybridJob, runHybridSimulate, submitHybridJob } from "@/lib/hybrid-api";
+import { getHybridJob, runHybridSimulate, submitHybridJob, validateHybridPreflight } from "@/lib/hybrid-api";
 import { saveSimulationResult } from "@/lib/hybrid-storage";
 import { validateSystemTopology } from "@/lib/hybrid-topology";
-import type { MultiYearMode } from "@/lib/hybrid-types";
+import type { HybridValidateIssue, HybridValidateResponse, MultiYearMode } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
 
@@ -33,6 +33,8 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
   const [progress, setProgress] = useState(0);
   const [stepLabel, setStepLabel] = useState("");
   const [errors, setErrors] = useState<string[]>([]);
+  const [preflight, setPreflight] = useState<HybridValidateResponse | null>(null);
+  const [preflightLoading, setPreflightLoading] = useState(false);
   const cancelledRef = useRef(false);
 
   useEffect(() => {
@@ -51,6 +53,31 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
     return validateSystemTopology(project);
   }, [project]);
 
+  useEffect(() => {
+    if (!project) return;
+    const ctrl = new AbortController();
+    setPreflightLoading(true);
+    const timer = window.setTimeout(() => {
+      validateHybridPreflight(project, ctrl.signal)
+        .then((res) => {
+          if (!ctrl.signal.aborted) {
+            setPreflight(res);
+            setPreflightLoading(false);
+          }
+        })
+        .catch(() => {
+          if (!ctrl.signal.aborted) {
+            setPreflight(null);
+            setPreflightLoading(false);
+          }
+        });
+    }, 200);
+    return () => {
+      window.clearTimeout(timer);
+      ctrl.abort();
+    };
+  }, [project]);
+
   if (!ready) {
     return (
       <div className="state">
@@ -64,7 +91,93 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
   const hasGenActive = active.hasActiveSource && hasActiveGeneratingComponent(project);
   const hasNegCapex = project ? hasNegativeCapexInput(project) : false;
   const capexSoftWarnings = project ? getEffectiveCapexWarnings(project) : [];
-  const canRunSimulation = Boolean(project && validation.valid && hasGenActive && !hasNegCapex);
+
+  function stepHref(step: number, subTab: string | null): string {
+    const pid = project!.id;
+    switch (step) {
+      case 2:
+        return `/hybrid/${pid}/location`;
+      case 3:
+        return `/hybrid/${pid}/load`;
+      case 4:
+        return `/hybrid/${pid}/system`;
+      case 5:
+        return `/hybrid/${pid}/ems`;
+      case 6:
+        return `/hybrid/${pid}/economics${subTab ? `?tab=${encodeURIComponent(subTab)}` : ""}`;
+      default:
+        return `/hybrid/${pid}/system`;
+    }
+  }
+
+  const effectiveErrors: HybridValidateIssue[] = preflight
+    ? preflight.errors
+    : [
+        ...(!validation.valid
+          ? validation.errors.map((err) => ({
+              code: err.code,
+              step: 4,
+              sub_tab: null,
+              field: err.field ?? null,
+              msg: lang === "id" ? err.messageId : err.messageEn,
+            }))
+          : []),
+        ...(!hasGenActive
+          ? [
+              {
+                code: "no_active_component",
+                step: 4,
+                sub_tab: null,
+                field: "components",
+                msg: tr(
+                  lang,
+                  "At least 1 energy source (PV, Biomass, Diesel, or Grid Import) must be active with capacity > 0.",
+                  "Minimal 1 sumber energi (PV, Biomass, Diesel, atau Grid Import) harus aktif dengan kapasitas > 0.",
+                  "少なくとも1つの電源（PV、Biomass、Diesel、または系統買電）を有効にしてください。",
+                ),
+              },
+            ]
+          : []),
+        ...(hasNegCapex
+          ? [
+              {
+                code: "invalid_finance_config",
+                step: 6,
+                sub_tab: "capex_ppn",
+                field: "finance",
+                msg: tr(lang, "CAPEX values cannot be negative.", "Nilai CAPEX tidak boleh negatif.", "CAPEXに負の値は指定できません。"),
+              },
+            ]
+          : []),
+      ];
+
+  const effectiveWarnings: HybridValidateIssue[] = preflight
+    ? preflight.warnings
+    : capexSoftWarnings.map((w) => ({
+        code: w.code,
+        step: 6,
+        sub_tab: "capex_ppn",
+        field: `finance.${w.component}`,
+        msg:
+          w.code === "zero_capex_active_component"
+            ? tr(
+                lang,
+                `${w.component.toUpperCase()} CAPEX is Rp 0 (existing asset / grant). Simulation remains allowed.`,
+                `CAPEX ${w.component.toUpperCase()} bernilai Rp 0 (aset eksisting / hibah). Simulasi tetap dapat dijalankan.`,
+                `${w.component.toUpperCase()} のCAPEXが0です（既存設備・補助金）。シミュレーションは実行可能です。`,
+              )
+            : tr(
+                lang,
+                `${w.component.toUpperCase()} unit rate is below the typical range.`,
+                `Unit rate ${w.component.toUpperCase()} di bawah kisaran wajar.`,
+                `${w.component.toUpperCase()} の単価が一般的な下限を下回っています。`,
+              ),
+        suggested_multiplier: w.suggested_multiplier,
+      }));
+
+  const readinessStatus: "ready" | "warning" | "blocked" =
+    effectiveErrors.length > 0 ? "blocked" : effectiveWarnings.length > 0 ? "warning" : "ready";
+  const canRunSimulation = Boolean(project && readinessStatus !== "blocked");
 
   async function handleRun() {
     if (!project || !canRunSimulation) return;
@@ -197,64 +310,39 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
             </h2>
           </div>
 
-          {!validation.valid && (
+          {readinessStatus === "blocked" && (
             <div className="state bad" role="alert" style={{ marginBottom: "1rem" }}>
               <h3>
                 {tr(
                   lang,
-                  "System topology is not ready for simulation",
-                  "Topologi sistem belum siap disimulasikan nih",
-                  "システム構成に未解決のエラーがあります",
+                  "Pre-flight check blocked: fix the following items",
+                  "Pemeriksaan pra-simulasi terblokir: perbaiki hal berikut",
+                  "事前検証ブロック: 以下の項目を修正してください",
                 )}
               </h3>
-              <ul>
-                {validation.errors.map((err, i) => (
-                  <li key={i}>{lang === "id" ? err.messageId : err.messageEn}</li>
-                ))}
-              </ul>
-              <div className="row" style={{ borderTop: 0, paddingTop: "0.5rem", marginTop: "0.25rem" }}>
-                <Link href={`/hybrid/${project.id}/system`} className="btn btn-sm primary">
-                  {tr(
-                    lang,
-                    "Fix in System Design (Step 4)",
-                    "Perbaiki di Desain Sistem (Langkah 4)",
-                    "システム設計（ステップ4）で修正する",
-                  )}
-                </Link>
-              </div>
-            </div>
-          )}
-
-          {validation.warnings.length > 0 && (
-            <div className="warn" role="note">
-              <h3>{tr(lang, "Topology Notes", "Catatan Topologi", "構成に関する注記")}</h3>
-              <ul>
-                {validation.warnings.map((w, i) => (
-                  <li key={i}>{lang === "id" ? w.messageId : w.messageEn}</li>
+              <ul style={{ display: "grid", gap: "0.5rem" }}>
+                {effectiveErrors.map((err, i) => (
+                  <li key={`${err.code}-${i}`} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+                    <span>{err.msg}</span>
+                    <Link href={stepHref(err.step, err.sub_tab)} className="btn btn-sm ghost">
+                      {tr(lang, `Fix in Step ${err.step}`, `Perbaiki di Langkah ${err.step}`, `ステップ${err.step}で修正`)}
+                    </Link>
+                  </li>
                 ))}
               </ul>
             </div>
           )}
 
-          {capexSoftWarnings.length > 0 && (
-            <div className="warn" role="note">
-              <h3>{tr(lang, "CAPEX Notes", "Catatan CAPEX", "CAPEXに関する注記")}</h3>
-              <ul>
-                {capexSoftWarnings.map((w, i) => (
-                  <li key={i}>
-                    {w.code === "zero_capex_active_component"
-                      ? tr(
-                          lang,
-                          `${w.component.toUpperCase()} CAPEX is Rp 0 (existing asset / grant). Simulation remains allowed.`,
-                          `CAPEX ${w.component.toUpperCase()} bernilai Rp 0 (aset eksisting / hibah). Simulasi tetap dapat dijalankan.`,
-                          `${w.component.toUpperCase()} のCAPEXが0です（既存設備・補助金）。シミュレーションは実行可能です。`,
-                        )
-                      : tr(
-                          lang,
-                          `${w.component.toUpperCase()} unit rate is below the typical range. You can adjust it in Economics.`,
-                          `Unit rate ${w.component.toUpperCase()} di bawah kisaran wajar. Anda dapat memeriksanya di halaman Ekonomi.`,
-                          `${w.component.toUpperCase()} の単価が一般的な下限を下回っています。経済性ページで確認できます。`,
-                        )}
+          {effectiveWarnings.length > 0 && (
+            <div className="warn" role="note" style={{ marginBottom: "1rem" }}>
+              <h3>{tr(lang, "Pre-flight Notes", "Catatan Pra-Simulasi", "事前確認メモ")}</h3>
+              <ul style={{ display: "grid", gap: "0.5rem" }}>
+                {effectiveWarnings.map((w, i) => (
+                  <li key={`${w.code}-${i}`} style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+                    <span>{w.msg}</span>
+                    <Link href={stepHref(w.step, w.sub_tab)} className="btn btn-sm ghost">
+                      {tr(lang, `Review in Step ${w.step}`, `Cek di Langkah ${w.step}`, `ステップ${w.step}で確認`)}
+                    </Link>
                   </li>
                 ))}
               </ul>
@@ -444,7 +532,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
             </div>
           )}
 
-          {!running && errors.length === 0 && !canRunSimulation && (
+          {!running && errors.length === 0 && readinessStatus === "blocked" && (
             <div className="state bad" role="alert">
               <h3>
                 {tr(
@@ -455,42 +543,34 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
                 )}
               </h3>
               <ul>
-                {!validation.valid &&
-                  validation.errors.map((err, i) => (
-                    <li key={`val-${i}`}>{lang === "id" ? err.messageId : err.messageEn}</li>
-                  ))}
-                {!hasGenActive && (
-                  <li>
-                    {tr(
-                      lang,
-                      "At least 1 energy source (PV, Biomass, Diesel, or Grid Import) must be active with capacity > 0.",
-                      "Minimal 1 sumber energi (PV, Biomass, Diesel, atau Grid Import) harus aktif dengan kapasitas > 0.",
-                      "少なくとも1つの電源（PV、Biomass、Diesel、または系統買電）を有効にしてください。",
-                    )}
-                  </li>
-                )}
-                {hasNegCapex && (
-                  <li>
-                    {tr(
-                      lang,
-                      "CAPEX values cannot be negative.",
-                      "Nilai CAPEX tidak boleh negatif.",
-                      "CAPEXに負の値は指定できません。",
-                    )}
-                  </li>
-                )}
+                {effectiveErrors.map((err, i) => (
+                  <li key={`rhs-${err.code}-${i}`}>{err.msg}</li>
+                ))}
               </ul>
-              <div className="row" style={{ borderTop: 0, paddingTop: "0.5rem" }}>
-                <Link href={`/hybrid/${project.id}/system`} className="btn btn-sm primary">
-                  {tr(lang, "Review System Design (Step 4)", "Cek Desain Sistem (Langkah 4)", "ステップ4へ戻る")}
-                </Link>
-              </div>
+              {effectiveErrors[0] && (
+                <div className="row" style={{ borderTop: 0, paddingTop: "0.5rem" }}>
+                  <Link href={stepHref(effectiveErrors[0].step, effectiveErrors[0].sub_tab)} className="btn btn-sm primary">
+                    {tr(
+                      lang,
+                      `Go to Step ${effectiveErrors[0].step}`,
+                      `Perbaiki di Langkah ${effectiveErrors[0].step}`,
+                      `ステップ${effectiveErrors[0].step}へ移動`,
+                    )}
+                  </Link>
+                </div>
+              )}
             </div>
           )}
 
-          {!running && errors.length === 0 && canRunSimulation && (
+          {!running && errors.length === 0 && readinessStatus !== "blocked" && (
             <div className="state">
-              <h3>{tr(lang, "Ready to run", "Siap digas!", "実行準備完了")}</h3>
+              <h3>
+                {preflightLoading
+                  ? tr(lang, "Checking readiness...", "Memeriksa kesiapan...", "事前検証中...")
+                  : readinessStatus === "warning"
+                    ? tr(lang, "Ready with notes", "Siap dijalankan (dengan catatan)", "実行可能（注記あり）")
+                    : tr(lang, "Ready to run", "Siap digas!", "実行準備完了")}
+              </h3>
               <p>
                 {tr(
                   lang,
