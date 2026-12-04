@@ -847,14 +847,22 @@ def run_financial_analysis_from_yearly(
     net_capex_factor = (net_capex / gross_capex) if gross_capex > 0.0 else 1.0
 
     pv_base_om = (
-        pv_capex * fc.pv_om_fraction_of_capex
-        if fc.pv_om_fraction_of_capex is not None
-        else pv_capacity_kwp * fc.pv_fixed_om_per_kwp_year
+        (
+            pv_capex * fc.pv_om_fraction_of_capex
+            if fc.pv_om_fraction_of_capex is not None
+            else pv_capacity_kwp * fc.pv_fixed_om_per_kwp_year
+        )
+        if pv_capacity_kwp > 0.0
+        else 0.0
     )
     bess_base_om = (
-        bess_capex * fc.bess_om_fraction_of_capex
-        if fc.bess_om_fraction_of_capex is not None
-        else bess_capacity_kwh * fc.bess_fixed_om_per_kwh_year
+        (
+            bess_capex * fc.bess_om_fraction_of_capex
+            if fc.bess_om_fraction_of_capex is not None
+            else bess_capacity_kwh * fc.bess_fixed_om_per_kwh_year
+        )
+        if bess_capacity_kwh > 0.0
+        else 0.0
     )
 
     dep_years = fc.depreciation_years if fc.depreciation_years is not None else min(n_years, 10)
@@ -987,14 +995,22 @@ def run_financial_analysis_from_yearly(
         unmet_pen = row.unmet_load_kwh * fc.unmet_load_penalty_per_kwh * tariff_esc
 
         bio_fix = (
-            fc.biomass_fixed_om_override
-            if fc.biomass_fixed_om_override is not None
-            else row.biomass_fixed_om_cost
+            (
+                fc.biomass_fixed_om_override
+                if fc.biomass_fixed_om_override is not None
+                else row.biomass_fixed_om_cost
+            )
+            if biomass_capacity_kw > 0.0
+            else 0.0
         )
         diesel_fix = (
-            fc.diesel_fixed_om_override
-            if fc.diesel_fixed_om_override is not None
-            else row.diesel_fixed_om_cost
+            (
+                fc.diesel_fixed_om_override
+                if fc.diesel_fixed_om_override is not None
+                else row.diesel_fixed_om_cost
+            )
+            if diesel_capacity_kw > 0.0
+            else 0.0
         )
         om_cost = (
             pv_base_om

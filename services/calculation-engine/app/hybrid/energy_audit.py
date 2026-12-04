@@ -275,6 +275,19 @@ def _hourly_row_dict(ts: AuditTimeSeries, t: int) -> dict[str, Any]:
 def _build_critical_moments(result: SimulationResult, ts: AuditTimeSeries) -> list[dict[str, Any]]:
     steps_per_day = max(int(round(24.0 / ts.step_hours)), 1)
     moments: list[dict[str, Any]] = []
+    pv_cap_kwp = float(
+        getattr(
+            result.config.pv,
+            "effective_dc_capacity_kwp",
+            getattr(result.config.pv, "capacity_kwp", 0.0),
+        )
+    )
+    pv_active = pv_cap_kwp > 0.0
+    bess_active = (
+        result.config.bess is not None
+        and result.config.bess.nominal_capacity_kwh > 0.0
+        and result.bess_soc is not None
+    )
 
     def make_item(moment_id: str, t: int, val: float, unit: str) -> dict[str, Any]:
         return {
@@ -294,14 +307,14 @@ def _build_critical_moments(result: SimulationResult, ts: AuditTimeSeries) -> li
     idx_peak = int(np.argmax(ts.load_demand_kw))
     moments.append(make_item("peak_load", idx_peak, float(ts.load_demand_kw[idx_peak]), "kW"))
 
-    # 2. Curtailment Tertinggi (bila > 0)
+    # 2. Curtailment Tertinggi (hanya bila PV aktif dan > 0)
     max_curt_val = float(np.max(ts.pv_curtailed_kw))
-    if max_curt_val > 1e-6:
+    if pv_active and max_curt_val > 1e-6:
         idx_curt = int(np.argmax(ts.pv_curtailed_kw))
         moments.append(make_item("max_curtailment", idx_curt, max_curt_val, "kW"))
 
-    # 3. SOC BESS Terendah (bila BESS aktif)
-    if result.bess_soc is not None:
+    # 3. SOC BESS Terendah (hanya bila BESS aktif)
+    if bess_active:
         idx_soc = int(np.argmin(ts.bess_soc_pct))
         moments.append(make_item("min_soc", idx_soc, float(ts.bess_soc_pct[idx_soc]), "%"))
 
@@ -313,12 +326,13 @@ def _build_critical_moments(result: SimulationResult, ts: AuditTimeSeries) -> li
         idx_wbp = int(wbp_indices[best_local])
         moments.append(make_item("max_wbp_saving", idx_wbp, float(ts.re_served_kw[idx_wbp]), "kW"))
 
-    # 5. Hari Produksi PV Terendah (jam tengah hari 12:00)
-    pv_daily = ts.pv_potential_kw.reshape(365, steps_per_day).sum(axis=1) * ts.step_hours
-    lowest_day = int(np.argmin(pv_daily))
-    noon_offset = min(int(round(12.0 / ts.step_hours)), steps_per_day - 1)
-    idx_low_pv = lowest_day * steps_per_day + noon_offset
-    moments.append(make_item("lowest_pv_day", idx_low_pv, float(pv_daily[lowest_day]), "kWh/hari"))
+    # 5. Hari Produksi PV Terendah (hanya bila PV aktif)
+    if pv_active:
+        pv_daily = ts.pv_potential_kw.reshape(365, steps_per_day).sum(axis=1) * ts.step_hours
+        lowest_day = int(np.argmin(pv_daily))
+        noon_offset = min(int(round(12.0 / ts.step_hours)), steps_per_day - 1)
+        idx_low_pv = lowest_day * steps_per_day + noon_offset
+        moments.append(make_item("lowest_pv_day", idx_low_pv, float(pv_daily[lowest_day]), "kWh/hari"))
 
     # 6. Jam Defisit / Unmet Load Tertinggi (hanya bila > 0)
     max_unmet_val = float(np.max(ts.unmet_load_kw))
@@ -683,7 +697,13 @@ def build_audit_pack_xlsx_bytes(
     _style_banner(ws_cov, 1, f"Audit Pack Neraca Energi: {result.config.project_name}", 3)
     _style_headers(ws_cov, 3, ["Parameter", "Nilai", "Keterangan"])
 
-    pv_kwp = result.config.pv.capacity_kwp
+    pv_kwp = float(
+        getattr(
+            result.config.pv,
+            "effective_dc_capacity_kwp",
+            getattr(result.config.pv, "capacity_kwp", 0.0),
+        )
+    )
     bess_kwh = result.config.bess.nominal_capacity_kwh if result.config.bess is not None else 0.0
     bio_kw = result.config.biomass.rated_capacity_kw if result.config.biomass is not None else 0.0
     dsl_kw = result.config.diesel.rated_capacity_kw if result.config.diesel is not None else 0.0

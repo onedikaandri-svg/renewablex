@@ -406,6 +406,7 @@ def evaluate_electrical_network(
     component_hourly_kw: dict[str, np.ndarray] | None = None,
     component_peak_kw: dict[str, float] | None = None,
     step_hours: float = 1.0,
+    active_components: set[str] | frozenset[str] | None = None,
 ) -> dict[str, Any]:
     """Memvalidasi jaringan SLD dan menghitung rugi-rugi serta jadwal peralatan.
 
@@ -506,6 +507,8 @@ def evaluate_electrical_network(
             if sid == main_id:
                 continue
             kind = str(sn.get("kind", ""))
+            if active_components is not None and kind != "load" and kind not in active_components:
+                continue
             if kind in ("load", "grid"):
                 connected = (
                     _find_path_to_target(main_id, sid, valid_cables) is not None

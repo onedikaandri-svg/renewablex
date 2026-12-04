@@ -298,3 +298,144 @@ class PVWattsComponent(EnergyComponent):
 
     def lifecycle_events(self, year: int) -> list[LifecycleEvent]:
         return []
+
+
+@dataclass(frozen=True)
+class ActiveComponents:
+    """Status komponen aktif dan kapasitas efektif hasil sanitasi payload."""
+
+    pv: bool
+    bess: bool
+    biomass: bool
+    diesel: bool
+    grid: bool
+    pv_kwp: float
+    bess_kwh: float
+    bess_kw: float
+    biomass_kwe: float
+    diesel_kwe: float
+
+    @property
+    def active_sources(self) -> frozenset[str]:
+        sources: set[str] = set()
+        if self.pv:
+            sources.add("pv")
+        if self.biomass:
+            sources.add("biomass")
+        if self.diesel:
+            sources.add("diesel")
+        if self.grid:
+            sources.add("grid")
+        return frozenset(sources)
+
+    @property
+    def active_all(self) -> frozenset[str]:
+        items = set(self.active_sources)
+        if self.bess:
+            items.add("bess")
+        return frozenset(items)
+
+    @property
+    def has_active_source(self) -> bool:
+        return bool(self.active_sources)
+
+
+def _get_attr_or_key(obj: Any, key: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        return obj.get(key, default)
+    return getattr(obj, key, default)
+
+
+def resolve_active_components(
+    components: Any,
+    *,
+    allow_grid_import: bool = False,
+) -> ActiveComponents:
+    """Menentukan komponen aktif dari payload dan memaksa komponen non-aktif ke kapasitas 0."""
+    pv_obj = _get_attr_or_key(components, "pv")
+    pv_enabled = bool(_get_attr_or_key(pv_obj, "enabled", False)) if pv_obj is not None else False
+    pv_cap = float(_get_attr_or_key(pv_obj, "capacity_kwp", 0.0) or 0.0) if pv_obj is not None else 0.0
+    pv_single_diode_active = (
+        pv_enabled
+        and _get_attr_or_key(pv_obj, "model") == "detailed_v1"
+        and _get_attr_or_key(pv_obj, "dc_model") == "single_diode"
+        and _get_attr_or_key(pv_obj, "single_diode") is not None
+    )
+    pv_active = pv_enabled and (pv_cap > 0.0 or pv_single_diode_active)
+
+    bess_obj = _get_attr_or_key(components, "bess")
+    bess_enabled = bool(_get_attr_or_key(bess_obj, "enabled", False)) if bess_obj is not None else False
+    bess_kwh = float(_get_attr_or_key(bess_obj, "nominal_capacity_kwh", 0.0) or 0.0) if bess_obj is not None else 0.0
+    bess_active = bess_enabled and bess_kwh > 0.0
+    if bess_active:
+        bess_chg = float(
+            _get_attr_or_key(bess_obj, "max_charge_kw", None)
+            or _get_attr_or_key(bess_obj, "rated_max_charge_kw", 0.0)
+            or 0.0
+        )
+        bess_dis = float(
+            _get_attr_or_key(bess_obj, "max_discharge_kw", None)
+            or _get_attr_or_key(bess_obj, "rated_max_discharge_kw", 0.0)
+            or 0.0
+        )
+        bess_kw = max(bess_chg, bess_dis)
+    else:
+        bess_kwh = 0.0
+        bess_kw = 0.0
+
+    bio_obj = _get_attr_or_key(components, "biomass")
+    bio_enabled = bool(_get_attr_or_key(bio_obj, "enabled", False)) if bio_obj is not None else False
+    bio_raw_cap = _get_attr_or_key(bio_obj, "rated_capacity_kw", None) if bio_obj is not None else None
+    bio_active = bio_enabled and (bio_raw_cap is None or float(bio_raw_cap) > 0.0)
+    bio_kw = float(bio_raw_cap) if (bio_active and bio_raw_cap is not None) else 0.0
+
+    dsl_obj = _get_attr_or_key(components, "diesel")
+    dsl_enabled = bool(_get_attr_or_key(dsl_obj, "enabled", False)) if dsl_obj is not None else False
+    dsl_raw_cap = _get_attr_or_key(dsl_obj, "rated_capacity_kw", None) if dsl_obj is not None else None
+    dsl_active = dsl_enabled and (dsl_raw_cap is None or float(dsl_raw_cap) > 0.0)
+    dsl_kw = float(dsl_raw_cap) if (dsl_active and dsl_raw_cap is not None) else 0.0
+
+    return ActiveComponents(
+        pv=pv_active,
+        bess=bess_active,
+        biomass=bio_active,
+        diesel=dsl_active,
+        grid=bool(allow_grid_import),
+        pv_kwp=pv_cap if pv_active else 0.0,
+        bess_kwh=bess_kwh,
+        bess_kw=bess_kw,
+        biomass_kwe=bio_kw,
+        diesel_kwe=dsl_kw,
+    )
+
+
+def sanitize_finance_payload(fin_raw: dict[str, Any] | None, active: ActiveComponents) -> dict[str, Any] | None:
+    """Memaksa CAPEX, O&M, dan replacement komponen non-aktif menjadi 0 agar tidak ada biaya hantu."""
+    if fin_raw is None:
+        return None
+    sanitized = dict(fin_raw)
+    if not active.pv:
+        sanitized["pv_capex"] = 0.0
+        sanitized["pv_capex_per_kwp"] = 0.0
+        sanitized["pv_fixed_om_per_kwp_year"] = 0.0
+        sanitized["pv_om_fraction_of_capex"] = 0.0
+        sanitized["inverter_replacement_year"] = None
+        sanitized["inverter_replacement_cost"] = 0.0
+    if not active.bess:
+        sanitized["bess_capex"] = 0.0
+        sanitized["bess_capex_per_kwh"] = 0.0
+        sanitized["bess_fixed_om_per_kwh_year"] = 0.0
+        sanitized["bess_om_fraction_of_capex"] = 0.0
+        sanitized["bess_replacement_year"] = None
+        sanitized["bess_replacement_cost_pct"] = 0.0
+    if not active.biomass:
+        sanitized["biomass_capex"] = 0.0
+        sanitized["biomass_capex_per_kw"] = 0.0
+        sanitized["biomass_fixed_om_override"] = None
+    if not active.diesel:
+        sanitized["diesel_capex"] = 0.0
+        sanitized["diesel_capex_per_kw"] = 0.0
+        sanitized["diesel_fixed_om_override"] = None
+    return sanitized

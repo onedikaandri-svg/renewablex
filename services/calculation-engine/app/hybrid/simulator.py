@@ -783,22 +783,30 @@ def run_simulation(
     electrical_summary: dict[str, Any] | None = None
     if config.topology_mode == "sld_detail" and config.electrical_network is not None:
         component_hourly_kw: dict[str, np.ndarray] = {
-            "pv": pv_generation_kw,
             "load": served_load_kw,
         }
+        active_sld: set[str] = {"load"}
+        if pv_component is not None:
+            component_hourly_kw["pv"] = pv_generation_kw
+            active_sld.add("pv")
         if bess_component is not None:
             component_hourly_kw["bess"] = discharge_kw - charge_kw
+            active_sld.add("bess")
         if biomass_component is not None:
             component_hourly_kw["biomass"] = biomass_generation_kw
+            active_sld.add("biomass")
         if diesel_component is not None:
             component_hourly_kw["diesel"] = diesel_generation_kw
+            active_sld.add("diesel")
         if dispatch_cfg.allow_grid_import or dispatch_cfg.allow_grid_export:
             component_hourly_kw["grid"] = grid_import_kw - grid_export_kw
+            active_sld.add("grid")
 
         elec_eval = evaluate_electrical_network(
             config.electrical_network,
             component_hourly_kw=component_hourly_kw,
             step_hours=h,
+            active_components=active_sld,
         )
         electrical_summary = elec_eval["summary"]
         val_info = electrical_summary["validation"]
