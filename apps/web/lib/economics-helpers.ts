@@ -1,5 +1,5 @@
 import { getActiveComponents } from "@/lib/active-components";
-import type { CapexWarning, HybridProjectConfig, YearlyProjectionRow } from "@/lib/hybrid-types";
+import type { CapexWarning, FinanceMode, HybridProjectConfig, YearlyProjectionRow } from "@/lib/hybrid-types";
 
 export const FINANCE_CURRENCIES = ["IDR", "USD", "JPY"] as const;
 
@@ -359,5 +359,63 @@ export function formatYearlyProjectionRow(
     netCashflowLabel: curFmt.format(row.net_cashflow_idr),
     cumulativeCashflowLabel: curFmt.format(row.cumulative_cashflow_idr),
     co2AvoidedLabel: numFmt.format(row.co2_avoided_tco2),
+  };
+}
+
+export type EconomicsTab = "general" | "capex" | "financing" | "tariffs" | "tax";
+
+const SIMPLE_ECONOMICS_TABS: EconomicsTab[] = ["general", "capex", "tariffs"];
+const PROJECT_FINANCE_ECONOMICS_TABS: EconomicsTab[] = ["general", "capex", "financing", "tariffs", "tax"];
+
+export function getVisibleEconomicsTabs(financeMode: FinanceMode): EconomicsTab[] {
+  return financeMode === "project_finance"
+    ? [...PROJECT_FINANCE_ECONOMICS_TABS]
+    : [...SIMPLE_ECONOMICS_TABS];
+}
+
+export function resolveActiveEconomicsTab(
+  currentTab: EconomicsTab,
+  financeMode: FinanceMode,
+): EconomicsTab {
+  const visible = getVisibleEconomicsTabs(financeMode);
+  return visible.includes(currentTab) ? currentTab : "general";
+}
+
+export type FundingPresetId =
+  | "equity_only"
+  | "debt_70_equity_30"
+  | "jcm_30_debt_50_equity_20";
+
+export function buildFundingPresetPatch(
+  presetId: FundingPresetId,
+  currentFinance: Pick<
+    HybridProjectConfig["finance"],
+    "loan_tenor_years" | "debt_interest_rate"
+  >,
+): Partial<HybridProjectConfig["finance"]> {
+  if (presetId === "equity_only") {
+    return {
+      jcm_grant_ratio: 0,
+      equity_ratio: 1,
+      debt_ratio: null,
+    };
+  }
+  const safeTenor = currentFinance.loan_tenor_years > 0 ? currentFinance.loan_tenor_years : 10;
+  const safeRate = currentFinance.debt_interest_rate > 0 ? currentFinance.debt_interest_rate : 0.085;
+  if (presetId === "debt_70_equity_30") {
+    return {
+      jcm_grant_ratio: 0,
+      equity_ratio: 0.3,
+      debt_ratio: null,
+      loan_tenor_years: safeTenor,
+      debt_interest_rate: safeRate,
+    };
+  }
+  return {
+    jcm_grant_ratio: 0.3,
+    equity_ratio: 0.2,
+    debt_ratio: null,
+    loan_tenor_years: safeTenor,
+    debt_interest_rate: safeRate,
   };
 }
