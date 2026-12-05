@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { IconActivity, IconBarChart, IconClipboard, IconGrid, IconWallet } from "@/components/Icons";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
 import ElectricalResultsSection from "@/components/hybrid/ElectricalResultsSection";
 import EnergyAuditTab from "@/components/hybrid/energy-audit/EnergyAuditTab";
+import { InfoPopoverButton } from "@/components/hybrid/InfoPopoverButton";
 import { ProjectFinanceKpiStrip, ProjectFinancePanel } from "@/components/hybrid/ProjectFinancePanel";
 import SystemSchematicSvg from "@/components/hybrid/SystemSchematicSvg";
 import { getActiveComponents } from "@/lib/active-components";
@@ -51,7 +52,40 @@ export default function HybridDashboard({
   const [diurnalMonth, setDiurnalMonth] = useState<number>(0);
   const [heatmapMetric, setHeatmapMetric] = useState<HeatmapMetric>("load");
   const [inspectHourOffset, setInspectHourOffset] = useState(12);
+  const [activeInfoId, setActiveInfoId] = useState<string | null>(null);
   const tabRefs = useRef<Partial<Record<DashboardTab, HTMLButtonElement | null>>>({});
+
+  function toggleInfo(id: string) {
+    setActiveInfoId((prev) => (prev === id ? null : id));
+  }
+
+  function openFinanceTab() {
+    setActiveTab("finance");
+    if (typeof window !== "undefined") {
+      window.requestAnimationFrame(() => {
+        document.getElementById("tab-finance")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
+  }
+
+  useEffect(() => {
+    if (!activeInfoId) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") setActiveInfoId(null);
+    }
+    function onPointerDown(e: PointerEvent) {
+      const target = e.target as Element | null;
+      if (!target?.closest(".kpi-info-wrap")) {
+        setActiveInfoId(null);
+      }
+    }
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown);
+    };
+  }, [activeInfoId]);
 
   function handleTabKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, current: DashboardTab) {
     const idx = DASHBOARD_TABS.indexOf(current);
@@ -1136,72 +1170,258 @@ export default function HybridDashboard({
       )}
 
       {/* Strip KPI Utama */}
-      <div className="kpis">
-        <div className="kpi">
-          <span>NPV ({fin ? `${fin.project_lifetime_years} ${tr(lang, "yrs", "thn", "年")}` : "-"})</span>
-          <b className={fin && fin.npv >= 0 ? "pos" : "neg"}>
-            {fin ? formatCompactCurrency(fin.npv, curr, lang) : tr(lang, "Not calculated", "Belum dihitung", "未計算")}
-          </b>
-          <span>{fin ? `WACC ${formatPercent(fin.discount_rate, lang, 1)}` : ""}</span>
-        </div>
-
-        <div className="kpi">
-          <span>{tr(lang, "Project IRR", "IRR Proyek", "プロジェクトIRR")}</span>
-          <b className="accent">
-            {fin && fin.irr !== null ? formatPercent(fin.irr, lang, 2) : tr(lang, "N/A", "Tidak tersedia", "該当なし")}
-          </b>
-          <span>{fin ? fin.irr_status : ""}</span>
-        </div>
-
-        <div className="kpi">
-          <span>LCOE</span>
-          <b>{fin ? `${formatCurrency(fin.lcoe, curr, lang, 0)}/kWh` : "-"}</b>
-          <span>NPC: {fin ? formatCompactCurrency(fin.total_npc, curr, lang) : "-"}</span>
-        </div>
-
-        <div className="kpi">
-          <span>{tr(lang, "Simple / Disc. Payback", "Balik Modal (Payback)", "投資回収期間（単純／割引）")}</span>
-          <b>
-            {fin && fin.simple_payback_years !== null
-              ? `${formatNumber(fin.simple_payback_years, lang, 1)} ${tr(lang, "yrs", "thn", "年")}`
-              : tr(lang, "Not recovered", "Belum balik modal", "期間内未回収")}
-          </b>
-          <span>
-            {fin && fin.discounted_payback_years !== null
-              ? `${tr(lang, "Discounted", "Terdiskonto", "割引後")}: ${formatNumber(fin.discounted_payback_years, lang, 1)} ${tr(lang, "yrs", "thn", "年")}`
-              : `${tr(lang, "Discounted: not recovered", "Terdiskonto: belum balik", "割引後: 未回収")}`}
-          </span>
-        </div>
-
-        <div className="kpi">
-          <span>{tr(lang, "Renewable Share", "Porsi Energi Terbarukan", "再エネ比率")}</span>
-          <b className="pos">{formatPercent(result.summary.renewable_fraction, lang, 1)}</b>
-          <span>
-            Unmet: {formatNumber(result.summary.unmet_load_kwh / 1000, lang, 1)} {tr(lang, "MWh/yr", "MWh/thn", "MWh/年")}
-          </span>
-        </div>
-
-        <div className="kpi">
-          <span>{tr(lang, "Avoided Emissions", "Emisi CO2e Dihindari", "CO2削減量")}</span>
-          <b className="pos">
-            {em ? `${formatNumber(em.lifetime_co2_avoided_tco2 ?? em.avoided_emissions_tons_co2e, lang, 0)} ${tr(lang, "tCO2e", "ton CO2e", "t-CO2e")}` : "-"}
-          </b>
-          <span>{em ? `Baseline grid ${em.grid_emission_factor_kg_co2e_per_kwh} kg/kWh` : ""}</span>
-        </div>
-
-        {((result.summary.pv_curtailed_kwh ?? result.summary.curtailment_kwh) > 0 ||
-          config.simulation.dispatch_params.export_policy === "zero_export") && (
-          <div className="kpi">
-            <span>Energi PV Terbuang (Curtailed)</span>
-            <b className="tabular-nums">
-              {formatNumber((result.summary.pv_curtailed_kwh ?? result.summary.curtailment_kwh) / 1000, lang, 2)} MWh/thn
-            </b>
-            <span className="tabular-nums">
-              {formatNumber(result.summary.curtailment_pct ?? 0, lang, 1)}% ({result.summary.curtailment_hours ?? 0} jam)
+      {pfSummary ? (
+        <section className="card" aria-labelledby="h-executive-summary">
+          <div className="card-header">
+            <div>
+              <h2 id="h-executive-summary">
+                {tr(lang, "Executive Summary", "Ringkasan Eksekutif", "エグゼクティブサマリー")}
+              </h2>
+              <p className="note" style={{ margin: "0.2rem 0 0" }}>
+                {tr(
+                  lang,
+                  "Primary investment decision metrics after construction period, tax, and project costs.",
+                  "Acuan utama keputusan investasi setelah masa konstruksi, pajak, dan biaya proyek.",
+                  "建設期間・税金・諸費用を反映した投資判断の主要指標。",
+                )}
+              </p>
+            </div>
+            <span className="chip">
+              {tr(
+                lang,
+                "Basis: Project Finance (After-Tax & Construction)",
+                "Basis: Project Finance (Setelah Pajak & Konstruksi)",
+                "基準: プロジェクトファイナンス（税引後・建設期込）",
+              )}
             </span>
           </div>
-        )}
-      </div>
+
+          <div className="kpis">
+            <div className="kpi">
+              <div className="kpi-head-row">
+                <span>{tr(lang, "Total Investment (CAPEX + IDC)", "Total Investasi (CAPEX + IDC)", "総投資額（CAPEX + IDC）")}</span>
+                <InfoPopoverButton
+                  id="exec-capex"
+                  label={tr(
+                    lang,
+                    "Explanation of Total Investment CAPEX and IDC",
+                    "Penjelasan metrik Total Investasi CAPEX dan IDC",
+                    "総投資額（CAPEX + IDC）の説明",
+                  )}
+                  title="CAPEX + IDC & WACC"
+                  description={tr(
+                    lang,
+                    "Total capital cost including Interest During Construction (IDC) accrued before operation starts. WACC is the blended cost of debt and equity.",
+                    "Total kebutuhan modal termasuk bunga pinjaman selama masa konstruksi (IDC) sebelum pembangkit beroperasi. WACC adalah biaya modal rata-rata tertimbang antara utang dan ekuitas.",
+                    "運転開始前の建設中利息（IDC）を含む総資本コストです。WACCは負債と自己資本の加重平均資本コストです。",
+                  )}
+                  isOpen={activeInfoId === "exec-capex"}
+                  onToggle={toggleInfo}
+                />
+              </div>
+              <b className="tabular-nums">{formatCompactCurrency(pfSummary.total_capex_incl_idc, curr, lang)}</b>
+              <span className="tabular-nums">
+                IDC {formatCompactCurrency(pfSummary.total_idc, curr, lang)}, WACC {formatPercent(pfSummary.wacc_nominal, lang, 1)}
+              </span>
+            </div>
+
+            <div className="kpi">
+              <div className="kpi-head-row">
+                <span>{tr(lang, "Project IRR & NPV", "Project IRR & NPV", "プロジェクトIRR・NPV")}</span>
+                <InfoPopoverButton
+                  id="exec-project-irr"
+                  label={tr(
+                    lang,
+                    "Explanation of Project IRR and NPV",
+                    "Penjelasan metrik Project IRR dan NPV",
+                    "プロジェクトIRR・NPVの説明",
+                  )}
+                  title="Project IRR & NPV (FCFF)"
+                  description={tr(
+                    lang,
+                    "Whole-project return after corporate tax and before debt service (Free Cash Flow to Firm), discounted at WACC across construction and operation years.",
+                    "Imbal hasil proyek secara utuh setelah pajak badan tetapi sebelum cicilan utang (FCFF), didiskontokan dengan WACC sepanjang masa konstruksi dan operasi.",
+                    "法人税控除後・債務返済前（FCFF）のプロジェクト全体の収益性で、建設期と運転期を通じてWACCで割り引かれます。",
+                  )}
+                  isOpen={activeInfoId === "exec-project-irr"}
+                  onToggle={toggleInfo}
+                />
+              </div>
+              <b className="accent tabular-nums">
+                {pfSummary.project_irr !== null
+                  ? formatPercent(pfSummary.project_irr, lang, 2)
+                  : tr(lang, "N/A", "Tidak tersedia", "該当なし")}
+              </b>
+              <span className="tabular-nums">
+                NPV {formatCompactCurrency(pfSummary.project_npv_at_wacc, curr, lang)}
+              </span>
+              <span className="tabular-nums">
+                Payback:{" "}
+                {pfSummary.project_payback_years !== null
+                  ? `${formatNumber(pfSummary.project_payback_years, lang, 2)} ${tr(lang, "yrs", "thn", "年")}`
+                  : tr(lang, "Not recovered", "Belum balik modal", "期間内未回収")}
+              </span>
+            </div>
+
+            <div className="kpi">
+              <div className="kpi-head-row">
+                <span>{tr(lang, "Equity IRR & NPV", "Equity IRR & NPV", "エクイティIRR・NPV")}</span>
+                <InfoPopoverButton
+                  id="exec-equity-irr"
+                  label={tr(
+                    lang,
+                    "Explanation of Equity IRR and NPV",
+                    "Penjelasan metrik Equity IRR dan NPV",
+                    "エクイティIRR・NPVの説明",
+                  )}
+                  title="Equity IRR & NPV (FCFE)"
+                  description={tr(
+                    lang,
+                    "Shareholder return after loan principal and interest payments (FCFE), compared against Cost of Equity (CoE). Equity NPV is negative when Equity IRR is below CoE.",
+                    "Imbal hasil khusus pemegang saham sesudah membayar pokok dan bunga utang (FCFE), dibandingkan terhadap target Cost of Equity (CoE). Equity NPV bernilai negatif bila Equity IRR di bawah CoE.",
+                    "元利返済後（FCFE）の株主利回りで、株主資本コスト（CoE）と比較されます。IRRがCoEを下回るとNPVは負になります。",
+                  )}
+                  isOpen={activeInfoId === "exec-equity-irr"}
+                  onToggle={toggleInfo}
+                />
+              </div>
+              <b className={`${pfSummary.equity_npv_at_coe < 0 ? "neg" : "pos"} tabular-nums`}>
+                {pfSummary.equity_irr !== null
+                  ? formatPercent(pfSummary.equity_irr, lang, 2)
+                  : tr(lang, "N/A", "Tidak tersedia", "該当なし")}
+              </b>
+              <span className="tabular-nums">
+                NPV {formatCompactCurrency(pfSummary.equity_npv_at_coe, curr, lang)} (
+                {pfSummary.equity_npv_at_coe < 0
+                  ? tr(lang, "Below CoE", "Di bawah CoE", "CoE未満")
+                  : tr(lang, "Meets CoE", "Memenuhi CoE", "CoE以上")}
+                )
+              </span>
+              <span className="tabular-nums">
+                {tr(lang, "Target CoE", "Target CoE", "目標CoE")} {formatPercent(pfSummary.cost_of_equity_nominal, lang, 1)}, Payback{" "}
+                {pfSummary.equity_payback_years !== null
+                  ? `${formatNumber(pfSummary.equity_payback_years, lang, 2)} ${tr(lang, "yrs", "thn", "年")}`
+                  : tr(lang, "Not recovered", "Belum balik modal", "期間内未回収")}
+              </span>
+            </div>
+
+            <div className="kpi">
+              <div className="kpi-head-row">
+                <span>LCOE</span>
+                <InfoPopoverButton
+                  id="exec-lcoe"
+                  label={tr(
+                    lang,
+                    "Explanation of LCOE",
+                    "Penjelasan metrik LCOE",
+                    "LCOEの説明",
+                  )}
+                  title="LCOE (Levelized Cost of Energy)"
+                  description={tr(
+                    lang,
+                    "Average discounted lifetime cost per kWh generated, used as a direct benchmark against PLN electricity tariffs.",
+                    "Biaya pokok rata-rata per kWh energi yang dihasilkan sepanjang umur proyek (terdiskonto), sebagai pembanding langsung terhadap tarif listrik PLN.",
+                    "プロジェクト寿命全体の発電量1kWhあたりの割引平均コストで、電力料金との比較基準になります。",
+                  )}
+                  isOpen={activeInfoId === "exec-lcoe"}
+                  onToggle={toggleInfo}
+                />
+              </div>
+              <b className="tabular-nums">{fin ? `${formatCurrency(fin.lcoe, curr, lang, 0)}/kWh` : "-"}</b>
+              <span className="tabular-nums">NPC: {fin ? formatCompactCurrency(fin.total_npc, curr, lang) : "-"}</span>
+            </div>
+
+            <div className="kpi">
+              <span>{tr(lang, "Renewable Share", "Porsi Energi Terbarukan", "再エネ比率")}</span>
+              <b className="pos tabular-nums">{formatPercent(result.summary.renewable_fraction, lang, 1)}</b>
+              <span className="tabular-nums">
+                Unmet: {formatNumber(result.summary.unmet_load_kwh / 1000, lang, 1)} {tr(lang, "MWh/yr", "MWh/thn", "MWh/年")}
+              </span>
+              {((result.summary.pv_curtailed_kwh ?? result.summary.curtailment_kwh) > 0 ||
+                config.simulation.dispatch_params.export_policy === "zero_export") && (
+                <span className="tabular-nums">
+                  Curtailment: {formatNumber((result.summary.pv_curtailed_kwh ?? result.summary.curtailment_kwh) / 1000, lang, 1)} MWh ({formatNumber(result.summary.curtailment_pct ?? 0, lang, 1)}%)
+                </span>
+              )}
+            </div>
+
+            {!em && (
+              <div className="kpi">
+                <span>{tr(lang, "Avoided Emissions", "Emisi CO2e Dihindari", "CO2削減量")}</span>
+                <b className="pos tabular-nums">-</b>
+                <span>{tr(lang, "Not calculated", "Belum dihitung", "未計算")}</span>
+              </div>
+            )}
+          </div>
+        </section>
+      ) : (
+        <div className="kpis">
+          <div className="kpi">
+            <span>NPV ({fin ? `${fin.project_lifetime_years} ${tr(lang, "yrs", "thn", "年")}` : "-"})</span>
+            <b className={fin && fin.npv >= 0 ? "pos" : "neg"}>
+              {fin ? formatCompactCurrency(fin.npv, curr, lang) : tr(lang, "Not calculated", "Belum dihitung", "未計算")}
+            </b>
+            <span>{fin ? `WACC ${formatPercent(fin.discount_rate, lang, 1)}` : ""}</span>
+          </div>
+
+          <div className="kpi">
+            <span>{tr(lang, "Project IRR", "IRR Proyek", "プロジェクトIRR")}</span>
+            <b className="accent">
+              {fin && fin.irr !== null ? formatPercent(fin.irr, lang, 2) : tr(lang, "N/A", "Tidak tersedia", "該当なし")}
+            </b>
+            <span>{fin ? fin.irr_status : ""}</span>
+          </div>
+
+          <div className="kpi">
+            <span>LCOE</span>
+            <b>{fin ? `${formatCurrency(fin.lcoe, curr, lang, 0)}/kWh` : "-"}</b>
+            <span>NPC: {fin ? formatCompactCurrency(fin.total_npc, curr, lang) : "-"}</span>
+          </div>
+
+          <div className="kpi">
+            <span>{tr(lang, "Simple / Disc. Payback", "Balik Modal (Payback)", "投資回収期間（単純／割引）")}</span>
+            <b>
+              {fin && fin.simple_payback_years !== null
+                ? `${formatNumber(fin.simple_payback_years, lang, 1)} ${tr(lang, "yrs", "thn", "年")}`
+                : tr(lang, "Not recovered", "Belum balik modal", "期間内未回収")}
+            </b>
+            <span>
+              {fin && fin.discounted_payback_years !== null
+                ? `${tr(lang, "Discounted", "Terdiskonto", "割引後")}: ${formatNumber(fin.discounted_payback_years, lang, 1)} ${tr(lang, "yrs", "thn", "年")}`
+                : `${tr(lang, "Discounted: not recovered", "Terdiskonto: belum balik", "割引後: 未回収")}`}
+            </span>
+          </div>
+
+          <div className="kpi">
+            <span>{tr(lang, "Renewable Share", "Porsi Energi Terbarukan", "再エネ比率")}</span>
+            <b className="pos">{formatPercent(result.summary.renewable_fraction, lang, 1)}</b>
+            <span>
+              Unmet: {formatNumber(result.summary.unmet_load_kwh / 1000, lang, 1)} {tr(lang, "MWh/yr", "MWh/thn", "MWh/年")}
+            </span>
+          </div>
+
+          {!em && (
+            <div className="kpi">
+              <span>{tr(lang, "Avoided Emissions", "Emisi CO2e Dihindari", "CO2削減量")}</span>
+              <b className="pos">-</b>
+              <span></span>
+            </div>
+          )}
+
+          {((result.summary.pv_curtailed_kwh ?? result.summary.curtailment_kwh) > 0 ||
+            config.simulation.dispatch_params.export_policy === "zero_export") && (
+            <div className="kpi">
+              <span>Energi PV Terbuang (Curtailed)</span>
+              <b className="tabular-nums">
+                {formatNumber((result.summary.pv_curtailed_kwh ?? result.summary.curtailment_kwh) / 1000, lang, 2)} MWh/thn
+              </b>
+              <span className="tabular-nums">
+                {formatNumber(result.summary.curtailment_pct ?? 0, lang, 1)}% ({result.summary.curtailment_hours ?? 0} jam)
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {(result.summary.curtailment_pct ?? 0) > 10 && (
         <div className="state warn" role="note" style={{ marginTop: "0.75rem" }}>
@@ -1276,7 +1496,17 @@ export default function HybridDashboard({
         </section>
       )}
 
-      {pfSummary && <ProjectFinanceKpiStrip summary={pfSummary} curr={curr} lang={lang} />}
+      {pfSummary && (
+        <ProjectFinanceKpiStrip
+          summary={pfSummary}
+          screeningFinance={fin}
+          curr={curr}
+          lang={lang}
+          activeInfoId={activeInfoId}
+          onToggleInfo={toggleInfo}
+          onOpenFinanceTab={openFinanceTab}
+        />
+      )}
 
       {result.tariff_breakdown && (
         <section className="card" style={{ marginTop: "1rem" }} aria-labelledby="h-pln-tariff-breakdown">
