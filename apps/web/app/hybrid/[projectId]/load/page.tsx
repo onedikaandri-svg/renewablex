@@ -130,8 +130,13 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
 
     return {
       tooltip: { trigger: "axis" },
-      legend: { top: 0, textStyle: { color: colors.text } },
-      grid: { left: 54, right: 20, top: 44, bottom: 28 },
+      legend: {
+        top: 0,
+        itemGap: 12,
+        padding: [0, 0, 10, 0],
+        textStyle: { color: colors.text },
+      },
+      grid: { left: 54, right: 20, top: 68, bottom: 28 },
       xAxis: {
         type: "category",
         data: loadPreview.daily_average_24h.map((d) => `${String(d.hour).padStart(2, "0")}:00`),
@@ -140,8 +145,6 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
       yAxis: {
         type: "value",
         min: 0,
-        name: "kW",
-        nameTextStyle: { color: colors.muted },
         axisLabel: { color: colors.muted },
         splitLine: { lineStyle: { color: colors.border } },
       },
@@ -441,7 +444,7 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
             <h2 id="h-load-in">{tr(lang, "Load Profile Source", "Sumber Profil Beban", "負荷データソース")}</h2>
           </div>
 
-          <div className="seg-group" role="group" aria-label={tr(lang, "Load profile mode", "Mode profil beban", "負荷プロファイルモード")}>
+          <div className="seg-group seg-full" role="group" aria-label={tr(lang, "Load profile mode", "Mode profil beban", "負荷プロファイルモード")}>
             <button
               type="button"
               className="seg-btn"
@@ -467,6 +470,14 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
                 <select
                   id="load-shape-preset"
                   value={activePresetId}
+                  title={
+                    activeIndonesiaPreset?.label ??
+                    (activePresetId === "engine_default"
+                      ? "Bawaan Mesin (Umum)"
+                      : activePresetId === "custom"
+                        ? "Kustom (Edit 24 Jam dan 12 Bulan)"
+                        : activePresetId)
+                  }
                   onChange={(e) => handleSelectShapePreset(e.target.value as LoadShapePresetId)}
                 >
                   {INDONESIA_LOAD_PRESET_LIST.map((preset) => (
@@ -488,7 +499,7 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
                 <span className="lbl" style={{ display: "block", marginBottom: "0.375rem", fontSize: "0.875rem", fontWeight: 500 }}>
                   Metode Input Skala Beban
                 </span>
-                <div className="seg-group" role="group" aria-label="Metode input skala beban">
+                <div className="seg-group seg-full" role="group" aria-label="Metode input skala beban">
                   <button
                     type="button"
                     className="seg-btn"
@@ -563,6 +574,11 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
                 <select
                   id="load-seasonal-preset"
                   value={activeSeasonalId}
+                  title={
+                    activeSeasonalId === "custom"
+                      ? "Kustom 12 Bulan"
+                      : TROPICAL_SEASONAL_PRESETS[activeSeasonalId].label
+                  }
                   onChange={(e) => handleSelectSeasonalPreset(e.target.value as TropicalSeasonalPresetId)}
                 >
                   {Object.values(TROPICAL_SEASONAL_PRESETS).map((sPreset) => (
@@ -764,23 +780,23 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
             <>
               <div className="kpis">
                 <div className="kpi">
-                  <span>Total Energi Beban</span>
+                  <span className="kpi-title">Total Energi Beban</span>
                   <b className="accent tabular-nums">{formatNumber(loadPreview.summary.total_load_kwh / 1000, lang, 1)} MWh/thn</b>
-                  <span className="tabular-nums">{loadPreview.summary.steps_count} langkah</span>
+                  <span className="tabular-nums">{formatNumber(loadPreview.summary.steps_count, lang, 0)} jam</span>
                 </div>
                 <div className="kpi">
-                  <span>Beban Puncak</span>
+                  <span className="kpi-title">Beban Puncak</span>
                   <b className="tabular-nums">{formatNumber(loadPreview.summary.peak_load_kw, lang, 1)} kW</b>
                   <span className="tabular-nums">Min: {formatNumber(loadPreview.summary.min_load_kw, lang, 1)} kW</span>
                 </div>
                 <div className="kpi">
-                  <span>Rata-rata &amp; Load Factor</span>
+                  <span className="kpi-title">Rata-rata &amp; Load Factor</span>
                   <b className="tabular-nums">{formatNumber(loadPreview.summary.average_load_kw, lang, 1)} kW</b>
                   <span className="tabular-nums">Load factor: {formatPercent(loadPreview.summary.load_factor, lang, 1)}</span>
                 </div>
                 {typeof loadPreview.summary.wbp_share_pct === "number" && (
                   <div className="kpi">
-                    <span>Rasio WBP (18:00-22:00) vs LWBP</span>
+                    <span className="kpi-title">Rasio WBP vs LWBP</span>
                     <b className="tabular-nums">
                       {formatNumber(loadPreview.summary.wbp_share_pct, lang, 1)}% / {formatNumber(loadPreview.summary.lwbp_share_pct ?? 100 - loadPreview.summary.wbp_share_pct, lang, 1)}%
                     </b>

@@ -56,7 +56,7 @@ export default function TabSaveBar({
 
   return (
     <div
-      className="no-print"
+      className="no-print tab-save-bar"
       role="region"
       aria-label={
         tabLabel
@@ -76,7 +76,7 @@ export default function TabSaveBar({
         borderRadius: "6px",
       }}
     >
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.5rem" }} role="status" aria-live="polite">
+      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.5rem", minHeight: "44px" }} role="status" aria-live="polite">
         {isDirty ? (
           <span className="chip chip-marginal">
             {tr(lang, "Unsaved changes", "Perubahan belum disimpan", "未保存の変更があります")}
@@ -86,7 +86,7 @@ export default function TabSaveBar({
             {tr(lang, "Parameters saved", "Parameter berhasil disimpan", "パラメータを保存しました")}
           </span>
         ) : (
-          <span className="note tabular-nums" style={{ margin: 0, color: "var(--success)" }}>
+          <span className="note tabular-nums" style={{ margin: 0, color: "var(--success)", whiteSpace: "nowrap" }}>
             {savedHHMM
               ? tr(lang, `Saved at ${savedHHMM}`, `Tersimpan pukul ${savedHHMM}`, `${savedHHMM} に保存済み`)
               : tr(lang, "All changes saved", "Semua parameter tersimpan", "すべて保存済み")}

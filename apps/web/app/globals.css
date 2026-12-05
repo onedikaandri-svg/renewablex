@@ -399,6 +399,20 @@ a[href], button, summary, select, label[for], [role="button"], [role="tab"] {
   color: var(--navytext);
 }
 
+/* Segmented control selebar penuh untuk panel Beban (Langkah 3) */
+.seg-group.seg-full {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+}
+
+.seg-group.seg-full .seg-btn {
+  min-height: 2.75rem;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.35;
+}
+
 .tag, .note, .src, footer {
   color: var(--muted);
   font-size: 0.875rem;
@@ -491,7 +505,7 @@ h3 {
 
 @media (min-width: 64rem) {
   .grid-hybrid {
-    grid-template-columns: minmax(0, 26rem) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 22.5rem) minmax(0, 1fr);
   }
 }
 
@@ -743,6 +757,15 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
   opacity: 0.65;
 }
 
+/* Tombol Simpan disabled tetap terbaca di Terang dan Gelap */
+.btn.primary[aria-disabled="true"],
+.btn.primary:disabled {
+  opacity: 1;
+  background: var(--surface-subtle);
+  border-color: var(--field);
+  color: var(--muted);
+}
+
 /* Stepper 10 langkah hybrid */
 .stepper {
   display: flex;
@@ -924,6 +947,19 @@ input[aria-invalid="true"], select[aria-invalid="true"], textarea[aria-invalid="
   font-size: 0.8125rem;
 }
 
+/* Judul KPI sejajar: blok judul sama tinggi agar angka mulai di 1 garis */
+.kpis .kpi {
+  display: flex;
+  flex-direction: column;
+}
+
+.kpis .kpi .kpi-title {
+  display: flex;
+  align-items: flex-start;
+  min-height: 2.5rem;
+  line-height: 1.25;
+}
+
 .kpi b {
   display: block;
   font-size: 1.375rem;
@@ -1091,9 +1127,63 @@ footer {
   min-height: 2.75rem;
   display: flex;
   align-items: center;
+  gap: 0.5rem;
   font-weight: 600;
   color: var(--navytext);
   cursor: pointer;
+  list-style: none;
+  border-radius: var(--radius-sm);
+  padding: 0.375rem 0.5rem;
+  margin-inline: -0.5rem;
+}
+
+.more summary::-webkit-details-marker {
+  display: none;
+}
+
+.more summary::before {
+  content: "▸";
+  display: inline-grid;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  flex-shrink: 0;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.more summary:hover::before {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+details.more[open] > summary::before {
+  content: "▾";
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.more summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Jarak bawah section lipat agar tombol aksi tidak tampak terpotong */
+details.more:last-of-type {
+  margin-bottom: 0.25rem;
+}
+
+/* Klaster status dan simpan: ikon 14 sampai 16px, baris 44px sejajar */
+.tab-save-bar svg.ui-icon {
+  width: 15px;
+  height: 15px;
+}
+
+.tab-save-bar .chip {
+  min-height: 1.75rem;
 }
 
 .more .tw {
