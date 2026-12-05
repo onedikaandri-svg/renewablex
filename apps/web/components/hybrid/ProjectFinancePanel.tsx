@@ -1,5 +1,6 @@
 "use client";
 
+import { InfoPopoverButton } from "@/components/hybrid/InfoPopoverButton";
 import { formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import type {
   DebtScheduleRow,
@@ -31,64 +32,206 @@ function dscrCell(value: number | null, lang: LangCode): string {
 
 export function ProjectFinanceKpiStrip({
   summary,
+  screeningFinance,
   curr,
   lang,
+  activeInfoId = null,
+  onToggleInfo,
+  onOpenFinanceTab,
 }: {
   summary: ProjectFinanceSummary;
+  screeningFinance?: HybridSimulateResponse["finance_summary"];
   curr: string;
   lang: LangCode;
+  activeInfoId?: string | null;
+  onToggleInfo?: (id: string) => void;
+  onOpenFinanceTab?: () => void;
 }) {
+  const handleToggle = onToggleInfo ?? (() => {});
+
   return (
-    <div className="kpis" aria-label={tr(lang, "Project Finance metrics", "Metrik Project Finance", "プロジェクトファイナンス指標")}>
-      <div className="kpi">
-        <span>Project IRR / NPV / Payback</span>
-        <b className="accent">{irrCell(summary.project_irr, lang)}</b>
-        <span>
-          NPV {formatCompactCurrency(summary.project_npv_at_wacc, curr, lang)}, Payback {paybackCell(summary.project_payback_years, lang)}
-        </span>
-        <span>{summary.project_irr_status}</span>
+    <section
+      className="card"
+      style={{ marginTop: "1rem" }}
+      aria-labelledby="h-finance-structure"
+    >
+      <div className="card-header">
+        <div>
+          <h2 id="h-finance-structure">
+            {tr(
+              lang,
+              "Financing Structure & Debt Service",
+              "Struktur Pembiayaan & Kelayakan Kredit",
+              "資金調達構造・返済能力",
+            )}
+          </h2>
+          <p className="note" style={{ margin: "0.2rem 0 0" }}>
+            {tr(
+              lang,
+              "Capital mix, debt service capacity, and equity returns for finance review.",
+              "Komposisi modal, kemampuan bayar utang, dan imbal hasil ekuitas untuk tinjauan tim keuangan.",
+              "財務レビュー向けの資本構成、債務返済能力、自己資本利回り。",
+            )}
+          </p>
+        </div>
+        {onOpenFinanceTab && (
+          <button
+            type="button"
+            className="btn secondary btn-sm"
+            onClick={onOpenFinanceTab}
+          >
+            {tr(
+              lang,
+              "View Cash Flow & Debt Tables",
+              "Lihat Tabel Arus Kas & Utang",
+              "キャッシュフロー・債務表を見る",
+            )}
+          </button>
+        )}
       </div>
-      <div className="kpi">
-        <span>Equity IRR / NPV / Payback</span>
-        <b className="accent">{irrCell(summary.equity_irr, lang)}</b>
-        <span>
-          NPV {formatCompactCurrency(summary.equity_npv_at_coe, curr, lang)}, Payback {paybackCell(summary.equity_payback_years, lang)}
-        </span>
-        <span>{summary.equity_irr_status}</span>
+
+      <div
+        className="kpis"
+        aria-label={tr(
+          lang,
+          "Project Finance metrics",
+          "Metrik Struktur Pembiayaan",
+          "プロジェクトファイナンス指標",
+        )}
+      >
+        <div className="kpi">
+          <span>{tr(lang, "Equity Commitment", "Komitmen Ekuitas", "自己資本拠出額")}</span>
+          <b className="tabular-nums">{formatCompactCurrency(summary.total_equity_commitment, curr, lang)}</b>
+          <span className="tabular-nums">
+            {tr(lang, "JCM Grant", "Hibah JCM", "JCM補助金")}: {formatCompactCurrency(summary.jcm_grant_amount, curr, lang)}
+          </span>
+        </div>
+
+        <div className="kpi">
+          <span>{tr(lang, "Debt & IDC", "Pinjaman & IDC", "借入金・建設中利息")}</span>
+          <b className="tabular-nums">{formatCompactCurrency(summary.debt_amount, curr, lang)}</b>
+          <span className="tabular-nums">
+            IDC: {formatCompactCurrency(summary.total_idc, curr, lang)}
+            {(summary.capex_breakdown.electrical ?? 0) > 0
+              ? `, ${tr(lang, "Electrical", "Kelistrikan", "電気設備")}: ${formatCompactCurrency(summary.capex_breakdown.electrical ?? 0, curr, lang)}`
+              : ""}
+          </span>
+        </div>
+
+        <div className="kpi">
+          <div className="kpi-head-row">
+            <span>Min & Avg DSCR</span>
+            <InfoPopoverButton
+              id="pf-dscr"
+              label={tr(
+                lang,
+                "Explanation of Min and Avg DSCR",
+                "Penjelasan metrik Min dan Avg DSCR",
+                "最小・平均DSCRの説明",
+              )}
+              title="DSCR (Debt Service Coverage Ratio)"
+              description={tr(
+                lang,
+                "Ratio of annual operating cash flow (EBITDA) to principal plus interest payments. Lenders typically use minimum and average DSCR to assess loan repayment safety.",
+                "Rasio kas operasi tahunan (EBITDA) terhadap kewajiban cicilan pokok dan bunga utang. Kreditur memakai nilai minimum dan rata-rata DSCR untuk menilai keamanan pembayaran pinjaman.",
+                "年間営業キャッシュフロー（EBITDA）に対する元利返済額の比率。レンダーが返済安全性を評価する主要指標です。",
+              )}
+              isOpen={activeInfoId === "pf-dscr"}
+              onToggle={handleToggle}
+            />
+          </div>
+          <b className="tabular-nums">
+            {dscrCell(summary.min_dscr, lang)} / {dscrCell(summary.avg_dscr, lang)}
+          </b>
+          <span className="tabular-nums">
+            WACC {formatPercent(summary.wacc_nominal, lang, 2)}, CoE {formatPercent(summary.cost_of_equity_nominal, lang, 2)}
+          </span>
+        </div>
+
+        <div className="kpi">
+          <div className="kpi-head-row">
+            <span>{tr(lang, "Average ROE", "Rata-rata ROE", "平均ROE")}</span>
+            <InfoPopoverButton
+              id="pf-roe"
+              label={tr(
+                lang,
+                "Explanation of Average ROE",
+                "Penjelasan metrik Rata-rata ROE",
+                "平均ROEの説明",
+              )}
+              title={tr(lang, "Average ROE (Return on Equity)", "Rata-rata ROE (Return on Equity)", "平均ROE（自己資本利益率）")}
+              description={tr(
+                lang,
+                "Average annual net income after tax (EAT) divided by total equity commitment across operation years.",
+                "Rata-rata laba bersih tahunan setelah pajak (EAT) dibagi total komitmen modal ekuitas selama tahun operasi.",
+                "運転期間中の税引後当期純利益（EAT）を総自己資本拠出額で割った年平均利回りです。",
+              )}
+              isOpen={activeInfoId === "pf-roe"}
+              onToggle={handleToggle}
+            />
+          </div>
+          <b className="tabular-nums">{formatPercent(summary.average_roe_operation_years, lang, 2)}</b>
+          <span>
+            {tr(lang, "Operation years average", "Rata-rata tahun operasi", "運転年平均")}
+          </span>
+        </div>
       </div>
-      <div className="kpi">
-        <span>Average ROE</span>
-        <b>{formatPercent(summary.average_roe_operation_years, lang, 2)}</b>
-        <span>
-          {tr(lang, "Operation years average", "Rata-rata tahun operasi", "運転年平均")}
-        </span>
-      </div>
-      <div className="kpi">
-        <span>Min & Avg DSCR</span>
-        <b>
-          {dscrCell(summary.min_dscr, lang)} / {dscrCell(summary.avg_dscr, lang)}
-        </b>
-        <span>WACC {formatPercent(summary.wacc_nominal, lang, 2)}, CoE {formatPercent(summary.cost_of_equity_nominal, lang, 2)}</span>
-      </div>
-      <div className="kpi">
-        <span>Total CAPEX incl. IDC</span>
-        <b>{formatCompactCurrency(summary.total_capex_incl_idc, curr, lang)}</b>
-        <span>
-          IDC {formatCompactCurrency(summary.total_idc, curr, lang)}
-          {(summary.capex_breakdown.electrical ?? 0) > 0
-            ? `, ${tr(lang, "Electrical", "Kelistrikan", "電気設備")} ${formatCompactCurrency(summary.capex_breakdown.electrical ?? 0, curr, lang)}`
-            : ""}
-        </span>
-      </div>
-      <div className="kpi">
-        <span>Equity Commitment</span>
-        <b>{formatCompactCurrency(summary.total_equity_commitment, curr, lang)}</b>
-        <span>
-          {tr(lang, "Debt", "Utang", "債務")} {formatCompactCurrency(summary.debt_amount, curr, lang)}, JCM{" "}
-          {formatCompactCurrency(summary.jcm_grant_amount, curr, lang)}
-        </span>
-      </div>
-    </div>
+
+      {screeningFinance && (
+        <details className="more screening-compare-details">
+          <summary>
+            {tr(
+              lang,
+              "Compare Initial Technical Screening (Pre-Construction & Unlevered)",
+              "Lihat Pembanding Skrining Teknis Awal (Pra-Konstruksi & Tanpa Utang)",
+              "初期技術スクリーニング比較（建設前・無借入ベース）",
+            )}
+          </summary>
+          <div className="screening-compare-body">
+            <div className="screening-compare-grid">
+              <div className="screening-compare-item">
+                <span>
+                  {tr(lang, "Screening NPV", "NPV Skrining", "スクリーニングNPV")} ({screeningFinance.project_lifetime_years} {tr(lang, "yrs", "thn", "年")})
+                </span>
+                <strong className="tabular-nums">{formatCompactCurrency(screeningFinance.npv, curr, lang)}</strong>
+              </div>
+              <div className="screening-compare-item">
+                <span>{tr(lang, "Screening Project IRR", "IRR Proyek Skrining", "スクリーニングIRR")}</span>
+                <strong className="tabular-nums">
+                  {screeningFinance.irr !== null
+                    ? formatPercent(screeningFinance.irr, lang, 2)
+                    : tr(lang, "N/A", "Tidak tersedia", "該当なし")}
+                </strong>
+              </div>
+              <div className="screening-compare-item">
+                <span>{tr(lang, "Simple Payback", "Balik Modal Sederhana", "単純投資回収")}</span>
+                <strong className="tabular-nums">
+                  {screeningFinance.simple_payback_years !== null
+                    ? `${formatNumber(screeningFinance.simple_payback_years, lang, 1)} ${tr(lang, "yrs", "thn", "年")}`
+                    : tr(lang, "Not recovered", "Belum balik modal", "期間内未回収")}
+                </strong>
+              </div>
+              <div className="screening-compare-item">
+                <span>{tr(lang, "Discounted Payback", "Balik Modal Terdiskonto", "割引投資回収")}</span>
+                <strong className="tabular-nums">
+                  {screeningFinance.discounted_payback_years !== null
+                    ? `${formatNumber(screeningFinance.discounted_payback_years, lang, 1)} ${tr(lang, "yrs", "thn", "年")}`
+                    : tr(lang, "Not recovered", "Belum balik modal", "期間内未回収")}
+                </strong>
+              </div>
+            </div>
+            <p className="note" style={{ margin: "0.65rem 0 0" }}>
+              {tr(
+                lang,
+                "Technical screening assumes Year-0 CAPEX without construction period, corporate income tax, insurance, non-recoverable OPEX VAT, or initial working capital. Use the Project Finance metrics above as the main decision basis.",
+                "Skrining teknis awal mengasumsikan CAPEX keluar sekaligus di Tahun 0 tanpa masa konstruksi, pajak penghasilan badan, asuransi, PPN OPEX tidak dikreditkan, maupun modal kerja awal. Gunakan metrik Project Finance di atas sebagai acuan utama keputusan.",
+                "技術スクリーニングは建設期間・法人税・保険・控除対象外OPEX消費税・初期運転資本を含まない単純モデルです。意思決定の主基準には上記のプロジェクトファイナンス指標をご使用ください。",
+              )}
+            </p>
+          </div>
+        </details>
+      )}
+    </section>
   );
 }
 
