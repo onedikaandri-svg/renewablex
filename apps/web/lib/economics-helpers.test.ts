@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildFundingPresetPatch,
   computeActiveCapexBreakdown,
   computeCapexPreIdcPreview,
   deriveDebtRatio,
@@ -8,8 +9,10 @@ import {
   fundingRatioError,
   getEsdmGridEmissionFactor,
   getEsdmRegionLabel,
+  getVisibleEconomicsTabs,
   hasProjectFinanceResult,
   parseNumberDraft,
+  resolveActiveEconomicsTab,
   resolveFinanceCurrency,
   resolveNumberDraftOnBlur,
   resolveOperationYears,
@@ -142,5 +145,46 @@ describe("economics-helpers", () => {
     expect(formatted.rfPctLabel).toBe("82.5%");
     expect(formatted.pvMwhLabel).toContain("185");
     expect(formatted.co2AvoidedLabel).toContain("142");
+  });
+
+  it("memfilter sub-tab halaman ekonomi sesuai mode keuangan dan menjaga fallback tab aktif", () => {
+    expect(getVisibleEconomicsTabs("simple")).toEqual(["general", "capex", "tariffs"]);
+    expect(getVisibleEconomicsTabs("project_finance")).toEqual([
+      "general",
+      "capex",
+      "financing",
+      "tariffs",
+      "tax",
+    ]);
+    expect(resolveActiveEconomicsTab("financing", "simple")).toBe("general");
+    expect(resolveActiveEconomicsTab("tax", "simple")).toBe("general");
+    expect(resolveActiveEconomicsTab("capex", "simple")).toBe("capex");
+    expect(resolveActiveEconomicsTab("financing", "project_finance")).toBe("financing");
+  });
+
+  it("menghasilkan patch preset pendanaan yang valid beserta tenor utang minimal", () => {
+    const project = buildSampleProject("preset-id");
+    project.finance.finance_mode = "project_finance";
+    project.finance.loan_tenor_years = 0;
+    project.finance.debt_interest_rate = 0;
+
+    const debtPreset = buildFundingPresetPatch("debt_70_equity_30", project.finance);
+    const mergedDebt = { ...project.finance, ...debtPreset };
+    expect(deriveDebtRatio(mergedDebt)).toBeCloseTo(0.7);
+    expect(mergedDebt.loan_tenor_years).toBeGreaterThanOrEqual(1);
+    expect(mergedDebt.debt_interest_rate).toBeGreaterThan(0);
+    expect(fundingRatioError(mergedDebt)).toBeNull();
+
+    const jcmPreset = buildFundingPresetPatch("jcm_30_debt_50_equity_20", project.finance);
+    const mergedJcm = { ...project.finance, ...jcmPreset };
+    expect(mergedJcm.jcm_grant_ratio).toBeCloseTo(0.3);
+    expect(mergedJcm.equity_ratio).toBeCloseTo(0.2);
+    expect(deriveDebtRatio(mergedJcm)).toBeCloseTo(0.5);
+    expect(fundingRatioError(mergedJcm)).toBeNull();
+
+    const eqPreset = buildFundingPresetPatch("equity_only", mergedDebt);
+    const mergedEq = { ...mergedDebt, ...eqPreset };
+    expect(deriveDebtRatio(mergedEq)).toBeCloseTo(0);
+    expect(fundingRatioError(mergedEq)).toBeNull();
   });
 });

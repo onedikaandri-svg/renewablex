@@ -10,12 +10,17 @@ import NumericUnitInput from "@/components/hybrid/NumericUnitInput";
 import { getDirtyEconomicsSubTabs } from "@/lib/project-persistence";
 import { getActiveComponents } from "@/lib/active-components";
 import {
+  buildFundingPresetPatch,
   computeActiveCapexBreakdown,
   computeCapexPreIdcPreview,
   deriveDebtRatio,
+  type EconomicsTab,
   ESDM_GRID_REGIONS,
+  type FundingPresetId,
   fundingRatioError,
   getEsdmGridEmissionFactor,
+  getVisibleEconomicsTabs,
+  resolveActiveEconomicsTab,
   resolveFinanceCurrency,
   resolveOperationYears,
 } from "@/lib/economics-helpers";
@@ -23,10 +28,6 @@ import { formatCompactCurrency, formatCurrency, formatNumber, formatPercent } fr
 import type { CapexPreviewResponse, HybridCurrencyCode, HybridProjectConfig } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
-
-type EconomicsTab = "general" | "capex" | "financing" | "tariffs" | "tax";
-
-const ECONOMICS_TABS: EconomicsTab[] = ["general", "capex", "financing", "tariffs", "tax"];
 
 type Finance = HybridProjectConfig["finance"];
 
@@ -52,6 +53,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
   const [activeTab, setActiveTab] = useState<EconomicsTab>("general");
   const [capexPreview, setCapexPreview] = useState<CapexPreviewResponse | null>(null);
   const tabRefs = useRef<Partial<Record<EconomicsTab, HTMLButtonElement | null>>>({});
+  const currentFinanceMode = project?.finance.finance_mode ?? "simple";
 
   useEffect(() => {
     const rawTab = searchParams.get("tab");
@@ -67,8 +69,8 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
       tax: "tax",
     };
     const nextTab = mapped[rawTab];
-    if (nextTab) setActiveTab(nextTab);
-  }, [searchParams]);
+    if (nextTab) setActiveTab(resolveActiveEconomicsTab(nextTab, currentFinanceMode));
+  }, [searchParams, currentFinanceMode]);
 
   if (!ready) {
     return (
@@ -80,6 +82,9 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
   if (!project) return <MissingProjectState />;
 
   const fin = project.finance;
+  const isProjectFinance = fin.finance_mode === "project_finance";
+  const visibleTabs = getVisibleEconomicsTabs(fin.finance_mode);
+  const safeActiveTab = resolveActiveEconomicsTab(activeTab, fin.finance_mode);
   const active = getActiveComponents(project);
   const econDirty = isTabDirty("economics");
   const curr = resolveFinanceCurrency(project);
@@ -96,15 +101,16 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
   }
 
   function handleTabKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, current: EconomicsTab) {
-    const idx = ECONOMICS_TABS.indexOf(current);
+    const idx = visibleTabs.indexOf(current);
+    if (idx < 0) return;
     let nextIdx: number | null = null;
-    if (e.key === "ArrowRight") nextIdx = (idx + 1) % ECONOMICS_TABS.length;
-    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + ECONOMICS_TABS.length) % ECONOMICS_TABS.length;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % visibleTabs.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + visibleTabs.length) % visibleTabs.length;
     else if (e.key === "Home") nextIdx = 0;
-    else if (e.key === "End") nextIdx = ECONOMICS_TABS.length - 1;
+    else if (e.key === "End") nextIdx = visibleTabs.length - 1;
     if (nextIdx !== null) {
       e.preventDefault();
-      const target = ECONOMICS_TABS[nextIdx];
+      const target = visibleTabs[nextIdx];
       setActiveTab(target);
       tabRefs.current[target]?.focus();
     }
@@ -153,14 +159,15 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
     const subDirty = dirtySubTabs.has(id);
     return (
       <button
+        key={id}
         ref={(el) => {
           tabRefs.current[id] = el;
         }}
         type="button"
         role="tab"
         id={`econ-tab-${id}`}
-        tabIndex={activeTab === id ? 0 : -1}
-        aria-selected={activeTab === id}
+        tabIndex={safeActiveTab === id ? 0 : -1}
+        aria-selected={safeActiveTab === id}
         aria-controls={`econ-panel-${id}`}
         className="tab-btn"
         onClick={() => setActiveTab(id)}
@@ -187,10 +194,16 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
   }
 
   const tabLabels: Record<EconomicsTab, string> = {
-    general: tr(lang, "General & Timeline", "Umum & Timeline", "一般・タイムライン"),
-    capex: tr(lang, "CAPEX & VAT", "CAPEX & PPN", "CAPEX・VAT"),
+    general: isProjectFinance
+      ? tr(lang, "General & Timeline", "Umum & Timeline", "一般・タイムライン")
+      : tr(lang, "General & Discount", "Umum & Diskonto", "一般・割引率"),
+    capex: isProjectFinance
+      ? tr(lang, "CAPEX & VAT", "CAPEX & PPN", "CAPEX・VAT")
+      : "CAPEX",
     financing: tr(lang, "Financing & Debt", "Pembiayaan & Utang", "資金調達・債務"),
-    tariffs: tr(lang, "Tariffs, O&M & Insurance", "Tarif, O&M & Asuransi", "料金・O&M・保険"),
+    tariffs: isProjectFinance
+      ? tr(lang, "Tariffs, O&M & Insurance", "Tarif, O&M & Asuransi", "料金・O&M・保険")
+      : tr(lang, "Tariffs & O&M", "Tarif & O&M", "料金・O&M"),
     tax: tr(lang, "Depreciation & Tax", "Depresiasi & Pajak", "減価償却・税金"),
   };
 
@@ -232,24 +245,37 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
             <button
               type="button"
               className="seg-btn"
-              aria-pressed={fin.finance_mode === "simple"}
-              onClick={() => patchFinance({ finance_mode: "simple" })}
+              aria-pressed={!isProjectFinance}
+              onClick={() => {
+                patchFinance({ finance_mode: "simple" });
+                setActiveTab((prev) => resolveActiveEconomicsTab(prev, "simple"));
+              }}
             >
               {tr(lang, "Simple Mode", "Mode Ringkas", "シンプルモード")}
             </button>
             <button
               type="button"
               className="seg-btn"
-              aria-pressed={fin.finance_mode === "project_finance"}
+              aria-pressed={isProjectFinance}
               onClick={() => patchFinance({ finance_mode: "project_finance" })}
             >
               Mode Project Finance
             </button>
           </div>
           <span>
-            {fin.finance_mode === "project_finance"
-              ? tr(lang, "Debt schedule, IDC, and equity returns on the results page.", "Jadwal utang, IDC, dan return ekuitas tampil di halaman hasil.", "債務スケジュール、IDC、資本リターンは結果ページに表示されます。")
-              : tr(lang, "Quick screening without a debt schedule.", "Screening cepat tanpa jadwal utang.", "債務スケジュールなしの簡易評価です。")}
+            {isProjectFinance
+              ? tr(
+                  lang,
+                  "Full bankability analysis (5 tabs: construction, bank debt, IDC, DSCR, depreciation, and tax holiday).",
+                  "Analisis bankabilitas penuh (5 tab: konstruksi, utang bank, IDC, DSCR, depresiasi, dan tax holiday).",
+                  "本格的な事業性評価（5タブ：建設期間、融資、IDC、DSCR、減価償却、免税期間）。",
+                )
+              : tr(
+                  lang,
+                  "Quick screening (100% equity, 3 core tabs). Computes NPV, IRR, Payback, and basic LCOE.",
+                  "Screening cepat (100% ekuitas, 3 tab inti). Menghasilkan NPV, IRR, Payback, dan LCOE dasar.",
+                  "簡易評価（自己資本100%、基本3タブ）。NPV、IRR、回収期間、基本LCOEを算出します。",
+                )}
           </span>
         </div>
         <div className="summary-metric-item">
@@ -282,18 +308,31 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
         <div className="summary-metric-item">
           <span>{tr(lang, "Funding Structure", "Struktur Pendanaan", "資金構成")}</span>
           <b>
-            {fin.finance_mode === "project_finance"
+            {isProjectFinance
               ? `JCM ${formatPercent(fin.jcm_grant_ratio, lang, 1)} / ${tr(lang, "Debt", "Utang", "債務")} ${formatPercent(debtRatio, lang, 1)} / ${tr(lang, "Equity", "Ekuitas", "資本")} ${formatPercent(fin.equity_ratio, lang, 1)}`
               : `100% ${tr(lang, "Equity", "Ekuitas", "資本")}`}
           </b>
+          {!isProjectFinance && fin.capital_grant_amount > 0 && (
+            <span className="tabular-nums">
+              {tr(lang, "Capital Grant", "Hibah Modal", "資本補助金")}: {formatCompactCurrency(fin.capital_grant_amount, curr, lang)}
+            </span>
+          )}
         </div>
         <div className="summary-metric-item">
-          <span>{tr(lang, "Timeline & WACC/CoE", "Timeline & WACC/CoE", "タイムライン・WACC/CoE")}</span>
-          <b>
-            {fin.construction_years} + {operationYears} {tr(lang, "years", "tahun", "年")}
-          </b>
           <span>
-            WACC {formatPercent(effectiveWacc, lang, 2)}, CoE {formatPercent(effectiveCoe, lang, 2)}
+            {isProjectFinance
+              ? tr(lang, "Timeline & WACC/CoE", "Timeline & WACC/CoE", "タイムライン・WACC/CoE")
+              : tr(lang, "Project Lifetime & Discount", "Umur Proyek & Diskonto", "事業期間・割引率")}
+          </span>
+          <b className="tabular-nums">
+            {isProjectFinance
+              ? `${fin.construction_years} + ${operationYears} ${tr(lang, "years", "tahun", "年")}`
+              : `${project.simulation.project_lifetime_years} ${tr(lang, "years", "tahun", "年")}`}
+          </b>
+          <span className="tabular-nums">
+            {isProjectFinance
+              ? `WACC ${formatPercent(effectiveWacc, lang, 2)}, CoE ${formatPercent(effectiveCoe, lang, 2)}`
+              : `${tr(lang, "Discount", "Diskonto", "割引率")} ${formatPercent(fin.discount_rate, lang, 2)}, ${fin.tax_model === "after_tax" ? "After-Tax" : "Pre-Tax"}`}
           </span>
         </div>
       </div>
@@ -305,10 +344,10 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
       )}
 
       <div className="tabs" role="tablist" aria-label={tr(lang, "Economics sections", "Bagian ekonomi", "経済セクション")}>
-        {ECONOMICS_TABS.map((id) => tabButton(id, tabLabels[id]))}
+        {visibleTabs.map((id) => tabButton(id, tabLabels[id]))}
       </div>
 
-      {activeTab === "general" && (
+      {safeActiveTab === "general" && (
         <div id="econ-panel-general" role="tabpanel" aria-labelledby="econ-tab-general">
           <section className="card" aria-labelledby="h-econ-general">
             <div className="card-header">
@@ -358,23 +397,53 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
             </div>
             <div className="grid-2">
               {pctField("econ-inflation", tr(lang, "Reference Inflation (%/yr)", "Inflasi Acuan (%/thn)", "基準インフレ率（%/年）"), fin.general_inflation_rate, (v) => patchFinance({ general_inflation_rate: v }))}
-              {pctField("econ-discount", tr(lang, "Discount Rate, Simple Mode (%/yr)", "Tingkat Diskonto Mode Ringkas (%/thn)", "割引率、シンプルモード（%/年）"), fin.discount_rate, (v) => patchFinance({ discount_rate: v }))}
-            </div>
-            <div className="grid-2">
-              {numField("econ-construction", tr(lang, "Construction Period (years, 0 to 10)", "Masa Konstruksi (tahun, 0 sampai 10)", "建設期間（年、0から10）"), fin.construction_years, (v) => patchFinance({ construction_years: Math.max(0, Math.min(10, Math.trunc(v))) }), { min: 0, max: 10 })}
-              {nullableNumField("econ-operation", tr(lang, "Operation Period (years, blank follows project lifetime)", "Masa Operasi (tahun, kosongkan untuk mengikuti umur proyek)", "運転期間（年、空欄は事業期間に従う）"), fin.operation_years, (v) => patchFinance({ operation_years: v === null ? null : Math.trunc(v) }), tr(lang, "Follow project lifetime", "Ikuti umur proyek", "事業期間に従う"), { min: 1, max: 40 })}
-            </div>
-            <div className="grid-2">
-              {pctField("econ-ramp", tr(lang, "Year 1 Ramp-Up Factor (%)", "Faktor Ramp-Up Tahun 1 (%)", "初年度ランプアップ係数（%）"), fin.year_1_ramp_up_fraction, (v) => patchFinance({ year_1_ramp_up_fraction: v }))}
-            </div>
-            <p className="note">
-              {tr(
-                lang,
-                "Total construction plus operation years must stay within 40 years. The backend checks this again when the simulation runs.",
-                "Total masa konstruksi ditambah masa operasi harus tetap dalam 40 tahun. Backend memeriksa ulang batas ini saat simulasi dijalankan.",
-                "建設期間と運転期間の合計は40年以内にしてください。バックエンドが計算時に再確認します。",
+              {pctField(
+                "econ-discount",
+                isProjectFinance
+                  ? tr(lang, "Discount Rate / CoE Fallback (%/yr)", "Tingkat Diskonto / Fallback CoE (%/thn)", "割引率・CoE代替値（%/年）")
+                  : tr(lang, "Discount Rate (%/yr)", "Tingkat Diskonto (%/thn)", "割引率（%/年）"),
+                fin.discount_rate,
+                (v) => patchFinance({ discount_rate: v }),
               )}
-            </p>
+            </div>
+            {isProjectFinance ? (
+              <>
+                <div className="grid-2">
+                  {numField("econ-construction", tr(lang, "Construction Period (years, 0 to 10)", "Masa Konstruksi (tahun, 0 sampai 10)", "建設期間（年、0から10）"), fin.construction_years, (v) => patchFinance({ construction_years: Math.max(0, Math.min(10, Math.trunc(v))) }), { min: 0, max: 10 })}
+                  {nullableNumField("econ-operation", tr(lang, "Operation Period (years, blank follows project lifetime)", "Masa Operasi (tahun, kosongkan untuk mengikuti umur proyek)", "運転期間（年、空欄は事業期間に従う）"), fin.operation_years, (v) => patchFinance({ operation_years: v === null ? null : Math.trunc(v) }), tr(lang, "Follow project lifetime", "Ikuti umur proyek", "事業期間に従う"), { min: 1, max: 40 })}
+                </div>
+                <div className="grid-2">
+                  {pctField("econ-ramp", tr(lang, "Year 1 Ramp-Up Factor (%)", "Faktor Ramp-Up Tahun 1 (%)", "初年度ランプアップ係数（%）"), fin.year_1_ramp_up_fraction, (v) => patchFinance({ year_1_ramp_up_fraction: v }))}
+                </div>
+                <p className="note">
+                  {tr(
+                    lang,
+                    "Total construction plus operation years must stay within 40 years. The backend checks this again when the simulation runs.",
+                    "Total masa konstruksi ditambah masa operasi harus tetap dalam 40 tahun. Backend memeriksa ulang batas ini saat simulasi dijalankan.",
+                    "建設期間と運転期間の合計は40年以内にしてください。バックエンドが計算時に再確認します。",
+                  )}
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="grid-2">
+                  {numField("econ-grant-simple", `${tr(lang, "Capital Grant (Optional)", "Hibah Modal (Opsional)", "資本補助金（任意）")} (${curr})`, fin.capital_grant_amount, (v) => patchFinance({ capital_grant_amount: v }), { min: 0 })}
+                  <div className="fld">
+                    <label htmlFor="econ-tax-model">{tr(lang, "Tax Model", "Model Pajak", "税金モデル")}</label>
+                    <select id="econ-tax-model" value={fin.tax_model} onChange={(e) => patchFinance({ tax_model: e.target.value as Finance["tax_model"] })}>
+                      <option value="pre_tax">Sebelum Pajak (Pre-Tax)</option>
+                      <option value="after_tax">Setelah Pajak (After-Tax)</option>
+                    </select>
+                  </div>
+                </div>
+                {fin.tax_model === "after_tax" && (
+                  <div className="grid-2">
+                    {pctField("econ-corp-tax", tr(lang, "Standard Corporate Tax Rate (%)", "Tarif PPh Badan Standar (%)", "標準法人税率（%）"), fin.corporate_tax_rate, (v) => patchFinance({ corporate_tax_rate: v }))}
+                    {pctField("econ-tax-credit", tr(lang, "Investment Tax Credit (%)", "Kredit Pajak Investasi (%)", "投資税額控除（%）"), fin.tax_credit_fraction, (v) => patchFinance({ tax_credit_fraction: v }))}
+                  </div>
+                )}
+              </>
+            )}
           </section>
 
           <section className="card" aria-labelledby="h-econ-export-policy" style={{ marginTop: "1rem" }}>
@@ -617,7 +686,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
         </div>
       )}
 
-      {activeTab === "capex" && (
+      {safeActiveTab === "capex" && (
         <CapexBoqPanel
           project={project}
           lang={lang}
@@ -628,10 +697,46 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
         />
       )}
 
-      {activeTab === "financing" && (
+      {isProjectFinance && safeActiveTab === "financing" && (
         <div id="econ-panel-financing" role="tabpanel" aria-labelledby="econ-tab-financing">
           <section className="card" aria-labelledby="h-econ-financing">
             <div className="card-header"><h2 id="h-econ-financing">{tabLabels.financing}</h2></div>
+            <div className="fld" style={{ marginBottom: "1rem" }}>
+              <span className="lbl" style={{ display: "block", marginBottom: "0.35rem" }}>
+                {tr(lang, "Funding Structure Presets", "Preset Struktur Pendanaan", "資金構成プリセット")}
+              </span>
+              <div className="seg-group w-fit" role="group" aria-label={tr(lang, "Funding structure presets", "Preset struktur pendanaan", "資金構成プリセット")} style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+                {(
+                  [
+                    {
+                      id: "equity_only" as FundingPresetId,
+                      label: tr(lang, "100% Equity", "100% Ekuitas", "自己資本100%"),
+                      active: Math.abs(fin.jcm_grant_ratio) < 1e-6 && Math.abs(fin.equity_ratio - 1) < 1e-6,
+                    },
+                    {
+                      id: "debt_70_equity_30" as FundingPresetId,
+                      label: tr(lang, "70% Debt / 30% Equity", "70% Utang / 30% Ekuitas", "借入70% / 自己資本30%"),
+                      active: Math.abs(fin.jcm_grant_ratio) < 1e-6 && Math.abs(fin.equity_ratio - 0.3) < 1e-6,
+                    },
+                    {
+                      id: "jcm_30_debt_50_equity_20" as FundingPresetId,
+                      label: tr(lang, "30% JCM / 50% Debt / 20% Equity", "30% JCM / 50% Utang / 20% Ekuitas", "JCM 30% / 借入50% / 自己資本20%"),
+                      active: Math.abs(fin.jcm_grant_ratio - 0.3) < 1e-6 && Math.abs(fin.equity_ratio - 0.2) < 1e-6,
+                    },
+                  ]
+                ).map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`btn btn-sm ${preset.active ? "primary" : "ghost"}`}
+                    aria-pressed={preset.active}
+                    onClick={() => patchFinance(buildFundingPresetPatch(preset.id, fin))}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             <div className="grid-2">
               {pctField("econ-jcm", tr(lang, "Grant / JCM Ratio (%)", "Rasio Hibah / JCM (%)", "補助金・JCM比率（%）"), fin.jcm_grant_ratio, (v) => patchFinance({ jcm_grant_ratio: v }))}
               {pctField("econ-equity", tr(lang, "Equity Ratio (%)", "Rasio Ekuitas (%)", "資本比率（%）"), fin.equity_ratio, (v) => patchFinance({ equity_ratio: v }))}
@@ -642,9 +747,9 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                 <input id="econ-debt-derived" type="text" readOnly value={formatPercent(debtRatio, lang, 2)} aria-describedby="econ-debt-note" />
                 <p className="note" id="econ-debt-note">100% dikurangi JCM dan ekuitas. {fundingError ?? tr(lang, "The mix is valid for preview.", "Campuran valid untuk pratinjau.", "構成はプレビュー可能です。")}</p>
               </div>
-              {numField("econ-grant-simple", `${tr(lang, "Capital Grant, Simple Mode", "Hibah Modal Mode Ringkas", "資本補助金、シンプルモード")} (${curr})`, fin.capital_grant_amount, (v) => patchFinance({ capital_grant_amount: v }), { min: 0 })}
+              {nullableNumField("econ-wacc-override", "WACC Override (%, kosongkan untuk otomatis)", fin.wacc_override === null ? null : pctInputValue(fin.wacc_override), (v) => patchFinance({ wacc_override: v === null ? null : v / 100 }), "Otomatis dari backend", { step: 0.1 })}
             </div>
-            {(fin.finance_mode === "project_finance" && debtRatio > 1e-9) ? (
+            {debtRatio > 1e-9 ? (
               <>
                 <div className="grid-2">
                   {pctField("econ-debt-rate", tr(lang, "Debt Interest Rate (%/yr)", "Suku Bunga Utang (%/thn)", "借入金利（%/年）"), fin.debt_interest_rate, (v) => patchFinance({ debt_interest_rate: v }))}
@@ -659,21 +764,18 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
               <p className="note" style={{ marginBottom: "0.75rem" }}>
                 {tr(
                   lang,
-                  "Bank loan parameters (tenor, interest rate, grace period) are hidden because Debt Ratio is 0% or Simple Mode is active.",
-                  "Parameter pinjaman bank (tenor, suku bunga, masa tenggang) disembunyikan karena Rasio Utang 0% atau Mode Ringkas aktif.",
-                  "負債比率が0%またはシンプルモードのため、銀行融資パラメータ（期間・金利・据置期間）は非表示です。",
+                  "Bank loan parameters (interest rate, tenor, grace period, Cost of Equity) are hidden because Debt Ratio is 0%. Pick a debt preset above or lower Equity Ratio below 100% to enable them.",
+                  "Parameter pinjaman bank (suku bunga, tenor, masa tenggang, Cost of Equity) disembunyikan karena Rasio Utang 0%. Pilih preset berutang di atas atau turunkan Rasio Ekuitas di bawah 100% untuk mengaktifkannya.",
+                  "負債比率が0%のため、銀行融資パラメータ（金利・期間・据置期間・資本コスト）は非表示です。上の融資プリセットを選ぶか、自己資本比率を100%未満に下げてください。",
                 )}
               </p>
             )}
-            <div className="grid-2">
-              {nullableNumField("econ-wacc-override", "WACC Override (%, kosongkan untuk otomatis)", fin.wacc_override === null ? null : pctInputValue(fin.wacc_override), (v) => patchFinance({ wacc_override: v === null ? null : v / 100 }), "Otomatis dari backend", { step: 0.1 })}
-            </div>
             <p className="note">{tr(lang, "WACC, IDC, debt schedule, and DSCR are calculated by the backend. This page does not recalculate them.", "WACC, IDC, jadwal utang, dan DSCR dihitung backend. Halaman ini tidak menghitung ulang angka tersebut.", "WACC、IDC、債務スケジュール、DSCRはバックエンドが計算します。")}</p>
           </section>
         </div>
       )}
 
-      {activeTab === "tariffs" && (
+      {safeActiveTab === "tariffs" && (
         <div id="econ-panel-tariffs" role="tabpanel" aria-labelledby="econ-tab-tariffs">
           <section className="card" aria-labelledby="h-econ-tariffs">
             <div className="card-header"><h2 id="h-econ-tariffs">{tabLabels.tariffs}</h2></div>
@@ -966,10 +1068,12 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                 {active.bess && numField("econ-bess-om", `O&M BESS (${curr}/kWh/thn)`, fin.bess_fixed_om_per_kwh_year, (v) => patchFinance({ bess_fixed_om_per_kwh_year: v }), { min: 0 })}
               </div>
             )}
-            <div className="grid-2">
-              {pctField("econ-insurance", tr(lang, "Annual Insurance (% of CAPEX incl. IDC)", "Asuransi Tahunan (% dari CAPEX termasuk IDC)", "年間保険料（IDC含むCAPEXの%）"), fin.insurance_fraction_of_capex_incl_idc, (v) => patchFinance({ insurance_fraction_of_capex_incl_idc: v }))}
-              {pctField("econ-om-vat", tr(lang, "Creditable O&M VAT (%)", "PPN O&M Dapat Dikreditkan (%)", "控除可能なO&M VAT（%）"), fin.om_vat_creditable_fraction, (v) => patchFinance({ om_vat_creditable_fraction: v }))}
-            </div>
+            {isProjectFinance && (
+              <div className="grid-2">
+                {pctField("econ-insurance", tr(lang, "Annual Insurance (% of CAPEX incl. IDC)", "Asuransi Tahunan (% dari CAPEX termasuk IDC)", "年間保険料（IDC含むCAPEXの%）"), fin.insurance_fraction_of_capex_incl_idc, (v) => patchFinance({ insurance_fraction_of_capex_incl_idc: v }))}
+                {pctField("econ-om-vat", tr(lang, "Creditable O&M VAT (%)", "PPN O&M Dapat Dikreditkan (%)", "控除可能なO&M VAT（%）"), fin.om_vat_creditable_fraction, (v) => patchFinance({ om_vat_creditable_fraction: v }))}
+              </div>
+            )}
             {active.pv && (
               <div className="grid-2">
                 {nullableNumField("econ-inv-yr", tr(lang, "Inverter Replacement Year (blank if none)", "Tahun Penggantian Inverter (kosongkan jika tidak ada)", "インバータ交換年（なしは空欄）"), fin.inverter_replacement_year, (v) => patchFinance({ inverter_replacement_year: v === null ? null : Math.trunc(v) }), tr(lang, "No replacement", "Tidak ada penggantian", "交換なし"), { min: 1, max: project.simulation.project_lifetime_years })}
@@ -996,7 +1100,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
         </div>
       )}
 
-      {activeTab === "tax" && (
+      {isProjectFinance && safeActiveTab === "tax" && (
         <div id="econ-panel-tax" role="tabpanel" aria-labelledby="econ-tab-tax">
           <section className="card" aria-labelledby="h-econ-tax">
             <div className="card-header"><h2 id="h-econ-tax">{tabLabels.tax}</h2></div>
