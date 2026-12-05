@@ -309,7 +309,7 @@ export default function SweepTab({
       <section className="card" aria-labelledby="h-sweep-form">
         <div className="card-header">
           <h2 id="h-sweep-form">
-            {tr(lang, "Sizing Sweep Ranges (HOMER Style)", "Rentang Ukuran Sizing (Gaya HOMER)", "設備容量スイープ範囲（HOMER方式）")}
+            {tr(lang, "Sizing Sweep Ranges", "Rentang Ukuran Sizing", "設備容量スイープ範囲")}
           </h2>
           <button
             type="button"
@@ -321,7 +321,7 @@ export default function SweepTab({
               setDieselText("0");
             }}
           >
-            {tr(lang, "Load Sample [REAL DATA]", "Isi Contoh [REAL DATA]", "サンプル読込 [REAL DATA]")}
+            {tr(lang, "Load Sample Preset", "Isi Contoh Preset", "サンプル読込")}
           </button>
         </div>
 

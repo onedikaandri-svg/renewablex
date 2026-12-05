@@ -66,9 +66,9 @@ export default function HybridComparePage({ params }: { params: Promise<{ projec
       )}
       subtitle={tr(
         lang,
-        "Search HOMER-style optimal component sizing, compare project scenarios side by side, and run hybrid parameter sensitivity.",
-        "Cari kombinasi kapasitas komponen paling hemat ala HOMER, bandingkan beberapa skenario sekaligus, dan uji sensitivitas parameter.",
-        "HOMER方式で最適な設備容量の組み合わせを探索し、複数シナリオの横並び比較とパラメータ感度分析を実行します。",
+        "Search optimal component sizing, compare project scenarios side by side, and run hybrid parameter sensitivity.",
+        "Cari kombinasi kapasitas komponen paling hemat, bandingkan beberapa skenario sekaligus, dan uji sensitivitas parameter.",
+        "最適な設備容量の組み合わせを探索し、複数シナリオの横並び比較とパラメータ感度分析を実行します。",
       )}
       result={result}
     >
@@ -85,7 +85,7 @@ export default function HybridComparePage({ params }: { params: Promise<{ projec
           onClick={() => setActiveTab("sweep")}
           onKeyDown={(e) => handleTabKeyDown(e, "sweep")}
         >
-          {tr(lang, "Component Sizing Sweep", "Cari Ukuran Optimal (Sweep)", "設備容量スイープ (HOMER方式)")}
+          {tr(lang, "Component Sizing Sweep", "Cari Ukuran Optimal (Sweep)", "設備容量スイープ")}
         </button>
         <button
           ref={(el) => { tabRefs.current.scenarios = el; }}

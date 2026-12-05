@@ -352,6 +352,7 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
   const activeStrategy = project.simulation.dispatch_strategy;
   const dp = project.simulation.dispatch_params;
   const activeRuleSet: HybridEmsRuleSet = dp.ems_rules ?? DEFAULT_CUSTOM_EMS_RULES;
+  const activeStrategyMeta = strategies.find((s) => s.id === activeStrategy);
   const matchedPreset = rulePresets.find((pr) => pr.rule_set.name === activeRuleSet.name);
   const selectedActionSpec = EMS_ACTION_SPECS.find((a) => a.id === visualDraft.actionType) ?? EMS_ACTION_SPECS[0];
 
@@ -638,7 +639,6 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
                 >
                   <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.25rem" }}>
                     <strong style={{ color: "var(--navytext)" }}>{meta.name}</strong>
-                    <span className="chip">{s.id}</span>
                   </div>
                   <p className="note">{meta.description}</p>
                 </button>
@@ -653,7 +653,11 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
               {tr(lang, "Operating & Grid Parameters", "Parameter Operasi & Grid", "運用および系統連系パラメータ")}
             </h2>
             <span className="chip">
-              {activeStrategy === "custom_ems" ? "Supervisory EMS v0.1" : activeStrategy}
+              {activeStrategy === "custom_ems"
+                ? "Supervisory EMS v0.1"
+                : activeStrategyMeta
+                  ? formatEmsStrategyMeta(activeStrategyMeta, lang).name
+                  : activeStrategy}
             </span>
           </div>
 

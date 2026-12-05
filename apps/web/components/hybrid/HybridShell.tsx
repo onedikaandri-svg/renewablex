@@ -67,6 +67,7 @@ export default function HybridShell({
   saveControl,
   onSaveAndContinue,
   onDiscardAndContinue,
+  nextVariant = "primary",
   children,
 }: {
   project: HybridProjectConfig;
@@ -79,6 +80,7 @@ export default function HybridShell({
   saveControl?: ReactNode;
   onSaveAndContinue?: () => void;
   onDiscardAndContinue?: () => void;
+  nextVariant?: "primary" | "ghost";
   children: ReactNode;
 }) {
   const { lang } = usePreferences();
@@ -196,7 +198,7 @@ export default function HybridShell({
           {nextStep && (
             <Link
               href={nextStep.href(project.id)}
-              className="btn primary"
+              className={`btn ${nextVariant}`}
               onClick={(e) => handleNavClick(e, nextStep.href(project.id))}
             >
               {tr(
