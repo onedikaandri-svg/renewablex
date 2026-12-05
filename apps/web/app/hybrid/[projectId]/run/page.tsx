@@ -15,6 +15,11 @@ import {
 } from "@/lib/economics-helpers";
 import { slowEngineNoteFor, formatNumber, formatPercent } from "@/lib/format";
 import { getHybridJob, runHybridSimulate, submitHybridJob, validateHybridPreflight } from "@/lib/hybrid-api";
+import {
+  formatDispatchStrategyLabel,
+  formatFuelPresetLabel,
+  formatMultiYearModeLabel,
+} from "@/lib/hybrid-display-labels";
 import { saveSimulationResult } from "@/lib/hybrid-storage";
 import { validateSystemTopology } from "@/lib/hybrid-topology";
 import type { HybridValidateIssue, HybridValidateResponse, MultiYearMode } from "@/lib/hybrid-types";
@@ -301,6 +306,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
       )}
       result={result}
       savedProject={savedProject}
+      nextVariant="ghost"
     >
       <div className="grid-hybrid">
         <section className="card" aria-labelledby="h-run-cfg">
@@ -383,7 +389,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
           {active.biomass && (
             <p className="note">
               <strong>Biomass:</strong>{" "}
-              {formatNumber(project.components.biomass.rated_capacity_kw, lang, 0)} kW ({project.components.biomass.fuel_preset})
+              {formatNumber(project.components.biomass.rated_capacity_kw, lang, 0)} kW ({formatFuelPresetLabel(project.components.biomass.fuel_preset)})
             </p>
           )}
           {active.diesel && (
@@ -414,7 +420,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
             </p>
           )}
           <p className="note">
-            <strong>{tr(lang, "EMS Strategy:", "Strategi EMS:", "EMS戦略:")}</strong> {project.simulation.dispatch_strategy}
+            <strong>{tr(lang, "EMS Strategy:", "Strategi EMS:", "EMS戦略:")}</strong> {formatDispatchStrategyLabel(project.simulation.dispatch_strategy, lang)}
           </p>
           <p className="note">
             <strong>{tr(lang, "Economics:", "Ekonomi:", "経済条件:")}</strong>{" "}
@@ -441,12 +447,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
                 }
               />
               <span>
-                {tr(
-                  lang,
-                  <>Fast Scaled Year 1 Mode (<code>scaled_year_1</code>, Default)</>,
-                  <>Mode Cepat Proyeksi Tahun 1 (<code>scaled_year_1</code>, Rekomendasi)</>,
-                  <>高速1年目スケールモード (<code>scaled_year_1</code>、標準)</>,
-                )}
+                {formatMultiYearModeLabel("scaled_year_1", lang, project.simulation.project_lifetime_years)}
               </span>
             </label>
             <label className="check-row">
@@ -462,12 +463,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
                 }
               />
               <span>
-                {tr(
-                  lang,
-                  <>Full {project.simulation.project_lifetime_years}-Year Hourly Simulation via Async Job (<code>full_hourly</code>)</>,
-                  <>Simulasi Penuh {project.simulation.project_lifetime_years} Tahun per Jam via Job Asinkron (<code>full_hourly</code>)</>,
-                  <>全{project.simulation.project_lifetime_years}年間・時間別フルシミュレーション (<code>full_hourly</code>)</>,
-                )}
+                {formatMultiYearModeLabel("full_hourly", lang, project.simulation.project_lifetime_years)}
               </span>
             </label>
           </fieldset>

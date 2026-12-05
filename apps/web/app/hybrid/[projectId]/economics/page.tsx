@@ -207,10 +207,10 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
       <div className="system-summary-strip" aria-label={tr(lang, "Economics summary", "Ringkasan ekonomi", "経済サマリー")}>
         <div className="summary-metric-item">
           <span>{tr(lang, "Finance Mode", "Mode Keuangan", "財務モード")}</span>
-          <div className="actions-inline" role="group" aria-label={tr(lang, "Finance mode", "Mode keuangan", "財務モード")}>
+          <div className="seg-group seg-full" role="group" aria-label={tr(lang, "Finance mode", "Mode keuangan", "財務モード")}>
             <button
               type="button"
-              className={`btn ${fin.finance_mode === "simple" ? "primary" : "ghost"}`}
+              className="seg-btn"
               aria-pressed={fin.finance_mode === "simple"}
               onClick={() => patchFinance({ finance_mode: "simple" })}
             >
@@ -218,7 +218,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
             </button>
             <button
               type="button"
-              className={`btn ${fin.finance_mode === "project_finance" ? "primary" : "ghost"}`}
+              className="seg-btn"
               aria-pressed={fin.finance_mode === "project_finance"}
               onClick={() => patchFinance({ finance_mode: "project_finance" })}
             >
@@ -265,7 +265,6 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
               ? `JCM ${formatPercent(fin.jcm_grant_ratio, lang, 1)} / ${tr(lang, "Debt", "Utang", "債務")} ${formatPercent(debtRatio, lang, 1)} / ${tr(lang, "Equity", "Ekuitas", "資本")} ${formatPercent(fin.equity_ratio, lang, 1)}`
               : `100% ${tr(lang, "Equity", "Ekuitas", "資本")}`}
           </b>
-          <span>{tr(lang, "Preview only, the backend validates the final mix.", "Pratinjau saja, backend memvalidasi campuran final.", "プレビューのみ、最終構成はバックエンドが検証します。")}</span>
         </div>
         <div className="summary-metric-item">
           <span>{tr(lang, "Timeline & WACC/CoE", "Timeline & WACC/CoE", "タイムライン・WACC/CoE")}</span>
@@ -361,7 +360,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
             <div className="card-header">
               <h2 id="h-econ-export-policy">Kebijakan Ekspor Grid (Permen ESDM 2/2024)</h2>
             </div>
-            <div className="seg-group" role="group" aria-label="Kebijakan Ekspor Grid" style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+            <div className="seg-group w-fit" role="group" aria-label="Kebijakan Ekspor Grid" style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
               {(
                 [
                   { id: "zero_export", label: "Zero-Export (Anti-Ekspor)" },
@@ -401,7 +400,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
             {(project.simulation.dispatch_params.export_policy ??
               (project.simulation.dispatch_params.allow_grid_export ? "allow_export" : "zero_export")) ===
               "zero_export" && (
-              <div className="grid-2" style={{ marginTop: "0.75rem" }}>
+              <div style={{ marginTop: "0.75rem" }}>
                 {numField(
                   "econ-zero-export-margin-pct",
                   "Margin Impor Minimum (%)",
@@ -419,11 +418,9 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                     })),
                   { min: 0, max: 100, step: 0.5 },
                 )}
-                <div className="fld" style={{ justifyContent: "center" }}>
-                  <p className="note" style={{ margin: 0 }}>
-                    Batas aman agar relai daya balik PLN tidak trip, umumnya 2% sampai 5%.
-                  </p>
-                </div>
+                <p className="note" style={{ marginTop: "0.375rem" }}>
+                  Batas aman agar relai daya balik PLN tidak trip, umumnya 2% sampai 5%.
+                </p>
               </div>
             )}
           </section>
@@ -496,7 +493,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                   <summary>
                     <span>Eskalasi Tahunan (Tarif PLN, Bahan Bakar, O&amp;M)</span>
                     <span className="unit tabular-nums">
-                      {(fin.tariff_escalation_pct_per_year ?? 0).toFixed(1)}% / {(fin.fuel_escalation_pct_per_year ?? 0).toFixed(1)}% / {(fin.om_escalation_pct_per_year ?? 0).toFixed(1)}%
+                      {formatNumber(fin.tariff_escalation_pct_per_year ?? 0, lang, 1)}% / {formatNumber(fin.fuel_escalation_pct_per_year ?? 0, lang, 1)}% / {formatNumber(fin.om_escalation_pct_per_year ?? 0, lang, 1)}%
                     </span>
                   </summary>
                   <div className="inspector-accordion-body">
@@ -564,7 +561,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                 >
                   {ESDM_GRID_REGIONS.map((r) => (
                     <option key={r.id} value={r.id}>
-                      {r.labelId} - {r.factorKgPerKwh.toFixed(2).replace(".", ",")} kg CO2e/kWh
+                      {r.labelId} - {formatNumber(r.factorKgPerKwh, lang, 2)} kg CO2e/kWh
                     </option>
                   ))}
                   <option value="custom">Input Manual</option>
@@ -590,7 +587,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                     type="text"
                     readOnly
                     className="tabular-nums"
-                    value={`${getEsdmGridEmissionFactor(fin.grid_emission_region).toFixed(2)} kg CO2e/kWh`}
+                    value={`${formatNumber(getEsdmGridEmissionFactor(fin.grid_emission_region), lang, 2)} kg CO2e/kWh`}
                   />
                 </div>
               )}
@@ -743,7 +740,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                 <div className="card" style={{ marginBottom: "1rem", padding: "0.9rem", background: "var(--surface-subtle)" }}>
                   <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", marginBottom: "0.75rem" }}>
                     <strong style={{ fontSize: "0.9rem" }}>
-                      {tr(lang, "Quick PLN Tariff Templates [REAL DATA]", "Templat Golongan PLN Cepat [REAL DATA]", "PLN契約種別テンプレート [REAL DATA]")}
+                      {tr(lang, "Quick PLN Tariff Templates", "Templat Golongan PLN Cepat", "PLN契約種別テンプレート")}
                     </strong>
                     <div className="actions-inline">
                       <button
