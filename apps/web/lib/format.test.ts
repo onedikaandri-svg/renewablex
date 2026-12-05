@@ -35,6 +35,10 @@ describe("format", () => {
     expect(slowEngineNoteFor("id")).toContain("bangun dari mode tidur");
     expect(slowEngineNoteFor("ja")).toContain("50秒");
   });
+  it("label 8.760 jam memakai pemisah ribuan sesuai locale", () => {
+    expect(`${formatNumber(8760, "id", 0)} jam`).toBe("8.760 jam");
+    expect(`${formatNumber(8760, "en", 0)} jam`).toBe("8,760 jam");
+  });
   it("formatCompactCurrency tidak ambigu antara Miliar (ID) dan B (EN)", () => {
     expect(formatCompactCurrency(402_500_000_000, "IDR", "id")).toBe("Rp 402,5 Miliar");
     expect(formatCompactCurrency(402_500_000_000, "IDR", "en")).toBe("IDR 402.5B");
