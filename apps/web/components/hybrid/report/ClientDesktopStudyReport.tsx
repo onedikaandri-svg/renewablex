@@ -2,7 +2,6 @@
 
 import PrintChartImage from "@/components/hybrid/report/PrintChartImage";
 import SystemSchematicSvg from "@/components/hybrid/SystemSchematicSvg";
-import { getActiveComponents } from "@/lib/active-components";
 import { formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 import {
@@ -16,14 +15,26 @@ import {
   buildSampleSocOption,
   getReportCapabilities,
 } from "@/lib/report-charts";
+import {
+  buildAbbreviationsList,
+  buildClientConclusion,
+  buildClientExecutiveNarrative,
+  buildCommercialRoadmapSteps,
+  buildEngineeringDetailsRows,
+  buildExistingVsProposedNarrative,
+  buildMainComponentsSpec,
+  type ReportProposalMeta,
+} from "@/lib/report-narrative";
 import { tr, type LangCode } from "@/lib/preferences";
 
 export interface ClientReportSections {
+  abbreviations: boolean;
   executive: boolean;
   locationAndSystem: boolean;
   energyAndOperations: boolean;
   lifetimeAndEsg: boolean;
   clientEconomics: boolean;
+  conclusion: boolean;
 }
 
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
@@ -31,6 +42,7 @@ const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Se
 export default function ClientDesktopStudyReport({
   project,
   result,
+  meta,
   sections,
   includeClientCapex,
   lightSchematicSvg,
@@ -39,13 +51,13 @@ export default function ClientDesktopStudyReport({
 }: {
   project: HybridProjectConfig;
   result: HybridSimulateResponse;
+  meta: ReportProposalMeta;
   sections: ClientReportSections;
   includeClientCapex: boolean;
   lightSchematicSvg: string;
   lightSankeySvg: string;
   lang: LangCode;
 }) {
-  const active = getActiveComponents(project);
   const caps = getReportCapabilities(project, result, null, null);
   const fin = result.finance_summary;
   const em = result.emissions_summary;
@@ -57,6 +69,26 @@ export default function ClientDesktopStudyReport({
     result.summary.total_load_kwh > 0
       ? result.summary.served_load_kwh / result.summary.total_load_kwh
       : 1;
+
+  const abbreviations = sections.abbreviations
+    ? buildAbbreviationsList(project, result, "client", lang, includeClientCapex)
+    : [];
+  const execNarrative = sections.executive
+    ? buildClientExecutiveNarrative(project, result, meta, includeClientCapex, lang)
+    : null;
+  const existingProposed = sections.locationAndSystem
+    ? buildExistingVsProposedNarrative(project, result, lang)
+    : null;
+  const componentSpecs = sections.locationAndSystem
+    ? buildMainComponentsSpec(project, result, lang)
+    : [];
+  const engDetails = sections.locationAndSystem
+    ? buildEngineeringDetailsRows(project, result, lang)
+    : [];
+  const roadmapSteps = sections.clientEconomics ? buildCommercialRoadmapSteps(lang) : [];
+  const conclusionParagraphs = sections.conclusion
+    ? buildClientConclusion(project, result, meta, lang)
+    : [];
 
   const monthlyBarOpt = sections.energyAndOperations ? buildMonthlyEnergyBarOption(result, lang) : null;
   const diurnalOpt = sections.locationAndSystem ? buildDiurnalProfileOption(result, lang) : null;
@@ -72,7 +104,38 @@ export default function ClientDesktopStudyReport({
 
   return (
     <div className="print-edition-body">
-      {sections.executive && (
+      {sections.abbreviations && abbreviations.length > 0 && (
+        <section className="print-chapter">
+          <h3>
+            {tr(
+              lang,
+              "Abbreviations & Technical Glossary",
+              "Daftar Singkatan & Istilah Teknis",
+              "略語および技術用語集",
+            )}
+          </h3>
+          <table className="print-table">
+            <thead>
+              <tr>
+                <th>{tr(lang, "Abbreviation", "Singkatan", "略語")}</th>
+                <th>{tr(lang, "Full Term", "Kepanjangan", "正式名称")}</th>
+                <th>{tr(lang, "Description", "Penjelasan", "説明")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {abbreviations.map((item) => (
+                <tr key={item.abbr}>
+                  <td><strong>{item.abbr}</strong></td>
+                  <td>{item.fullTerm}</td>
+                  <td>{item.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {sections.executive && execNarrative && (
         <section className="print-chapter">
           <h3>
             {tr(
@@ -111,7 +174,7 @@ export default function ClientDesktopStudyReport({
               <span>
                 {tb
                   ? tr(lang, "Est. Annual Bill Savings", "Indikasi Hemat Tagihan / Thn", "年間電気料金削減見込")
-                  : tr(lang, "Grid Import Reduction", "Beban Terpenuhi (Thn 1)", "供給済負荷")}
+                  : tr(lang, "Served Load (Yr 1)", "Beban Terpenuhi (Thn 1)", "供給済負荷")}
               </span>
               <strong>
                 {tb
@@ -121,81 +184,88 @@ export default function ClientDesktopStudyReport({
             </div>
           </div>
 
-          <p className="print-note">
-            {tr(
-              lang,
-              `Based on Year 1 hourly simulation, the proposed hybrid architecture supplies ${formatPercent(servedPct, lang, 1)} of total facility demand (${formatNumber(result.summary.served_load_kwh / 1000, lang, 1)} MWh/year) with a ${formatPercent(result.summary.renewable_fraction, lang, 1)} renewable energy share. These figures are indicative for initial desktop screening.`,
-              `Berdasarkan simulasi per jam Tahun 1, konfigurasi sistem hybrid ini memenuhi ${formatPercent(servedPct, lang, 1)} kebutuhan listrik fasilitas (${formatNumber(result.summary.served_load_kwh / 1000, lang, 1)} MWh/tahun) dengan porsi energi terbarukan ${formatPercent(result.summary.renewable_fraction, lang, 1)}. Angka ini merupakan hasil penyaringan awal yang bersifat indikatif.`,
-              `1年目の時間別シミュレーションにより、提案システムは施設電力需要の${formatPercent(servedPct, lang, 1)}（年間 ${formatNumber(result.summary.served_load_kwh / 1000, lang, 1)} MWh）を供給し、再エネ比率は${formatPercent(result.summary.renewable_fraction, lang, 1)}となります。`,
-            )}
-          </p>
+          <div className="print-narrative-block">
+            <h4>{tr(lang, "1.1 Project Proposal & Value to Client", "1.1 Usulan Solusi & Nilai Tambah bagi Klien", "1.1 提案概要と顧客価値")}</h4>
+            <p>{execNarrative.projectAndValue}</p>
+          </div>
+          <div className="print-narrative-block">
+            <h4>{tr(lang, "1.2 Preliminary Tariff & Operational Benefits", "1.2 Indikasi Manfaat Tarif & Efisiensi Biaya Listrik", "1.2 料金および運用コスト削減効果")}</h4>
+            <p>{execNarrative.tariffAndEconomics}</p>
+          </div>
+          <div className="print-narrative-block">
+            <h4>{tr(lang, "1.3 Proposed Project Scheme & Prerequisites", "1.3 Skema Proyek & Prasyarat Pengembangan", "1.3 事業スキームと前提条件")}</h4>
+            <p>{execNarrative.schemeAndConditions}</p>
+          </div>
         </section>
       )}
 
-      {sections.locationAndSystem && (
+      {sections.locationAndSystem && existingProposed && (
         <section className="print-chapter">
           <h3>
             {tr(
               lang,
-              "2. Site Resource, Load Profile & System Concept",
-              "2. Profil Lokasi, Beban & Konsep Sistem",
-              "2. 地点気象・負荷プロファイル・システム構成",
+              "2. Site Resource, Baseline vs Proposed System & Engineering",
+              "2. Profil Lokasi, Sistem Eksisting vs Usulan & Desain Teknis",
+              "2. 地点気象・現状と提案システムの比較・技術設計",
             )}
           </h3>
-          <table className="print-table" style={{ marginBottom: "0.75rem" }}>
-            <thead>
-              <tr>
-                <th>{tr(lang, "Subsystem", "Subsistem", "サブシステム")}</th>
-                <th>{tr(lang, "Status", "Status", "状態")}</th>
-                <th>{tr(lang, "Nominal Capacity / Specification", "Kapasitas Nominal / Spesifikasi", "定格容量・仕様")}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Solar PV</td>
-                <td>{active.pvSimActive ? tr(lang, "Active", "Aktif", "有効") : tr(lang, "Inactive", "Nonaktif", "無効")}</td>
-                <td>
-                  {active.pvSimActive
-                    ? `${formatNumber(project.components.pv.capacity_kwp, lang, 0)} kWp (Inverter ${formatNumber(project.components.pv.inverter_ac_kw, lang, 0)} kW AC)`
-                    : "-"}
-                </td>
-              </tr>
-              <tr>
-                <td>BESS (Baterai)</td>
-                <td>{active.bessSimActive ? tr(lang, "Active", "Aktif", "有効") : tr(lang, "Inactive", "Nonaktif", "無効")}</td>
-                <td>
-                  {active.bessSimActive
-                    ? `${formatNumber(project.components.bess.nominal_capacity_kwh, lang, 0)} kWh (${formatNumber(project.components.bess.max_discharge_kw, lang, 0)} kW)`
-                    : "-"}
-                </td>
-              </tr>
-              {active.biomassSimActive && (
+
+          <div className="print-two-col">
+            <div className="print-narrative-card">
+              <h4>{tr(lang, "Existing System (Baseline)", "Sistem Eksisting (Baseline)", "現状システム（ベースライン）")}</h4>
+              <p>{existingProposed.existingSystem}</p>
+            </div>
+            <div className="print-narrative-card">
+              <h4>{tr(lang, "Proposed Hybrid System", "Sistem Hybrid Usulan", "提案ハイブリッドシステム")}</h4>
+              <p>{existingProposed.proposedSystem}</p>
+            </div>
+          </div>
+
+          <p className="print-note" style={{ marginTop: "0.65rem", marginBottom: "0.75rem" }}>
+            {existingProposed.energyContribution}
+          </p>
+
+          <div className="print-block">
+            <h4>{tr(lang, "Main System Components", "Spesifikasi Komponen Utama Sistem", "主要構成機器仕様")}</h4>
+            <table className="print-table">
+              <thead>
                 <tr>
-                  <td>Biomass Generator</td>
-                  <td>{tr(lang, "Active", "Aktif", "有効")}</td>
-                  <td>
-                    {formatNumber(project.components.biomass.rated_capacity_kw, lang, 0)} kW ({project.components.biomass.fuel_preset})
-                  </td>
+                  <th>No</th>
+                  <th>{tr(lang, "Component", "Komponen", "設備")}</th>
+                  <th>{tr(lang, "Preliminary Specification", "Spesifikasi Awal", "初期仕様")}</th>
                 </tr>
-              )}
-              {active.dieselSimActive && project.components.diesel && (
+              </thead>
+              <tbody>
+                {componentSpecs.map((row) => (
+                  <tr key={row.no}>
+                    <td>{row.no}</td>
+                    <td><strong>{row.component}</strong></td>
+                    <td>{row.specification}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="print-block">
+            <h4>{tr(lang, "Engineering Performance Summary", "Ringkasan Parameter Kinerja Teknik", "技術性能サマリー")}</h4>
+            <table className="print-table">
+              <thead>
                 <tr>
-                  <td>Diesel Generator</td>
-                  <td>{tr(lang, "Active", "Aktif", "有効")}</td>
-                  <td>{formatNumber(project.components.diesel.rated_capacity_kw, lang, 0)} kW</td>
+                  <th>{tr(lang, "Engineering Metric", "Parameter Teknik", "技術項目")}</th>
+                  <th>{tr(lang, "Simulated Value", "Hasil Simulasi", "試算値")}</th>
                 </tr>
-              )}
-              <tr>
-                <td>{tr(lang, "Utility Grid", "Jaringan PLN (Grid)", "系統電源")}</td>
-                <td>{active.grid ? tr(lang, "Connected", "Terhubung", "連系") : tr(lang, "Off-Grid", "Off-Grid", "独立系統")}</td>
-                <td>
-                  {active.grid
-                    ? `${tr(lang, "Import", "Impor", "買電")} ${active.gridImport ? tr(lang, "Allowed", "Diizinkan", "許可") : tr(lang, "Off", "Mati", "不可")} / ${tr(lang, "Export", "Ekspor", "売電")} ${active.gridExport ? tr(lang, "Allowed", "Diizinkan", "許可") : tr(lang, "Zero-Export", "Zero-Export", "逆潮流なし")}`
-                    : "-"}
-                </td>
-              </tr>
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {engDetails.map((row) => (
+                  <tr key={row.label}>
+                    <td>{row.label}</td>
+                    <td><strong>{row.value}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
 
           <div className="print-block">
             <h4>{tr(lang, "System Energy Flow Schematic (Year 1)", "Skema Aliran Energi Sistem (Tahun 1)", "システムエネルギー潮流図（1年目）")}</h4>
@@ -247,6 +317,15 @@ export default function ClientDesktopStudyReport({
               "3. エネルギー実績・運用状況",
             )}
           </h3>
+          <p className="print-note" style={{ marginBottom: "0.75rem" }}>
+            {tr(
+              lang,
+              "This chapter presents monthly energy generation balances, full-year energy flow distribution, and hourly dispatch coordination across solar, storage, thermal backup, and grid supply.",
+              "Bab ini merangkum neraca produksi dan konsumsi energi sepanjang 12 bulan, distribusi aliran energi tahunan, serta koordinasi operasi harian antar pembangkit, baterai, dan jaringan PLN.",
+              "本章では、12ヶ月間のエネルギー収支、年間エネルギーフロー、および各電源・蓄電池の時間別運用状況を示します。",
+            )}
+          </p>
+
           {monthlyBarOpt && (
             <PrintChartImage
               option={monthlyBarOpt}
@@ -306,7 +385,7 @@ export default function ClientDesktopStudyReport({
               option={socOpt}
               height={210}
               title={tr(lang, "Sample 7-Day Battery State of Charge (SOC)", "Sampel Kurva Status Baterai (SOC) 7 Hari", "代表7日間 蓄電池SOC推移")}
-              caption={tr(lang, "Battery charge and discharge cycle (%) ", "Siklus pengisian dan pengosongan baterai (%)", "充放電サイクル (%)")}
+              caption={tr(lang, "Battery charge and discharge cycle (%)", "Siklus pengisian dan pengosongan baterai (%)", "充放電サイクル (%)")}
             />
           )}
           {genOpsOpt && (
@@ -328,6 +407,15 @@ export default function ClientDesktopStudyReport({
               `4. 長期見通し（${result.lifetime_summary.project_lifetime_years}年）および環境効果`,
             )}
           </h3>
+          <p className="print-note" style={{ marginBottom: "0.75rem" }}>
+            {tr(
+              lang,
+              "Multi-year performance modeling accounts for module degradation, battery capacity fade and planned replacements, as well as cumulative greenhouse gas reductions.",
+              "Pemodelan multi-tahun memperhitungkan degradasi alami modul, penurunan kapasitas efektif baterai, jadwal penggantian/overhaul utama, serta kontribusi penurunan emisi gas rumah kaca.",
+              "長期シミュレーションには太陽光パネルの経年劣化、蓄電池の容量低下と更新計画、および累積CO2削減効果を反映しています。",
+            )}
+          </p>
+
           <div className="print-kpi-grid">
             <div className="print-kpi">
               <span>{tr(lang, "Lifetime Clean Supply", "Total Energi Terpenuhi", "累積供給電力量")}</span>
@@ -369,9 +457,9 @@ export default function ClientDesktopStudyReport({
           <h3>
             {tr(
               lang,
-              "5. Indicative Client Benefits & Next Steps",
-              "5. Gambaran Manfaat Ekonomi Klien & Langkah Lanjutan",
-              "5. 顧客メリット概算と次のステップ",
+              "5. Commercial Overview, Client Value & Implementation Roadmap",
+              "5. Gambaran Komersial, Nilai Tambah Klien & Tahapan Implementasi",
+              "5. 商業概要・顧客メリット・導入ロードマップ",
             )}
           </h3>
           {tb ? (
@@ -432,13 +520,39 @@ export default function ClientDesktopStudyReport({
           )}
 
           <div className="print-block">
-            <h4>{tr(lang, "Recommended Next Steps Toward Full Feasibility Study", "Langkah Lanjutan Menuju Feasibility Study Penuh", "詳細FSに向けた推奨ステップ")}</h4>
-            <ol className="print-steps-list">
-              <li>{tr(lang, "Site walkdown, roof/land structural assessment, and shading verification.", "Survei lapangan untuk verifikasi struktur atap/lahan, jalur kabel, dan potensi bayangan.", "現地踏査による設置場所の構造・日影確認。")}</li>
-              <li>{tr(lang, "15-minute or 1-hour interval load logging for at least 14 to 30 days.", "Pengukuran profil beban aktual (power logger) minimal 14 sampai 30 hari.", "実負荷計測データの取得と負荷パターンの精査。")}</li>
-              <li>{tr(lang, "Utility interconnection and Zero-Export protection scheme review.", "Kajian interkoneksi dengan PLN termasuk skema proteksi dan Zero-Export.", "系統連系協議および逆潮流防止保護方式の確認。")}</li>
-              <li>{tr(lang, "Final commercial proposal (EPC / PPA / Leasing) based on verified site engineering.", "Penyusunan penawaran komersial final berdasarkan hasil engineering lapangan.", "詳細設計に基づく最終商業提案の策定。")}</li>
-            </ol>
+            <h4>{tr(lang, "Strategic Value Proposition for Client", "Nilai Tambah Strategis bagi Klien", "顧客への戦略的価値")}</h4>
+            <ul className="print-steps-list">
+              <li>{tr(lang, "Predictable long-term power cost reduction and lower peak-hour tariff exposure.", "Efisiensi biaya listrik jangka panjang dan penurunan beban impor pada jam puncak (WBP).", "長期的な電力コスト低減とピーク時間帯料金の抑制。")}</li>
+              <li>{tr(lang, "Measurable Scope 2 emissions reduction supporting ESG compliance and green supply-chain targets.", "Penurunan emisi Scope 2 yang terukur untuk mendukung target ESG dan daya saing rantai pasok hijau.", "ESG対応・サプライチェーン脱炭素に資するScope 2排出削減。")}</li>
+              <li>{tr(lang, "Seamless integration with existing grid infrastructure without disrupting ongoing facility operations.", "Integrasi bertahap bersama jaringan listrik eksisting tanpa mengganggu kontinuitas operasional.", "既存受電設備を活かした段階的導入と安定操業の維持。")}</li>
+            </ul>
+          </div>
+
+          <div className="print-block">
+            <h4>{tr(lang, "Implementation & Cooperation Roadmap", "Alur Tahapan Menuju Implementasi", "導入・協議ロードマップ")}</h4>
+            <div className="print-roadmap-flow">
+              {roadmapSteps.map((step) => (
+                <div key={step} className="print-roadmap-step">{step}</div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {sections.conclusion && conclusionParagraphs.length > 0 && (
+        <section className="print-chapter">
+          <h3>
+            {tr(
+              lang,
+              "6. Conclusion & Next Milestone",
+              "6. Kesimpulan & Langkah Lanjutan",
+              "6. 結論および今後の進め方",
+            )}
+          </h3>
+          <div className="print-conclusion-box">
+            {conclusionParagraphs.map((p, idx) => (
+              <p key={idx}>{p}</p>
+            ))}
           </div>
         </section>
       )}

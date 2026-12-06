@@ -5,6 +5,7 @@ import ClientDesktopStudyReport from "@/components/hybrid/report/ClientDesktopSt
 import InternalDesktopStudyReport from "@/components/hybrid/report/InternalDesktopStudyReport";
 import { buildSampleProject } from "./hybrid-storage";
 import type { HybridSimulateResponse } from "./hybrid-types";
+import { getDefaultProposalMeta } from "./report-narrative";
 
 function makeSampleResult(): HybridSimulateResponse {
   const n = 8760;
@@ -236,18 +237,22 @@ function makeSampleResult(): HybridSimulateResponse {
 describe("report editions", () => {
   const project = buildSampleProject();
   const result = makeSampleResult();
+  const meta = getDefaultProposalMeta(project, "id");
 
-  it("Client edition never exposes IRR, NPV, WACC, DSCR, LLCR, NPC, Payback, or [REAL DATA]", () => {
+  it("Client edition renders comprehensive narrative sections and never exposes IRR, NPV, WACC, DSCR, LLCR, NPC, Payback, or [REAL DATA]", () => {
     const html = renderToStaticMarkup(
       createElement(ClientDesktopStudyReport, {
         project,
         result,
+        meta,
         sections: {
+          abbreviations: true,
           executive: true,
           locationAndSystem: true,
           energyAndOperations: true,
           lifetimeAndEsg: true,
           clientEconomics: true,
+          conclusion: true,
         },
         includeClientCapex: false,
         lightSchematicSvg: "<svg></svg>",
@@ -256,11 +261,10 @@ describe("report editions", () => {
       }),
     );
 
-    expect(html).not.toMatch(/\bIRR\b/i);
-    expect(html).not.toMatch(/\bNPV\b/i);
-    expect(html).not.toMatch(/\bWACC\b/i);
-    expect(html).not.toMatch(/\bDSCR\b/i);
-    expect(html).not.toMatch(/\bLLCR\b/i);
+    expect(html).toContain("Daftar Singkatan");
+    expect(html).toContain("Sistem Eksisting (Baseline)");
+    expect(html).toContain("Kesimpulan &amp; Langkah Lanjutan");
+    expect(html).not.toMatch(/\b(IRR|NPV|WACC|DSCR|LLCR|IDC)\b/i);
     expect(html).not.toMatch(/Total NPC/i);
     expect(html).not.toMatch(/Payback/i);
     expect(html).not.toContain("[REAL DATA]");
@@ -272,12 +276,15 @@ describe("report editions", () => {
       createElement(ClientDesktopStudyReport, {
         project,
         result,
+        meta,
         sections: {
+          abbreviations: false,
           executive: true,
           locationAndSystem: false,
           energyAndOperations: false,
           lifetimeAndEsg: false,
           clientEconomics: true,
+          conclusion: false,
         },
         includeClientCapex: true,
         lightSchematicSvg: "",
@@ -290,19 +297,22 @@ describe("report editions", () => {
     expect(html).toContain("Rp");
   });
 
-  it("Internal edition includes full investment KPIs, cashflow, warnings, and zero [REAL DATA]", () => {
+  it("Internal edition includes 4-block narrative, Commercial Overview, conclusion, cashflow, warnings, and zero [REAL DATA]", () => {
     const html = renderToStaticMarkup(
       createElement(InternalDesktopStudyReport, {
         project,
         result,
+        meta,
         sweepResult: null,
         sensitivityResult: null,
         sections: {
+          abbreviations: true,
           executive: true,
           systemAndElectrical: true,
           energyAndAudit: true,
           financeAndCashflow: true,
           sensitivityAndSweep: true,
+          conclusion: true,
           appendix: true,
         },
         lightSchematicSvg: "<svg></svg>",
@@ -311,9 +321,12 @@ describe("report editions", () => {
       }),
     );
 
+    expect(html).toContain("Daftar Singkatan");
     expect(html).toContain("IRR Proyek");
     expect(html).toContain("NPV");
     expect(html).toContain("LCOE");
+    expect(html).toContain("Ringkasan Struktur Komersial &amp; Finansial");
+    expect(html).toContain("Kesimpulan &amp; Rekomendasi Manajemen");
     expect(html).toContain("Pengujian peringatan risiko.");
     expect(html).not.toContain("[REAL DATA]");
   });

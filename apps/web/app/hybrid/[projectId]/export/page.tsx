@@ -8,6 +8,13 @@ import PrintReportPreview, {
   type InternalReportSections,
 } from "@/components/hybrid/PrintReportPreview";
 import type { ReportEdition } from "@/lib/report-charts";
+import {
+  getDefaultProposalMeta,
+  loadProposalMeta,
+  saveProposalMeta,
+  type ReportProposalMeta,
+  type ReportScheme,
+} from "@/lib/report-narrative";
 import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import { slowEngineNoteFor, downloadFile } from "@/lib/format";
@@ -36,19 +43,31 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
   const [sensitivityResult, setSensitivityResult] = useState<HybridSensitivityResponse | null>(null);
   const [edition, setEdition] = useState<ReportEdition>("client");
   const [includeClientCapex, setIncludeClientCapex] = useState<boolean>(false);
+  const [proposalMeta, setProposalMeta] = useState<ReportProposalMeta>({
+    preparedBy: "",
+    preparedFor: "",
+    documentNumber: "",
+    projectScheme: "ppa",
+    keyConditions: "",
+  });
+  const [metaLoaded, setMetaLoaded] = useState(false);
   const [clientSections, setClientSections] = useState<ClientReportSections>({
+    abbreviations: true,
     executive: true,
     locationAndSystem: true,
     energyAndOperations: true,
     lifetimeAndEsg: true,
     clientEconomics: true,
+    conclusion: true,
   });
   const [internalSections, setInternalSections] = useState<InternalReportSections>({
+    abbreviations: true,
     executive: true,
     systemAndElectrical: true,
     energyAndAudit: true,
     financeAndCashflow: true,
     sensitivityAndSweep: true,
+    conclusion: true,
     appendix: true,
   });
   const [includeSweepInExcel, setIncludeSweepInExcel] = useState(true);
@@ -62,6 +81,21 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
     setSweepResult(getSweepResult(projectId));
     setSensitivityResult(getSensitivityResult(projectId));
   }, [projectId]);
+
+  useEffect(() => {
+    if (!project) return;
+    const defaults = getDefaultProposalMeta(project, lang);
+    setProposalMeta(loadProposalMeta(projectId, defaults));
+    setMetaLoaded(true);
+  }, [project, projectId, lang]);
+
+  function updateProposalMeta(patch: Partial<ReportProposalMeta>) {
+    setProposalMeta((prev) => {
+      const next = { ...prev, ...patch };
+      saveProposalMeta(projectId, next);
+      return next;
+    });
+  }
 
   useEffect(() => {
     if (!excelLoading) {
@@ -310,6 +344,14 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
                   <label className="check-row">
                     <input
                       type="checkbox"
+                      checked={clientSections.abbreviations}
+                      onChange={(e) => setClientSections((s) => ({ ...s, abbreviations: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "Abbreviations & Glossary", "Daftar Singkatan & Istilah", "略語・用語集")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
                       checked={clientSections.executive}
                       onChange={(e) => setClientSections((s) => ({ ...s, executive: e.target.checked }))}
                     />
@@ -345,11 +387,27 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
                       checked={clientSections.clientEconomics}
                       onChange={(e) => setClientSections((s) => ({ ...s, clientEconomics: e.target.checked }))}
                     />
-                    <span>{tr(lang, "5. Indicative Client Benefits & Next Steps", "5. Manfaat Ekonomi Klien & Langkah Lanjutan", "5. 顧客メリット・次のステップ")}</span>
+                    <span>{tr(lang, "5. Commercial Benefits & Roadmap", "5. Manfaat Ekonomi Klien & Roadmap", "5. 顧客メリット・ロードマップ")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={clientSections.conclusion}
+                      onChange={(e) => setClientSections((s) => ({ ...s, conclusion: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "6. Conclusion & Next Milestone", "6. Kesimpulan & Langkah Lanjutan", "6. 結論と次のステップ")}</span>
                   </label>
                 </div>
               ) : (
                 <div className="fld" style={{ borderTop: "1px solid var(--border)", paddingTop: "0.625rem" }}>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={internalSections.abbreviations}
+                      onChange={(e) => setInternalSections((s) => ({ ...s, abbreviations: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "Abbreviations & Glossary", "Daftar Singkatan & Istilah", "略語・用語集")}</span>
+                  </label>
                   <label className="check-row">
                     <input
                       type="checkbox"
@@ -380,7 +438,7 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
                       checked={internalSections.financeAndCashflow}
                       onChange={(e) => setInternalSections((s) => ({ ...s, financeAndCashflow: e.target.checked }))}
                     />
-                    <span>{tr(lang, "4. Financial Analysis, PLN Tariff & Cash Flow", "4. Analisis Finansial, Tarif PLN & Arus Kas", "4. 財務分析・キャッシュフロー")}</span>
+                    <span>{tr(lang, "4. Commercial Overview & Cash Flow", "4. Gambaran Komersial, Tarif PLN & Arus Kas", "4. 財務分析・キャッシュフロー")}</span>
                   </label>
                   <label className="check-row">
                     <input
@@ -393,13 +451,78 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
                   <label className="check-row">
                     <input
                       type="checkbox"
+                      checked={internalSections.conclusion}
+                      onChange={(e) => setInternalSections((s) => ({ ...s, conclusion: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "6. Management Conclusion", "6. Kesimpulan & Rekomendasi Manajemen", "6. 結論と提言")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
                       checked={internalSections.appendix}
                       onChange={(e) => setInternalSections((s) => ({ ...s, appendix: e.target.checked }))}
                     />
-                    <span>{tr(lang, "6. Design Parameters & Audit Appendix", "6. Lampiran Parameter Desain & Jejak Audit", "6. 設計前提条件付録")}</span>
+                    <span>{tr(lang, "7. Design Parameters & Audit Appendix", "7. Lampiran Parameter Desain & Jejak Audit", "7. 設計前提条件付録")}</span>
                   </label>
                 </div>
               )}
+
+              <details style={{ marginTop: "0.75rem", borderTop: "1px solid var(--border)", paddingTop: "0.625rem" }}>
+                <summary style={{ cursor: "pointer", fontSize: "0.875rem", fontWeight: 600 }}>
+                  {tr(lang, "Proposal Metadata (Optional)", "Metadata Proposal (Opsional)", "提案書メタデータ（任意）")}
+                </summary>
+                <div style={{ display: "grid", gap: "0.5rem", marginTop: "0.625rem" }}>
+                  <label style={{ fontSize: "0.8rem" }}>
+                    {tr(lang, "Prepared By", "Disiapkan Oleh", "作成元")}
+                    <input
+                      type="text"
+                      value={proposalMeta.preparedBy}
+                      onChange={(e) => updateProposalMeta({ preparedBy: e.target.value })}
+                      style={{ width: "100%", marginTop: "0.2rem" }}
+                    />
+                  </label>
+                  <label style={{ fontSize: "0.8rem" }}>
+                    {tr(lang, "Prepared For (Client / Facility)", "Disiapkan Untuk (Klien / Fasilitas)", "提出先（顧客名）")}
+                    <input
+                      type="text"
+                      value={proposalMeta.preparedFor}
+                      onChange={(e) => updateProposalMeta({ preparedFor: e.target.value })}
+                      style={{ width: "100%", marginTop: "0.2rem" }}
+                    />
+                  </label>
+                  <label style={{ fontSize: "0.8rem" }}>
+                    {tr(lang, "Project Scheme", "Skema Proyek", "事業スキーム")}
+                    <select
+                      value={proposalMeta.projectScheme}
+                      onChange={(e) => updateProposalMeta({ projectScheme: e.target.value as ReportScheme })}
+                      style={{ width: "100%", marginTop: "0.2rem" }}
+                    >
+                      <option value="ppa">Corporate PPA / Captive Power</option>
+                      <option value="epc">EPC Turnkey (Kepemilikan Klien)</option>
+                      <option value="spc">Dedicated SPC (Special Purpose Company)</option>
+                      <option value="leasing">Equipment Leasing / Operating Lease</option>
+                    </select>
+                  </label>
+                  <label style={{ fontSize: "0.8rem" }}>
+                    {tr(lang, "Document Number", "Nomor Dokumen", "文書番号")}
+                    <input
+                      type="text"
+                      value={proposalMeta.documentNumber}
+                      onChange={(e) => updateProposalMeta({ documentNumber: e.target.value })}
+                      style={{ width: "100%", marginTop: "0.2rem" }}
+                    />
+                  </label>
+                  <label style={{ fontSize: "0.8rem" }}>
+                    {tr(lang, "Key Prerequisites / Notes", "Prasyarat Utama / Catatan Singkat", "主な前提条件")}
+                    <textarea
+                      rows={2}
+                      value={proposalMeta.keyConditions}
+                      onChange={(e) => updateProposalMeta({ keyConditions: e.target.value })}
+                      style={{ width: "100%", marginTop: "0.2rem" }}
+                    />
+                  </label>
+                </div>
+              </details>
 
               <div className="row">
                 <button type="button" className="btn primary" onClick={() => window.print()}>
@@ -546,6 +669,7 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
               sweepResult={sweepResult}
               sensitivityResult={sensitivityResult}
               edition={edition}
+              meta={metaLoaded ? proposalMeta : getDefaultProposalMeta(project, lang)}
               includeClientCapex={includeClientCapex}
               clientSections={clientSections}
               internalSections={internalSections}

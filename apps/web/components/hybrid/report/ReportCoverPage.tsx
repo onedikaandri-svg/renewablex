@@ -5,17 +5,20 @@ import { getActiveComponents } from "@/lib/active-components";
 import { formatNumber } from "@/lib/format";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 import type { ReportEdition } from "@/lib/report-charts";
+import { getSchemeLabel, sanitizeReportText, type ReportProposalMeta } from "@/lib/report-narrative";
 import { tr, type LangCode } from "@/lib/preferences";
 
 export default function ReportCoverPage({
   project,
   result,
   edition,
+  meta,
   lang,
 }: {
   project: HybridProjectConfig;
   result: HybridSimulateResponse;
   edition: ReportEdition;
+  meta: ReportProposalMeta;
   lang: LangCode;
 }) {
   const active = getActiveComponents(project);
@@ -52,9 +55,9 @@ export default function ReportCoverPage({
             "ハイブリッド再生可能エネルギー導入 初期実現可能性調査レポート",
           )}
         </p>
-        <h1 className="print-cover-title">{project.project.project_name}</h1>
+        <h1 className="print-cover-title">{sanitizeReportText(project.project.project_name)}</h1>
         <p className="print-cover-subtitle">
-          {tr(lang, "Location", "Lokasi", "地点")}: {project.project.latitude}, {project.project.longitude} ({project.project.timezone})
+          {tr(lang, "Location", "Lokasi", "地点")}: {project.project.latitude}, {project.project.longitude} ({project.project.timezone}) | {tr(lang, "Doc No", "No. Dokumen", "文書番号")}: {meta.documentNumber}
         </p>
         {edition === "internal" && fin ? (
           <div style={{ marginTop: "0.75rem" }}>
@@ -64,6 +67,18 @@ export default function ReportCoverPage({
       </div>
 
       <div className="print-cover-meta-grid">
+        <div className="print-cover-meta-card">
+          <span>{tr(lang, "Prepared For", "Disiapkan Untuk", "提出先")}</span>
+          <strong>{meta.preparedFor}</strong>
+        </div>
+        <div className="print-cover-meta-card">
+          <span>{tr(lang, "Prepared By", "Disiapkan Oleh", "作成元")}</span>
+          <strong>{meta.preparedBy}</strong>
+        </div>
+        <div className="print-cover-meta-card">
+          <span>{tr(lang, "Proposed Scheme", "Skema Proyek", "事業スキーム")}</span>
+          <strong>{getSchemeLabel(meta.projectScheme, lang)}</strong>
+        </div>
         <div className="print-cover-meta-card">
           <span>{tr(lang, "Study Date", "Tanggal Studi", "作成日")}</span>
           <strong>{dateLabel}</strong>

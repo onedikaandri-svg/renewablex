@@ -18,6 +18,7 @@ import type {
   HybridSweepResult,
 } from "@/lib/hybrid-types";
 import type { ReportEdition } from "@/lib/report-charts";
+import type { ReportProposalMeta } from "@/lib/report-narrative";
 import { tr, usePreferences } from "@/lib/preferences";
 
 export type { ClientReportSections, InternalReportSections };
@@ -28,6 +29,7 @@ export default function PrintReportPreview({
   sweepResult,
   sensitivityResult,
   edition,
+  meta,
   includeClientCapex,
   clientSections,
   internalSections,
@@ -37,6 +39,7 @@ export default function PrintReportPreview({
   sweepResult: HybridSweepResult | null;
   sensitivityResult: HybridSensitivityResponse | null;
   edition: ReportEdition;
+  meta: ReportProposalMeta;
   includeClientCapex: boolean;
   clientSections: ClientReportSections;
   internalSections: InternalReportSections;
@@ -106,12 +109,13 @@ export default function PrintReportPreview({
         </div>
       ) : null}
 
-      <ReportCoverPage project={project} result={result} edition={edition} lang={lang} />
+      <ReportCoverPage project={project} result={result} edition={edition} meta={meta} lang={lang} />
 
       {edition === "client" ? (
         <ClientDesktopStudyReport
           project={project}
           result={result}
+          meta={meta}
           sections={clientSections}
           includeClientCapex={includeClientCapex}
           lightSchematicSvg={lightSchematicSvg}
@@ -122,6 +126,7 @@ export default function PrintReportPreview({
         <InternalDesktopStudyReport
           project={project}
           result={result}
+          meta={meta}
           sweepResult={sweepResult}
           sensitivityResult={sensitivityResult}
           sections={internalSections}

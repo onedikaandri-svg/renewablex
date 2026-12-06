@@ -2063,6 +2063,81 @@ table.sens-main {
   color: #0B1F3A;
 }
 
+.print-narrative-block {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border-left: 3px solid #533AFD;
+  background: #F8FAFC;
+  border-radius: 0 4px 4px 0;
+  break-inside: avoid;
+}
+
+.print-narrative-block h4,
+.print-narrative-card h4 {
+  margin: 0 0 0.3rem;
+  font-size: 0.875rem;
+  color: #061B31;
+}
+
+.print-narrative-block p,
+.print-narrative-card p {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: #1E293B;
+}
+
+.print-two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+
+.print-narrative-card {
+  padding: 0.75rem;
+  border: 1px solid #E5EDF5;
+  border-radius: 4px;
+  background: #F8FAFC;
+  break-inside: avoid;
+}
+
+.print-roadmap-flow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr));
+  gap: 0.5rem;
+  margin-top: 0.4rem;
+}
+
+.print-roadmap-step {
+  padding: 0.55rem 0.65rem;
+  border: 1px solid #C7D2FE;
+  border-radius: 4px;
+  background: #EEF2FF;
+  color: #1E1B4B;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.print-conclusion-box {
+  padding: 0.85rem 1rem;
+  border: 1px solid #E5EDF5;
+  border-left: 4px solid #15803D;
+  border-radius: 4px;
+  background: #F8FAFC;
+  display: grid;
+  gap: 0.55rem;
+  break-inside: avoid;
+}
+
+.print-conclusion-box p {
+  margin: 0;
+  font-size: 0.83rem;
+  line-height: 1.6;
+  color: #0B1F3A;
+}
+
 .print-footer-disclaimer {
   margin-top: 1.5rem;
   padding-top: 0.75rem;
