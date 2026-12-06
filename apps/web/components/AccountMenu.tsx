@@ -14,6 +14,13 @@ import { useToast } from "@/components/Toast";
 import { useAuth } from "@/lib/auth-context";
 import { getAccountInitial } from "@/lib/auth-helpers";
 import { tr, usePreferences } from "@/lib/preferences";
+import { getSupabaseClient } from "@/lib/supabase-client";
+import type { SupabaseLikeClient } from "@/lib/supabase-hybrid-sync";
+import {
+  listUserNotifications,
+  markAllNotificationsRead,
+  type UserNotificationRow,
+} from "@/lib/supabase-sharing-profile";
 
 export default function AccountMenu() {
   const pathname = usePathname() || "/";
@@ -33,7 +40,44 @@ export default function AccountMenu() {
   } = useAuth();
 
   const [open, setOpen] = useState(false);
+  const [notifications, setNotifications] = useState<UserNotificationRow[]>([]);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!configured || !authReady || !user) {
+      setNotifications([]);
+      return;
+    }
+    const rawClient = getSupabaseClient();
+    if (!rawClient) return;
+    const client = rawClient as unknown as SupabaseLikeClient;
+    let active = true;
+    void (async () => {
+      try {
+        const rows = await listUserNotifications(client, 10);
+        if (active) setNotifications(rows);
+      } catch {
+        // Abaikan bila tabel notifikasi belum dimigrasi.
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authReady, configured, user, open]);
+
+  const unreadCount = notifications.filter((n) => !n.read_at).length;
+
+  async function handleMarkAllRead() {
+    const rawClient = getSupabaseClient();
+    if (!rawClient) return;
+    const client = rawClient as unknown as SupabaseLikeClient;
+    try {
+      await markAllNotificationsRead(client);
+      setNotifications((prev) => prev.map((n) => ({ ...n, read_at: n.read_at ?? new Date().toISOString() })));
+    } catch {
+      // Abaikan.
+    }
+  }
 
   useEffect(() => {
     setOpen(false);
@@ -108,6 +152,11 @@ export default function AccountMenu() {
           {getAccountInitial(user.email)}
         </span>
         <span className="account-email">{emailLabel}</span>
+        {unreadCount > 0 && (
+          <span className="chip chip-marginal tabular-nums" style={{ padding: "0 0.35rem", fontSize: "0.75rem" }}>
+            {unreadCount}
+          </span>
+        )}
         <IconChevronDown size={14} />
       </button>
 
@@ -178,6 +227,43 @@ export default function AccountMenu() {
             <IconLogOut size={15} />
             <span>{tr(lang, "Sign Out", "Keluar", "ログアウト")}</span>
           </button>
+
+          {notifications.length > 0 && (
+            <div style={{ borderTop: "1px solid var(--border)", marginTop: "0.35rem", paddingTop: "0.5rem" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "0 0.5rem 0.35rem" }}>
+                <strong style={{ fontSize: "0.75rem" }}>
+                  {tr(lang, "Notifications", "Notifikasi", "通知")}
+                </strong>
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    className="btn btn-sm ghost"
+                    style={{ fontSize: "0.75rem", padding: "0.15rem 0.4rem" }}
+                    onClick={() => void handleMarkAllRead()}
+                  >
+                    {tr(lang, "Mark all read", "Tandai dibaca", "既読にする")}
+                  </button>
+                )}
+              </div>
+              <ul style={{ listStyle: "none", padding: "0 0.5rem", margin: 0, display: "grid", gap: "0.35rem", maxHeight: "12rem", overflowY: "auto" }}>
+                {notifications.slice(0, 5).map((n) => (
+                  <li
+                    key={n.id}
+                    style={{
+                      fontSize: "0.75rem",
+                      padding: "0.35rem 0.45rem",
+                      borderRadius: "4px",
+                      background: n.read_at ? "transparent" : "var(--surface-subtle)",
+                      border: "1px solid var(--border)",
+                    }}
+                  >
+                    <div style={{ fontWeight: n.read_at ? 400 : 600 }}>{n.title}</div>
+                    {n.body && <div className="note" style={{ margin: "0.1rem 0 0", fontSize: "0.7rem" }}>{n.body}</div>}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       )}
     </div>
