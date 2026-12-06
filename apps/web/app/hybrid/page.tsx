@@ -46,6 +46,11 @@ import {
 } from "@/lib/project-organization";
 import { getSupabaseClient } from "@/lib/supabase-client";
 import {
+  getProjectCollabMeta,
+  isProjectLockedStatus,
+  type ProjectCollaborationMeta,
+} from "@/lib/supabase-collaboration";
+import {
   getProjectOrganizationId,
   getProjectRole,
   setLocalProjectOrganizationId,
@@ -59,6 +64,7 @@ import {
 } from "@/lib/supabase-organizations";
 
 type ProjectFilterTab = "all" | "mine" | "shared";
+type OrgReviewFilterTab = "all" | "in_review" | "approved";
 
 export default function HybridProjectsPage() {
   const router = useRouter();
@@ -70,7 +76,9 @@ export default function HybridProjectsPage() {
   const [projects, setProjects] = useState<HybridProjectConfig[]>([]);
   const [resultsMap, setResultsMap] = useState<Record<string, HybridSimulateResponse | null>>({});
   const [rolesMap, setRolesMap] = useState<Record<string, ProjectRole>>({});
+  const [collabMap, setCollabMap] = useState<Record<string, ProjectCollaborationMeta>>({});
   const [filterTab, setFilterTab] = useState<ProjectFilterTab>("all");
+  const [orgReviewTab, setOrgReviewTab] = useState<OrgReviewFilterTab>("all");
   const [orgFilter, setOrgFilter] = useState<ProjectFilterState>(DEFAULT_PROJECT_FILTER_STATE);
   const [orgSettingsOpen, setOrgSettingsOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -88,12 +96,15 @@ export default function HybridProjectsPage() {
     setProjects(items);
     const map: Record<string, HybridSimulateResponse | null> = {};
     const rMap: Record<string, ProjectRole> = {};
+    const cMap: Record<string, ProjectCollaborationMeta> = {};
     for (const p of items) {
       map[p.id] = getSimulationResult(p.id);
       rMap[p.id] = getProjectRole(p.id);
+      cMap[p.id] = getProjectCollabMeta(p.id);
     }
     setResultsMap(map);
     setRolesMap(rMap);
+    setCollabMap(cMap);
     setReady(true);
   }, []);
 
@@ -272,6 +283,8 @@ export default function HybridProjectsPage() {
 
   const myCount = workspaceProjects.filter((p) => (rolesMap[p.id] ?? "owner") === "owner").length;
   const sharedCount = workspaceProjects.length - myCount;
+  const inReviewCount = workspaceProjects.filter((p) => collabMap[p.id]?.status === "in_review").length;
+  const approvedCount = workspaceProjects.filter((p) => collabMap[p.id]?.status === "approved").length;
 
   const folders = useMemo(() => extractProjectFolders(workspaceProjects), [workspaceProjects]);
   const tags = useMemo(() => extractProjectTags(workspaceProjects), [workspaceProjects]);
@@ -280,13 +293,18 @@ export default function HybridProjectsPage() {
   const tabFilteredProjects = useMemo(
     () =>
       workspaceProjects.filter((p) => {
-        if (!isPersonalWorkspace) return true;
+        if (!isPersonalWorkspace) {
+          const st = collabMap[p.id]?.status ?? "draft";
+          if (orgReviewTab === "in_review") return st === "in_review";
+          if (orgReviewTab === "approved") return st === "approved";
+          return true;
+        }
         const r = rolesMap[p.id] ?? "owner";
         if (filterTab === "mine") return r === "owner";
         if (filterTab === "shared") return r !== "owner";
         return true;
       }),
-    [filterTab, isPersonalWorkspace, rolesMap, workspaceProjects],
+    [collabMap, filterTab, isPersonalWorkspace, orgReviewTab, rolesMap, workspaceProjects],
   );
 
   const filteredProjects = useMemo(
@@ -456,7 +474,7 @@ export default function HybridProjectsPage() {
         </div>
       ) : (
         <>
-          {isPersonalWorkspace && (
+          {isPersonalWorkspace ? (
             <div
               role="tablist"
               aria-label={tr(lang, "Filter projects", "Filter daftar proyek", "プロジェクトの絞り込み")}
@@ -492,6 +510,44 @@ export default function HybridProjectsPage() {
                 onClick={() => setFilterTab("shared")}
               >
                 {tr(lang, `Shared with Me (${sharedCount})`, `Dibagikan ke Saya (${sharedCount})`, `共有されたプロジェクト (${sharedCount})`)}
+              </button>
+            </div>
+          ) : (
+            <div
+              role="tablist"
+              aria-label={tr(lang, "Review queue filter", "Filter antrean review", "承認キュー絞り込み")}
+              className="seg"
+              style={{ marginBottom: "1rem", flexWrap: "wrap" }}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={orgReviewTab === "all"}
+                className={orgReviewTab === "all" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+                style={{ minHeight: "44px" }}
+                onClick={() => setOrgReviewTab("all")}
+              >
+                {tr(lang, `All (${workspaceProjects.length})`, `Semua (${workspaceProjects.length})`, `すべて (${workspaceProjects.length})`)}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={orgReviewTab === "in_review"}
+                className={orgReviewTab === "in_review" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+                style={{ minHeight: "44px" }}
+                onClick={() => setOrgReviewTab("in_review")}
+              >
+                {tr(lang, `In Review (${inReviewCount})`, `Perlu Review (${inReviewCount})`, `レビュー待ち (${inReviewCount})`)}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={orgReviewTab === "approved"}
+                className={orgReviewTab === "approved" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+                style={{ minHeight: "44px" }}
+                onClick={() => setOrgReviewTab("approved")}
+              >
+                {tr(lang, `Approved (${approvedCount})`, `Disetujui (${approvedCount})`, `承認済み (${approvedCount})`)}
               </button>
             </div>
           )}
@@ -667,6 +723,8 @@ export default function HybridProjectsPage() {
                 const isStale = Boolean(res && isSimulationResultStale(p, res));
                 const isConfirmingDelete = confirmDeleteId === p.id;
                 const role = rolesMap[p.id] ?? "owner";
+                const collab = collabMap[p.id];
+                const isCardLocked = collab ? isProjectLockedStatus(collab.status) : false;
                 const isOwner = role === "owner";
                 const roleLabel =
                   role === "owner"
@@ -679,11 +737,23 @@ export default function HybridProjectsPage() {
                   <article key={p.id} className="project-card">
                     <div>
                       <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.5rem" }}>
-                        <div className="actions-inline" style={{ gap: "0.35rem" }}>
+                        <div className="actions-inline" style={{ gap: "0.35rem", flexWrap: "wrap" }}>
                           <span className="chip">{p.project.currency_code}</span>
                           <span className={role === "viewer" ? "chip chip-marginal" : "chip"}>
                             {roleLabel}
                           </span>
+                          {collab && collab.status !== "draft" && (
+                            <span className={collab.status === "approved" ? "chip chip-viable" : "chip chip-marginal"}>
+                              {collab.status === "approved"
+                                ? tr(lang, "Approved", "ACC", "承認済")
+                                : collab.status === "in_review"
+                                  ? tr(lang, "In Review", "Review", "レビュー中")
+                                  : tr(lang, "Revision", "Revisi", "修正依頼")}
+                            </span>
+                          )}
+                          {collab && (collab.revision > 1 || collab.status !== "draft") && (
+                            <span className="chip tabular-nums">Rev {collab.revision}</span>
+                          )}
                         </div>
                         <ViabilityChip status={res?.finance_summary?.viability_status ?? null} stale={isStale} />
                       </div>
@@ -723,7 +793,7 @@ export default function HybridProjectsPage() {
                     <div className="actions-inline">
                       <Link href={`/hybrid/${p.id}/location`} className="btn btn-sm primary">
                         <IconSliders size={14} />
-                        {role === "viewer"
+                        {role === "viewer" || isCardLocked
                           ? tr(lang, "View Project", "Lihat Proyek", "プロジェクトを見る")
                           : tr(lang, "Open Configuration", "Atur Proyek", "設定を開く")}
                       </Link>

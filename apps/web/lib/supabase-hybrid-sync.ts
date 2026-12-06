@@ -22,12 +22,57 @@ const CLOUD_SYNCED_KEY = "renewablex.hybrid.synced.v1";
 const PROJECT_ROLES_KEY = "renewablex.hybrid.project_roles.v1";
 const ORG_ROLES_KEY = "renewablex.hybrid.org_roles.v1";
 const PROJECT_ORG_MAP_KEY = "renewablex.hybrid.project_org_map.v1";
+const PROJECT_COLLAB_META_KEY = "renewablex.hybrid.project_collab_meta.v1";
 const ARTIFACTS_BUCKET = "hybrid-artifacts";
 const INLINE_ARTIFACT_MAX_BYTES = 900_000;
 
 export type MemberRole = "editor" | "viewer";
 export type ProjectRole = "owner" | MemberRole;
 export type OrgRoleValue = "owner" | "admin" | "engineer" | "viewer";
+export type ProjectReviewStatus = "draft" | "in_review" | "changes_requested" | "approved";
+
+export interface ProjectCollaborationMeta {
+  status: ProjectReviewStatus;
+  revision: number;
+  lastEditedByEmail: string | null;
+  submittedForReviewAt: string | null;
+  approvedAt: string | null;
+  approvedRunId: string | null;
+  reviewNote: string | null;
+  isOrgTemplate: boolean;
+}
+
+export const DEFAULT_COLLAB_META: ProjectCollaborationMeta = {
+  status: "draft",
+  revision: 1,
+  lastEditedByEmail: null,
+  submittedForReviewAt: null,
+  approvedAt: null,
+  approvedRunId: null,
+  reviewNote: null,
+  isOrgTemplate: false,
+};
+
+export type CloudSyncConflictCode = "REVISION_CONFLICT" | "PROJECT_LOCKED";
+
+export class CloudSyncConflictError extends Error {
+  code: CloudSyncConflictCode;
+  serverRevision?: number;
+  serverUpdatedBy?: string | null;
+
+  constructor(
+    code: CloudSyncConflictCode,
+    message: string,
+    serverRevision?: number,
+    serverUpdatedBy?: string | null,
+  ) {
+    super(message);
+    this.name = "CloudSyncConflictError";
+    this.code = code;
+    this.serverRevision = serverRevision;
+    this.serverUpdatedBy = serverUpdatedBy;
+  }
+}
 
 export interface ProjectMemberRow {
   id: string;
@@ -98,6 +143,14 @@ export interface CloudProjectRow {
   schema_version: string;
   config_json: HybridProjectConfig;
   proposal_meta_json: Partial<ReportProposalMeta> | null;
+  status?: ProjectReviewStatus | string | null;
+  revision?: number | null;
+  last_edited_by_email?: string | null;
+  submitted_for_review_at?: string | null;
+  approved_at?: string | null;
+  approved_run_id?: string | null;
+  review_note?: string | null;
+  is_org_template?: boolean | null;
   created_at: string;
   updated_at: string;
 }
@@ -239,6 +292,101 @@ export function clearProjectRoles(): void {
   const storage = getLocalStorageSafe();
   if (!storage) return;
   storage.removeItem(PROJECT_ROLES_KEY);
+}
+
+export function normalizeProjectReviewStatus(status: string | null | undefined): ProjectReviewStatus {
+  if (
+    status === "draft" ||
+    status === "in_review" ||
+    status === "changes_requested" ||
+    status === "approved"
+  ) {
+    return status;
+  }
+  return "draft";
+}
+
+export function isProjectLockedStatus(status: ProjectReviewStatus): boolean {
+  return status === "in_review" || status === "approved";
+}
+
+export function getProjectCollabMetaMap(): Record<string, ProjectCollaborationMeta> {
+  return readJsonMap<ProjectCollaborationMeta>(PROJECT_COLLAB_META_KEY);
+}
+
+export function hasLocalProjectCollabMeta(projectId: string): boolean {
+  const map = getProjectCollabMetaMap();
+  if (projectId in map) return true;
+  const cloudMap = loadCloudIdMap();
+  const mappedCloudId = cloudMap[projectId];
+  return Boolean(mappedCloudId && mappedCloudId in map);
+}
+
+export function getProjectCollabMeta(projectId: string): ProjectCollaborationMeta {
+  const map = getProjectCollabMetaMap();
+  if (projectId in map && map[projectId]) {
+    return {
+      ...DEFAULT_COLLAB_META,
+      ...map[projectId],
+      status: normalizeProjectReviewStatus(map[projectId].status),
+    };
+  }
+  const cloudMap = loadCloudIdMap();
+  const mappedCloudId = cloudMap[projectId];
+  if (mappedCloudId && mappedCloudId in map && map[mappedCloudId]) {
+    return {
+      ...DEFAULT_COLLAB_META,
+      ...map[mappedCloudId],
+      status: normalizeProjectReviewStatus(map[mappedCloudId].status),
+    };
+  }
+  return { ...DEFAULT_COLLAB_META };
+}
+
+export function setLocalProjectCollabMeta(
+  projectId: string,
+  meta: Partial<ProjectCollaborationMeta>,
+): ProjectCollaborationMeta {
+  const map = getProjectCollabMetaMap();
+  const current = getProjectCollabMeta(projectId);
+  const next: ProjectCollaborationMeta = {
+    ...current,
+    ...meta,
+    status: normalizeProjectReviewStatus(meta.status ?? current.status),
+    revision:
+      typeof meta.revision === "number" && Number.isFinite(meta.revision) && meta.revision >= 1
+        ? Math.floor(meta.revision)
+        : current.revision,
+  };
+  map[projectId] = next;
+  writeJsonMap(PROJECT_COLLAB_META_KEY, map);
+  return next;
+}
+
+export function collabMetaFromCloudRow(row: Partial<CloudProjectRow>): ProjectCollaborationMeta {
+  return {
+    status: normalizeProjectReviewStatus(row.status),
+    revision:
+      typeof row.revision === "number" && Number.isFinite(row.revision) && row.revision >= 1
+        ? Math.floor(row.revision)
+        : 1,
+    lastEditedByEmail: row.last_edited_by_email ?? null,
+    submittedForReviewAt: row.submitted_for_review_at ?? null,
+    approvedAt: row.approved_at ?? null,
+    approvedRunId: row.approved_run_id ?? null,
+    reviewNote: row.review_note ?? null,
+    isOrgTemplate: Boolean(row.is_org_template),
+  };
+}
+
+export function isProjectLocked(projectId: string): boolean {
+  return isProjectLockedStatus(getProjectCollabMeta(projectId).status);
+}
+
+export function clearProjectCollabMeta(): void {
+  const storage = getLocalStorageSafe();
+  if (!storage) return;
+  storage.removeItem(PROJECT_COLLAB_META_KEY);
 }
 
 export function markProjectSynced(localId: string, cloudProjectId: string): void {
@@ -501,9 +649,36 @@ export async function upsertCloudProject(
 
   const { data: existing } = await client
     .from("hybrid_projects")
-    .select("id, owner_id")
+    .select("id, owner_id, status, revision, last_edited_by_email")
     .eq("id", cloudProjectId)
     .maybeSingle();
+
+  const existingRow = existing as Partial<CloudProjectRow> | null;
+  if (existingRow) {
+    const serverStatus = normalizeProjectReviewStatus(existingRow.status);
+    if (isProjectLockedStatus(serverStatus)) {
+      throw new CloudSyncConflictError(
+        "PROJECT_LOCKED",
+        "Proyek sedang terkunci karena berstatus Menunggu Review atau Disetujui (ACC). Buka revisi baru terlebih dahulu untuk mengubahnya.",
+        typeof existingRow.revision === "number" ? existingRow.revision : undefined,
+        existingRow.last_edited_by_email ?? null,
+      );
+    }
+    const localHasMeta = hasLocalProjectCollabMeta(project.id) || hasLocalProjectCollabMeta(cloudProjectId);
+    const localMeta = getProjectCollabMeta(project.id);
+    if (
+      localHasMeta &&
+      typeof existingRow.revision === "number" &&
+      existingRow.revision > localMeta.revision
+    ) {
+      throw new CloudSyncConflictError(
+        "REVISION_CONFLICT",
+        `Terdapat revisi terbaru di server (Rev ${existingRow.revision}). Muat versi terbaru tim atau simpan sebagai salinan baru agar tidak saling menimpa.`,
+        existingRow.revision,
+        existingRow.last_edited_by_email ?? null,
+      );
+    }
+  }
 
   const resolvedOrgId =
     organizationId !== undefined ? organizationId : getProjectOrganizationId(project.id);
@@ -516,7 +691,7 @@ export async function upsertCloudProject(
     proposal_meta_json: proposalMeta ?? {},
   };
 
-  if (!existing) {
+  if (!existingRow) {
     rowPayload.owner_id = userId;
     if (resolvedOrgId !== null) {
       rowPayload.organization_id = resolvedOrgId;
@@ -527,7 +702,27 @@ export async function upsertCloudProject(
 
   const { error } = await client.from("hybrid_projects").upsert(rowPayload, { onConflict: "id" });
   if (error) {
-    throw new Error(`Simpan proyek ke cloud gagal: ${getErrorMessage(error)}`);
+    const msg = getErrorMessage(error);
+    if (msg.includes("PROJECT_LOCKED_FOR_REVIEW_OR_APPROVAL")) {
+      throw new CloudSyncConflictError(
+        "PROJECT_LOCKED",
+        "Proyek sedang terkunci karena berstatus Menunggu Review atau Disetujui (ACC). Buka revisi baru terlebih dahulu untuk mengubahnya.",
+      );
+    }
+    throw new Error(`Simpan proyek ke cloud gagal: ${msg}`);
+  }
+
+  const nextRevision =
+    existingRow && typeof existingRow.revision === "number" ? existingRow.revision + 1 : 1;
+  setLocalProjectCollabMeta(project.id, {
+    status: existingRow ? normalizeProjectReviewStatus(existingRow.status) : "draft",
+    revision: nextRevision,
+  });
+  if (cloudProjectId !== project.id) {
+    setLocalProjectCollabMeta(cloudProjectId, {
+      status: existingRow ? normalizeProjectReviewStatus(existingRow.status) : "draft",
+      revision: nextRevision,
+    });
   }
 
   if (resolvedOrgId !== undefined) {
@@ -569,7 +764,7 @@ export async function deleteCloudProject(client: SupabaseLikeClient, projectId: 
 export async function listCloudProjects(client: SupabaseLikeClient): Promise<CloudProjectRow[]> {
   const { data, error } = await client
     .from("hybrid_projects")
-    .select("id, owner_id, organization_id, project_name, schema_version, config_json, proposal_meta_json, created_at, updated_at")
+    .select("id, owner_id, organization_id, project_name, schema_version, config_json, proposal_meta_json, status, revision, last_edited_by_email, submitted_for_review_at, approved_at, approved_run_id, review_note, is_org_template, created_at, updated_at")
     .order("updated_at", { ascending: false });
 
   if (error) {
@@ -629,6 +824,7 @@ export async function syncCloudProjectsToLocalCache(client: SupabaseLikeClient):
     }
 
     setLocalProjectOrganizationId(row.id, row.organization_id ?? null);
+    setLocalProjectCollabMeta(row.id, collabMetaFromCloudRow(row));
 
     if (row.organization_id && orgRoles[row.organization_id]) {
       const orgRole = orgRoles[row.organization_id];
@@ -744,12 +940,18 @@ export async function loadCloudProjectBundle(
   const cloudProjectId = resolveCloudProjectId(projectId);
   const { data: row, error } = await client
     .from("hybrid_projects")
-    .select("id, owner_id, project_name, schema_version, config_json, proposal_meta_json, created_at, updated_at")
+    .select("id, owner_id, organization_id, project_name, schema_version, config_json, proposal_meta_json, status, revision, last_edited_by_email, submitted_for_review_at, approved_at, approved_run_id, review_note, is_org_template, created_at, updated_at")
     .eq("id", cloudProjectId)
     .maybeSingle();
 
   if (error || !row) return null;
   const typedRow = row as CloudProjectRow;
+  setLocalProjectOrganizationId(typedRow.id, typedRow.organization_id ?? null);
+  setLocalProjectCollabMeta(typedRow.id, collabMetaFromCloudRow(typedRow));
+  if (projectId !== typedRow.id) {
+    setLocalProjectOrganizationId(projectId, typedRow.organization_id ?? null);
+    setLocalProjectCollabMeta(projectId, collabMetaFromCloudRow(typedRow));
+  }
   let config: HybridProjectConfig = {
     ...typedRow.config_json,
     id: typedRow.id,

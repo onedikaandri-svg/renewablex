@@ -3,21 +3,41 @@ import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-t
 import type { ReportProposalMeta } from "@/lib/report-narrative";
 import { getSupabaseClient } from "@/lib/supabase-client";
 import {
+  CloudSyncConflictError,
   deleteCloudProject,
   loadCloudProjectBundle,
   resolveCloudProjectId,
   saveCloudArtifact,
   saveCloudSimulationRun,
   upsertCloudProject,
+  type CloudSyncConflictCode,
   type SupabaseLikeClient,
 } from "@/lib/supabase-hybrid-sync";
 
 export const CLOUD_SYNC_ERROR_EVENT = "renewablex:cloud-sync-error";
+export const CLOUD_SYNC_CONFLICT_EVENT = "renewablex:cloud-sync-conflict";
+
+export interface CloudSyncConflictDetail {
+  projectId: string;
+  code: CloudSyncConflictCode;
+  message: string;
+  serverRevision?: number;
+  serverUpdatedBy?: string | null;
+}
 
 function emitCloudSyncError(message: string): void {
   if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
   try {
     window.dispatchEvent(new CustomEvent(CLOUD_SYNC_ERROR_EVENT, { detail: { message } }));
+  } catch {
+    // Abaikan pada lingkungan tes minimal.
+  }
+}
+
+function emitCloudSyncConflict(detail: CloudSyncConflictDetail): void {
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+  try {
+    window.dispatchEvent(new CustomEvent(CLOUD_SYNC_CONFLICT_EVENT, { detail }));
   } catch {
     // Abaikan pada lingkungan tes minimal.
   }
@@ -42,6 +62,16 @@ export function syncProjectSaveInBackground(
       if (!auth) return;
       await upsertCloudProject(auth.client, auth.userId, project, proposalMeta as ReportProposalMeta | null);
     } catch (err) {
+      if (err instanceof CloudSyncConflictError) {
+        emitCloudSyncConflict({
+          projectId: project.id,
+          code: err.code,
+          message: err.message,
+          serverRevision: err.serverRevision,
+          serverUpdatedBy: err.serverUpdatedBy,
+        });
+        return;
+      }
       emitCloudSyncError(err instanceof Error ? err.message : "Sinkronisasi proyek ke cloud gagal.");
     }
   })();

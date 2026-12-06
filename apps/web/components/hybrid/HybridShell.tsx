@@ -4,9 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type MouseEvent, type ReactNode } from "react";
 import { IconChevronLeft, IconChevronRight } from "@/components/Icons";
+import ProjectReviewBar from "@/components/hybrid/ProjectReviewBar";
 import UnsavedChangesDialog from "@/components/hybrid/UnsavedChangesDialog";
 import { isSimulationResultStale } from "@/lib/hybrid-storage";
 import { tr, usePreferences } from "@/lib/preferences";
+import { getProjectCollabMeta, isProjectLockedStatus } from "@/lib/supabase-collaboration";
 import { getProjectRole } from "@/lib/supabase-hybrid-sync";
 import { stripRealDataTag } from "@/lib/system-design-helpers";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
@@ -93,9 +95,12 @@ export default function HybridShell({
   const staleSource = savedProject ?? project;
   const isStale = Boolean(result && isSimulationResultStale(staleSource, result));
   const isViewer = getProjectRole(project.id) === "viewer";
+  const collabMeta = getProjectCollabMeta(project.id);
+  const isLocked = isProjectLockedStatus(collabMeta.status);
+  const isReadOnly = isViewer || isLocked;
 
   function handleNavClick(e: MouseEvent<HTMLAnchorElement>, href: string) {
-    if (!isDirty || isViewer) return;
+    if (!isDirty || isReadOnly) return;
     e.preventDefault();
     setPendingHref(href);
   }
@@ -143,11 +148,13 @@ export default function HybridShell({
         </div>
         <div className="actions-inline" style={{ justifyContent: "flex-end" }}>
           <ViabilityChip status={result?.finance_summary?.viability_status ?? null} stale={isStale} />
-          {!isViewer && saveControl}
+          {!isReadOnly && saveControl}
         </div>
       </div>
 
-      {isViewer && (
+      <ProjectReviewBar project={project} />
+
+      {isViewer ? (
         <div className="warn no-print" role="status" style={{ marginBottom: "0.75rem" }}>
           <p style={{ margin: 0 }}>
             {tr(
@@ -158,7 +165,25 @@ export default function HybridShell({
             )}
           </p>
         </div>
-      )}
+      ) : isLocked ? (
+        <div className="warn no-print" role="status" style={{ marginBottom: "0.75rem" }}>
+          <p style={{ margin: 0 }}>
+            {collabMeta.status === "approved"
+              ? tr(
+                  lang,
+                  "This project is Approved (ACC) and locked. Click Open New Revision above to make changes.",
+                  "Proyek ini sudah Disetujui (ACC) dan terkunci. Klik Buka Revisi Baru di atas untuk mengubahnya.",
+                  "このプロジェクトは承認済み (ACC) のためロックされています。変更するには「新リビジョンを開く」をクリックしてください。",
+                )
+              : tr(
+                  lang,
+                  "This project is In Review and locked for editing. Click Open New Revision or wait for review decision.",
+                  "Proyek ini sedang Menunggu Review dan dikunci sementara. Klik Buka Revisi Baru atau tunggu keputusan review.",
+                  "このプロジェクトはレビュー中のため編集がロックされています。",
+                )}
+          </p>
+        </div>
+      ) : null}
 
       {isStale && (
         <div className="warn no-print" role="status">

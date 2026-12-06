@@ -18,6 +18,7 @@ import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase-client";
 import {
   claimPendingInvites,
   clearOrganizationRoles,
+  clearProjectCollabMeta,
   clearProjectRoles,
   getLocalProjectsPendingCloudSync,
   migrateLocalProjectsToCloud,
@@ -305,6 +306,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } finally {
       clearProjectRoles();
       clearOrganizationRoles();
+      clearProjectCollabMeta();
       setOrganizations([]);
       setActiveWorkspaceId(PERSONAL_WORKSPACE_ID);
       setUser(null);

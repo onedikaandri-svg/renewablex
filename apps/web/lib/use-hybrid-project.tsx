@@ -11,6 +11,8 @@ import {
   type HybridConfigTabKey,
 } from "@/lib/project-persistence";
 import { tr, usePreferences } from "@/lib/preferences";
+import { getProjectRole } from "@/lib/supabase-hybrid-sync";
+import { getProjectCollabMeta, isProjectLockedStatus } from "@/lib/supabase-collaboration";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 
 const CONFIG_TABS: HybridConfigTabKey[] = ["project", "location", "load", "system", "ems", "economics"];
@@ -70,22 +72,36 @@ export function useHybridProject(projectId: string) {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [isAnyDirty]);
 
+  const role = useMemo(() => {
+    void ready;
+    void savedProject;
+    return getProjectRole(projectId);
+  }, [projectId, ready, savedProject]);
+  const collabMeta = useMemo(() => {
+    void ready;
+    void savedProject;
+    return getProjectCollabMeta(projectId);
+  }, [projectId, ready, savedProject]);
+  const isViewer = role === "viewer";
+  const isLocked = isProjectLockedStatus(collabMeta.status);
+  const isReadOnly = isViewer || isLocked;
+
   const updateProject = useCallback((updater: (prev: HybridProjectConfig) => HybridProjectConfig) => {
     setProject((prev) => (prev ? updater(prev) : prev));
   }, []);
 
   const saveDraft = useCallback((): HybridProjectConfig | null => {
-    if (!project) return null;
+    if (!project || isReadOnly) return null;
     const { project: saved, lastSavedAt: savedTime } = projectStorageAdapter.save(projectId, project);
     setSavedProject(saved);
     setProject(saved);
     setLastSavedAt(savedTime);
     return saved;
-  }, [project, projectId]);
+  }, [isReadOnly, project, projectId]);
 
   const updateAndSaveProject = useCallback(
     (updater: (prev: HybridProjectConfig) => HybridProjectConfig): HybridProjectConfig | null => {
-      if (!project) return null;
+      if (!project || isReadOnly) return null;
       const next = updater(project);
       const { project: saved, lastSavedAt: savedTime } = projectStorageAdapter.save(projectId, next);
       setSavedProject(saved);
@@ -93,7 +109,7 @@ export function useHybridProject(projectId: string) {
       setLastSavedAt(savedTime);
       return saved;
     },
-    [project, projectId],
+    [isReadOnly, project, projectId],
   );
 
   const discardTab = useCallback(
@@ -123,6 +139,9 @@ export function useHybridProject(projectId: string) {
     saveDraft,
     updateAndSaveProject,
     discardTab,
+    isViewer,
+    isLocked,
+    isReadOnly,
   };
 }
 
