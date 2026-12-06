@@ -2,17 +2,24 @@ import { describe, expect, it } from "vitest";
 import {
   addVisualEmsRule,
   buildEmsRuleFromVisualDraft,
+  compileBatteryScheduleToRuleSet,
+  deriveSldPvGroups,
+  extractBatteryScheduleFromRuleSet,
   extractVisualDraftFromRule,
   formatEmsActionSummary,
   formatEmsConditionSummary,
   formatEmsParamMeta,
   formatEmsPresetMeta,
+  formatEmsTraceReason,
+  getDefaultBatterySchedule,
+  getEmsStrategyVisualSpec,
   removeEmsRuleById,
   summarizeActiveEmsRuleSet,
   updateVisualEmsRule,
+  type BessHourAction,
   type VisualEmsRuleDraft,
 } from "./hybrid-ems-utils";
-import type { HybridEmsRulePreset, HybridEmsRuleSet } from "./hybrid-types";
+import type { HybridEmsRulePreset, HybridEmsRuleSet, HybridProjectConfig } from "./hybrid-types";
 
 const SAMPLE_RULE_SET: HybridEmsRuleSet = {
   ems_schema_version: "0.1",
@@ -158,5 +165,84 @@ describe("hybrid-ems-utils", () => {
     expect(summaryId.rows[0].id).toBe("r_enforce_peak_cut_limit");
     expect(summaryEn.rows[1].conditionText).toContain("AND");
     expect(summaryJa.rows[1].conditionText).toContain("かつ");
+  });
+
+  it("compiles and extracts 24-hour battery schedules cleanly", () => {
+    const schedule: BessHourAction[] = getDefaultBatterySchedule();
+    schedule[1] = "charge_grid";
+    schedule[2] = "charge_grid";
+    schedule[13] = "hold";
+
+    const compiled = compileBatteryScheduleToRuleSet(schedule, {
+      reserveSoc: 0.25,
+      maxSoc: 0.92,
+      existingName: "custom_24h_test",
+    });
+
+    expect(compiled.ems_schema_version).toBe("0.1");
+    expect(compiled.name).toBe("custom_24h_test");
+    expect(compiled.params?.reserve_soc_fraction).toBe(0.25);
+    expect(compiled.params?.soc_max_fraction).toBe(0.92);
+    expect(compiled.rules.some((r) => r.id === "r_sched_charge_grid")).toBe(true);
+    expect(compiled.rules.some((r) => r.id === "r_sched_hold")).toBe(true);
+
+    const extracted = extractBatteryScheduleFromRuleSet(compiled);
+    expect(extracted).not.toBeNull();
+    expect(extracted).toHaveLength(24);
+    expect(extracted![1]).toBe("charge_grid");
+    expect(extracted![10]).toBe("charge_pv");
+    expect(extracted![13]).toBe("hold");
+    expect(extracted![19]).toBe("discharge");
+  });
+
+  it("derives SLD PV groups proportionally and preserves saved targets", () => {
+    const mockProject = {
+      simulation: {
+        topology_mode: "sld_detail",
+        dispatch_params: {
+          pv_routing_rules: [
+            { group_id: "pv_a", label: "PV A", share_fraction: 0.5, target: "bess_priority" },
+          ],
+        },
+        electrical_network: {
+          main_outgoing_node_id: "main",
+          component_node_map: {},
+          panels: [],
+          transformers: [],
+          cables: [],
+          source_nodes: [
+            { id: "pv_a", name: "PV Array 1", kind: "pv", voltage_v: 400, rated_kw: 300 },
+            { id: "pv_b", name: "PV Array 2", kind: "pv", voltage_v: 400, rated_kw: 700 },
+            { id: "bess_1", name: "BESS", kind: "bess", voltage_v: 400, rated_kw: 500 },
+          ],
+        },
+      },
+    } as unknown as HybridProjectConfig;
+
+    const groups = deriveSldPvGroups(mockProject);
+    expect(groups).toHaveLength(2);
+    expect(groups[0].group_id).toBe("pv_a");
+    expect(groups[0].share_fraction).toBeCloseTo(0.3, 4);
+    expect(groups[0].target).toBe("bess_priority");
+    expect(groups[1].group_id).toBe("pv_b");
+    expect(groups[1].share_fraction).toBeCloseTo(0.7, 4);
+    expect(groups[1].target).toBe("hybrid_default");
+  });
+
+  it("provides strategy visual specs and formats trace reasons without em/en dashes", () => {
+    const spec = getEmsStrategyVisualSpec("wbp_peak_shaving", "id");
+    expect(spec.priorityFlow.length).toBeGreaterThanOrEqual(3);
+    expect(spec.illustrative24h).toHaveLength(24);
+    expect(spec.shortFlow).not.toContain("\u2014");
+    expect(spec.shortFlow).not.toContain("\u2013");
+
+    const formatted = formatEmsTraceReason(
+      "mode=grid_connected_normal | rules=[r_sched_charge_pv] | ok; pv_routing(bess_prio=100.0 kW, grid_direct=50.0 kW)",
+      "id",
+    );
+    expect(formatted).toContain("Jadwal EMS");
+    expect(formatted).toContain("Pembagian PV");
+    expect(formatted).not.toContain("\u2014");
+    expect(formatted).not.toContain("\u2013");
   });
 });

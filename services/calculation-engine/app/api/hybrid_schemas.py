@@ -49,6 +49,13 @@ class HybridProjectInput(HybridStrictModel):
     currency_code: str = Field(default="IDR", pattern=r"^[A-Z]{3}$")
 
 
+class PvRoutingGroupRuleInput(HybridStrictModel):
+    group_id: str = Field(min_length=1, max_length=64)
+    label: str = Field(default="", max_length=120)
+    share_fraction: float = Field(ge=0.0, le=1.0)
+    target: Literal["hybrid_default", "bess_priority", "grid_direct", "load_only"] = "hybrid_default"
+
+
 class HybridDispatchParamsInput(HybridStrictModel):
     allow_grid_import: bool = False
     allow_grid_export: bool = False
@@ -64,6 +71,7 @@ class HybridDispatchParamsInput(HybridStrictModel):
     wbp_start_hour: int = Field(default=18, ge=0, le=23)
     wbp_end_hour: int = Field(default=22, ge=1, le=24)
     ems_rules: dict[str, Any] | None = None
+    pv_routing_rules: list[PvRoutingGroupRuleInput] | None = None
 
 
 class HybridEMSValidateRequest(HybridStrictModel):

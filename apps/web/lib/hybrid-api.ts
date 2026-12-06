@@ -232,6 +232,11 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
         ...(cfg.simulation.dispatch_strategy === "custom_ems" && cfg.simulation.dispatch_params.ems_rules
           ? { ems_rules: cfg.simulation.dispatch_params.ems_rules }
           : {}),
+        ...(pvActive &&
+        cfg.simulation.dispatch_params.pv_routing_rules &&
+        cfg.simulation.dispatch_params.pv_routing_rules.length > 0
+          ? { pv_routing_rules: cfg.simulation.dispatch_params.pv_routing_rules }
+          : {}),
       },
       project_lifetime_years: cfg.simulation.project_lifetime_years,
       multi_year_mode: cfg.simulation.multi_year_mode,
