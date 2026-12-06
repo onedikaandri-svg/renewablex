@@ -16,6 +16,9 @@ import { HYBRID_PROJECT_UPDATED_EVENT } from "@/lib/hybrid-storage";
 import { tr, usePreferences } from "@/lib/preferences";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase-client";
 import {
+  claimPendingInvites,
+  clearOrganizationRoles,
+  clearProjectRoles,
   getLocalProjectsPendingCloudSync,
   migrateLocalProjectsToCloud,
   syncCloudProjectsToLocalCache,
@@ -23,6 +26,14 @@ import {
   type SupabaseAuthUser,
   type SupabaseLikeClient,
 } from "@/lib/supabase-hybrid-sync";
+import {
+  claimPendingOrgInvites,
+  listMyOrganizations,
+  loadActiveWorkspaceId,
+  PERSONAL_WORKSPACE_ID,
+  saveActiveWorkspaceId,
+  type OrganizationWithRole,
+} from "@/lib/supabase-organizations";
 
 export interface AuthActionResult {
   ok: boolean;
@@ -34,6 +45,10 @@ interface AuthContextValue {
   configured: boolean;
   authReady: boolean;
   user: SupabaseAuthUser | null;
+  organizations: OrganizationWithRole[];
+  activeWorkspaceId: string;
+  setActiveWorkspaceId: (workspaceId: string) => void;
+  refreshOrganizations: () => Promise<OrganizationWithRole[]>;
   pendingLocalCount: number;
   syncing: boolean;
   migrating: boolean;
@@ -56,10 +71,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const [user, setUser] = useState<SupabaseAuthUser | null>(null);
   const [authReady, setAuthReady] = useState(!configured);
+  const [organizations, setOrganizations] = useState<OrganizationWithRole[]>([]);
+  const [activeWorkspaceId, setActiveWorkspaceIdState] = useState<string>(() => loadActiveWorkspaceId());
   const [pendingLocalCount, setPendingLocalCount] = useState(0);
   const [syncing, setSyncing] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  const setActiveWorkspaceId = useCallback((workspaceId: string) => {
+    const next = workspaceId && workspaceId.trim().length > 0 ? workspaceId.trim() : PERSONAL_WORKSPACE_ID;
+    saveActiveWorkspaceId(next);
+    setActiveWorkspaceIdState(next);
+  }, []);
+
+  const refreshOrganizations = useCallback(async (): Promise<OrganizationWithRole[]> => {
+    const rawClient = getSupabaseClient();
+    if (!rawClient) return [];
+    const client = rawClient as unknown as SupabaseLikeClient;
+    try {
+      const orgs = await listMyOrganizations(client);
+      setOrganizations(orgs);
+      setActiveWorkspaceIdState((prev) => {
+        if (prev !== PERSONAL_WORKSPACE_ID && !orgs.some((o) => o.id === prev)) {
+          saveActiveWorkspaceId(PERSONAL_WORKSPACE_ID);
+          return PERSONAL_WORKSPACE_ID;
+        }
+        return prev;
+      });
+      return orgs;
+    } catch {
+      return [];
+    }
+  }, []);
 
   const refreshPendingCount = useCallback(() => {
     setPendingLocalCount(getLocalProjectsPendingCloudSync().length);
@@ -89,6 +132,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (client: SupabaseLikeClient): Promise<boolean> => {
       setSyncing(true);
       try {
+        await claimPendingInvites(client);
+        await claimPendingOrgInvites(client);
+        try {
+          const orgs = await listMyOrganizations(client);
+          setOrganizations(orgs);
+          setActiveWorkspaceIdState((prev) => {
+            if (prev !== PERSONAL_WORKSPACE_ID && !orgs.some((o) => o.id === prev)) {
+              saveActiveWorkspaceId(PERSONAL_WORKSPACE_ID);
+              return PERSONAL_WORKSPACE_ID;
+            }
+            return prev;
+          });
+        } catch {
+          // Abaikan jika tabel organisasi belum tersedia.
+        }
         await syncCloudProjectsToLocalCache(client);
         setLastSyncedAt(new Date().toISOString());
         refreshPendingCount();
@@ -224,7 +282,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       try {
         const redirectTo =
-          typeof window !== "undefined" ? `${window.location.origin}/login` : undefined;
+          typeof window !== "undefined" ? `${window.location.origin}/reset-password` : undefined;
         const { error } = await client.auth.resetPasswordForEmail(email.trim(), { redirectTo });
         if (error) {
           return { ok: false, error: translateAuthError(error.message, lang) };
@@ -245,10 +303,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       await client.auth.signOut();
     } finally {
+      clearProjectRoles();
+      clearOrganizationRoles();
+      setOrganizations([]);
+      setActiveWorkspaceId(PERSONAL_WORKSPACE_ID);
       setUser(null);
       setLastSyncedAt(null);
     }
-  }, []);
+  }, [setActiveWorkspaceId]);
 
   const syncNow = useCallback(async (): Promise<boolean> => {
     const rawClient = getSupabaseClient();
@@ -309,6 +371,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       configured,
       authReady,
       user,
+      organizations,
+      activeWorkspaceId,
+      setActiveWorkspaceId,
+      refreshOrganizations,
       pendingLocalCount,
       syncing,
       migrating,
@@ -325,6 +391,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       configured,
       authReady,
       user,
+      organizations,
+      activeWorkspaceId,
+      setActiveWorkspaceId,
+      refreshOrganizations,
       pendingLocalCount,
       syncing,
       migrating,
