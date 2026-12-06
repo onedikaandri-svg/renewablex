@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { IconCheckCircle, IconClipboard, IconClose, IconCopy, IconRefreshCw, IconUser } from "@/components/Icons";
+import { IconCheckCircle, IconClipboard, IconClose, IconCopy, IconLink, IconRefreshCw, IconUser } from "@/components/Icons";
+import ClientShareModal from "@/components/hybrid/ClientShareModal";
 import ProjectDiscussionDrawer from "@/components/hybrid/ProjectDiscussionDrawer";
 import { useToast } from "@/components/Toast";
 import { useAuth } from "@/lib/auth-context";
@@ -84,6 +85,7 @@ export default function ProjectReviewBar({
   const [conflict, setConflict] = useState<CloudSyncConflictDetail | null>(null);
   const [resolvingConflict, setResolvingConflict] = useState(false);
   const [discussionOpen, setDiscussionOpen] = useState(false);
+  const [clientShareOpen, setClientShareOpen] = useState(false);
 
   const syncLocalMeta = useCallback(() => {
     setMeta(getProjectCollabMeta(project.id));
@@ -330,6 +332,18 @@ export default function ProjectReviewBar({
             <IconClipboard size={14} />
             {tr(lang, "Comments & Activity", "Diskusi & Riwayat", "コメント・履歴")}
           </button>
+
+          {projectRole === "owner" && (
+            <button
+              type="button"
+              className="btn btn-sm ghost"
+              style={{ minHeight: "44px" }}
+              onClick={() => setClientShareOpen(true)}
+            >
+              <IconLink size={14} />
+              {tr(lang, "Client Link", "Share Klien", "顧客共有")}
+            </button>
+          )}
 
           {canSubmit && (
             <button
@@ -587,6 +601,13 @@ export default function ProjectReviewBar({
         projectId={project.id}
         activeStep={activeStep}
         onClose={() => setDiscussionOpen(false)}
+      />
+
+      <ClientShareModal
+        open={clientShareOpen}
+        projectId={project.id}
+        projectName={project.project.project_name}
+        onClose={() => setClientShareOpen(false)}
       />
     </>
   );
