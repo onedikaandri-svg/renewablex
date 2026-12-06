@@ -1,4 +1,8 @@
 import {
+  syncProjectSaveInBackground,
+  syncSimulationResultInBackground,
+} from "@/lib/cloud-sync-bridge";
+import {
   getProject,
   getSimulationResult,
   saveProject,
@@ -31,6 +35,7 @@ export const projectStorageAdapter: ProjectStorageAdapter = {
   },
   save(projectId: string, config: HybridProjectConfig): SavedSnapshotResult {
     const saved = saveProject({ ...config, id: projectId });
+    syncProjectSaveInBackground(saved);
     return {
       project: saved,
       lastSavedAt: saved.updatedAt,
@@ -41,6 +46,7 @@ export const projectStorageAdapter: ProjectStorageAdapter = {
   },
   saveSimulationResult(projectId: string, result: HybridSimulateResponse): void {
     saveSimulationResult(projectId, result);
+    syncSimulationResultInBackground(projectId, result, getProject(projectId) ?? undefined);
   },
 };
 
