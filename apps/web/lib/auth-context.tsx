@@ -1,0 +1,351 @@
+"use client";
+
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+import { useToast } from "@/components/Toast";
+import { translateAuthError } from "@/lib/auth-helpers";
+import { CLOUD_SYNC_ERROR_EVENT } from "@/lib/cloud-sync-bridge";
+import { HYBRID_PROJECT_UPDATED_EVENT } from "@/lib/hybrid-storage";
+import { tr, usePreferences } from "@/lib/preferences";
+import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase-client";
+import {
+  getLocalProjectsPendingCloudSync,
+  migrateLocalProjectsToCloud,
+  syncCloudProjectsToLocalCache,
+  type MigrationSummary,
+  type SupabaseAuthUser,
+  type SupabaseLikeClient,
+} from "@/lib/supabase-hybrid-sync";
+
+export interface AuthActionResult {
+  ok: boolean;
+  error?: string;
+  needsEmailConfirmation?: boolean;
+}
+
+interface AuthContextValue {
+  configured: boolean;
+  authReady: boolean;
+  user: SupabaseAuthUser | null;
+  pendingLocalCount: number;
+  syncing: boolean;
+  migrating: boolean;
+  lastSyncedAt: string | null;
+  signIn: (email: string, password: string) => Promise<AuthActionResult>;
+  signUp: (email: string, password: string) => Promise<AuthActionResult>;
+  requestPasswordReset: (email: string) => Promise<AuthActionResult>;
+  signOut: () => Promise<void>;
+  syncNow: () => Promise<boolean>;
+  migrateLocalProjects: () => Promise<MigrationSummary | null>;
+  refreshPendingCount: () => void;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const { lang } = usePreferences();
+  const { pushToast } = useToast();
+  const configured = isSupabaseConfigured();
+
+  const [user, setUser] = useState<SupabaseAuthUser | null>(null);
+  const [authReady, setAuthReady] = useState(!configured);
+  const [pendingLocalCount, setPendingLocalCount] = useState(0);
+  const [syncing, setSyncing] = useState(false);
+  const [migrating, setMigrating] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+
+  const refreshPendingCount = useCallback(() => {
+    setPendingLocalCount(getLocalProjectsPendingCloudSync().length);
+  }, []);
+
+  useEffect(() => {
+    refreshPendingCount();
+    function handleProjectUpdate() {
+      refreshPendingCount();
+    }
+    window.addEventListener(HYBRID_PROJECT_UPDATED_EVENT, handleProjectUpdate);
+    return () => window.removeEventListener(HYBRID_PROJECT_UPDATED_EVENT, handleProjectUpdate);
+  }, [refreshPendingCount]);
+
+  useEffect(() => {
+    function handleSyncError(e: Event) {
+      const detail = (e as CustomEvent<{ message?: string }>).detail;
+      if (detail?.message) {
+        pushToast(detail.message, "error");
+      }
+    }
+    window.addEventListener(CLOUD_SYNC_ERROR_EVENT, handleSyncError);
+    return () => window.removeEventListener(CLOUD_SYNC_ERROR_EVENT, handleSyncError);
+  }, [pushToast]);
+
+  const runCloudSync = useCallback(
+    async (client: SupabaseLikeClient): Promise<boolean> => {
+      setSyncing(true);
+      try {
+        await syncCloudProjectsToLocalCache(client);
+        setLastSyncedAt(new Date().toISOString());
+        refreshPendingCount();
+        return true;
+      } catch {
+        return false;
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [refreshPendingCount],
+  );
+
+  useEffect(() => {
+    if (!configured) {
+      setAuthReady(true);
+      return;
+    }
+    const rawClient = getSupabaseClient();
+    if (!rawClient) {
+      setAuthReady(true);
+      return;
+    }
+    const client = rawClient as unknown as SupabaseLikeClient;
+    let active = true;
+
+    void (async () => {
+      try {
+        const { data } = await client.auth.getUser();
+        if (!active) return;
+        const currentUser = data?.user ?? null;
+        setUser(currentUser);
+        setAuthReady(true);
+        if (currentUser) {
+          await runCloudSync(client);
+        }
+      } catch {
+        if (active) setAuthReady(true);
+      }
+    })();
+
+    const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
+      const nextUser = session?.user ?? null;
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        void runCloudSync(client);
+      }
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [configured, runCloudSync]);
+
+  const signIn = useCallback(
+    async (email: string, password: string): Promise<AuthActionResult> => {
+      const rawClient = getSupabaseClient();
+      if (!rawClient) {
+        return {
+          ok: false,
+          error: tr(lang, "Supabase is not configured.", "Supabase belum dikonfigurasi.", "Supabaseが設定されていません。"),
+        };
+      }
+      const client = rawClient as unknown as SupabaseLikeClient;
+      try {
+        const { data, error } = await client.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) {
+          return { ok: false, error: translateAuthError(error.message, lang) };
+        }
+        setUser(data.user);
+        await runCloudSync(client);
+        return { ok: true };
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        return { ok: false, error: translateAuthError(raw, lang) };
+      }
+    },
+    [lang, runCloudSync],
+  );
+
+  const signUp = useCallback(
+    async (email: string, password: string): Promise<AuthActionResult> => {
+      const rawClient = getSupabaseClient();
+      if (!rawClient) {
+        return {
+          ok: false,
+          error: tr(lang, "Supabase is not configured.", "Supabase belum dikonfigurasi.", "Supabaseが設定されていません。"),
+        };
+      }
+      const client = rawClient as unknown as SupabaseLikeClient;
+      try {
+        const { data, error } = await client.auth.signUp({
+          email: email.trim(),
+          password,
+        });
+        if (error) {
+          return { ok: false, error: translateAuthError(error.message, lang) };
+        }
+        if (data.session && data.user) {
+          setUser(data.user);
+          await runCloudSync(client);
+          return { ok: true, needsEmailConfirmation: false };
+        }
+        return { ok: true, needsEmailConfirmation: true };
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        return { ok: false, error: translateAuthError(raw, lang) };
+      }
+    },
+    [lang, runCloudSync],
+  );
+
+  const requestPasswordReset = useCallback(
+    async (email: string): Promise<AuthActionResult> => {
+      const rawClient = getSupabaseClient();
+      if (!rawClient) {
+        return {
+          ok: false,
+          error: tr(lang, "Supabase is not configured.", "Supabase belum dikonfigurasi.", "Supabaseが設定されていません。"),
+        };
+      }
+      const client = rawClient as unknown as SupabaseLikeClient;
+      if (typeof client.auth.resetPasswordForEmail !== "function") {
+        return {
+          ok: false,
+          error: tr(lang, "Password reset is unavailable.", "Reset kata sandi tidak tersedia.", "パスワード再設定が利用できません。"),
+        };
+      }
+      try {
+        const redirectTo =
+          typeof window !== "undefined" ? `${window.location.origin}/login` : undefined;
+        const { error } = await client.auth.resetPasswordForEmail(email.trim(), { redirectTo });
+        if (error) {
+          return { ok: false, error: translateAuthError(error.message, lang) };
+        }
+        return { ok: true };
+      } catch (err) {
+        const raw = err instanceof Error ? err.message : String(err);
+        return { ok: false, error: translateAuthError(raw, lang) };
+      }
+    },
+    [lang],
+  );
+
+  const signOut = useCallback(async () => {
+    const rawClient = getSupabaseClient();
+    if (!rawClient) return;
+    const client = rawClient as unknown as SupabaseLikeClient;
+    try {
+      await client.auth.signOut();
+    } finally {
+      setUser(null);
+      setLastSyncedAt(null);
+    }
+  }, []);
+
+  const syncNow = useCallback(async (): Promise<boolean> => {
+    const rawClient = getSupabaseClient();
+    if (!rawClient || !user) return false;
+    const client = rawClient as unknown as SupabaseLikeClient;
+    const ok = await runCloudSync(client);
+    if (ok) {
+      pushToast(
+        tr(lang, "Cloud projects synchronized.", "Proyek cloud berhasil disinkronkan.", "クラウドプロジェクトを同期しました。"),
+        "success",
+      );
+    } else {
+      pushToast(
+        tr(lang, "Cloud sync failed. Please try again.", "Sinkronisasi cloud gagal. Coba lagi.", "クラウド同期に失敗しました。再試行してください。"),
+        "error",
+      );
+    }
+    return ok;
+  }, [lang, pushToast, runCloudSync, user]);
+
+  const migrateLocalProjects = useCallback(async (): Promise<MigrationSummary | null> => {
+    const rawClient = getSupabaseClient();
+    if (!rawClient || !user) return null;
+    const client = rawClient as unknown as SupabaseLikeClient;
+    setMigrating(true);
+    try {
+      const summary = await migrateLocalProjectsToCloud(client, user.id);
+      refreshPendingCount();
+      if (summary.failedCount > 0) {
+        pushToast(
+          tr(
+            lang,
+            `Migrated ${summary.migratedCount} project(s), ${summary.failedCount} failed. Local data kept intact.`,
+            `${summary.migratedCount} proyek berhasil diimpor, ${summary.failedCount} gagal. Data lokal tetap aman.`,
+            `${summary.migratedCount}件を移行、${summary.failedCount}件が失敗しました。ローカルデータは保持されています。`,
+          ),
+          "error",
+        );
+      } else {
+        pushToast(
+          tr(
+            lang,
+            `Imported ${summary.migratedCount} local project(s) to your cloud account.`,
+            `${summary.migratedCount} proyek lokal berhasil diimpor ke akun cloud.`,
+            `${summary.migratedCount}件のローカルプロジェクトをクラウドへ移行しました。`,
+          ),
+          "success",
+        );
+      }
+      return summary;
+    } finally {
+      setMigrating(false);
+    }
+  }, [lang, pushToast, refreshPendingCount, user]);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      configured,
+      authReady,
+      user,
+      pendingLocalCount,
+      syncing,
+      migrating,
+      lastSyncedAt,
+      signIn,
+      signUp,
+      requestPasswordReset,
+      signOut,
+      syncNow,
+      migrateLocalProjects,
+      refreshPendingCount,
+    }),
+    [
+      configured,
+      authReady,
+      user,
+      pendingLocalCount,
+      syncing,
+      migrating,
+      lastSyncedAt,
+      signIn,
+      signUp,
+      requestPasswordReset,
+      signOut,
+      syncNow,
+      migrateLocalProjects,
+      refreshPendingCount,
+    ],
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (!ctx) {
+    throw new Error("useAuth must be used inside <AuthProvider>");
+  }
+  return ctx;
+}

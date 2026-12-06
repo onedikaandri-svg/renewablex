@@ -6,6 +6,7 @@ import "./globals.css";
 import AppFooter, { SkipToMainLink } from "@/components/AppFooter";
 import AppHeader from "@/components/AppHeader";
 import { ToastProvider } from "@/components/Toast";
+import { AuthProvider } from "@/lib/auth-context";
 import { PreferencesProvider } from "@/lib/preferences";
 
 export const metadata: Metadata = {
@@ -21,12 +22,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <PreferencesProvider>
           <ToastProvider>
-            <SkipToMainLink />
-            <AppHeader />
-            <main id="main-content" className="wrap" tabIndex={-1}>
-              {children}
-            </main>
-            <AppFooter />
+            <AuthProvider>
+              <SkipToMainLink />
+              <AppHeader />
+              <main id="main-content" className="wrap" tabIndex={-1}>
+                {children}
+              </main>
+              <AppFooter />
+            </AuthProvider>
           </ToastProvider>
         </PreferencesProvider>
       </body>

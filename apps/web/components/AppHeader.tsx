@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
+import AccountMenu from "@/components/AccountMenu";
 import { IconBookOpen, IconLayers, IconMoon, IconSun, IconZap } from "@/components/Icons";
 import { getProject, HYBRID_PROJECT_UPDATED_EVENT, saveProject } from "@/lib/hybrid-storage";
 import { tr, usePreferences, type CurrencyCode } from "@/lib/preferences";
@@ -177,6 +178,8 @@ export default function AppHeader() {
               <IconMoon size={15} />
             </button>
           </div>
+
+          <AccountMenu />
         </div>
       </div>
     </header>
