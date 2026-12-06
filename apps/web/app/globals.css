@@ -1888,6 +1888,193 @@ table.sens-main {
   text-align: left;
 }
 
+.print-table td:not(:first-child) {
+  font-variant-numeric: tabular-nums;
+}
+
+.print-cover-page {
+  padding: 1.5rem;
+  border: 1px solid #E5EDF5;
+  border-radius: 6px;
+  background: linear-gradient(180deg, #F8FAFC 0%, #FFFFFF 38%);
+  margin-bottom: 1.5rem;
+}
+
+.print-cover-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.75rem;
+  border-bottom: 2px solid #533AFD;
+}
+
+.print-edition-badge {
+  display: inline-block;
+  padding: 0.25rem 0.625rem;
+  border-radius: 999px;
+  background: #EEF2FF;
+  color: #3730A3;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.print-cover-hero {
+  margin: 1.5rem 0 1.25rem;
+}
+
+.print-cover-kicker {
+  margin: 0 0 0.35rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: #5A687D;
+}
+
+.print-cover-title {
+  margin: 0 0 0.35rem;
+  font-size: 1.75rem;
+  line-height: 1.2;
+  color: #061B31;
+}
+
+.print-cover-subtitle {
+  margin: 0;
+  font-size: 0.9rem;
+  color: #5A687D;
+}
+
+.print-cover-meta-grid {
+  display: grid;
+  gap: 0.625rem;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  margin-bottom: 1rem;
+}
+
+.print-cover-meta-card {
+  border: 1px solid #E5EDF5;
+  border-radius: 4px;
+  padding: 0.625rem 0.75rem;
+  background: #FFFFFF;
+}
+
+.print-cover-meta-card span {
+  display: block;
+  font-size: 0.72rem;
+  color: #5A687D;
+}
+
+.print-cover-meta-card strong {
+  display: block;
+  margin-top: 0.2rem;
+  font-size: 0.875rem;
+  color: #061B31;
+  font-variant-numeric: tabular-nums;
+}
+
+.print-cover-audit {
+  padding: 0.5rem 0.75rem;
+  border-radius: 4px;
+  background: #F1F5F9;
+  font-size: 0.75rem;
+  color: #334155;
+  margin-bottom: 0.75rem;
+}
+
+.print-cover-disclaimer {
+  padding: 0.75rem;
+  border-left: 3px solid #533AFD;
+  background: #F8FAFC;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: #334155;
+}
+
+.print-chapter {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #E5EDF5;
+}
+
+.print-chapter h3 {
+  margin: 0 0 0.75rem;
+  color: #061B31;
+  font-size: 1.125rem;
+  border-bottom: 1.5px solid #533AFD;
+  padding-bottom: 0.35rem;
+}
+
+.print-block h4 {
+  margin: 0 0 0.5rem;
+  color: #0B1F3A;
+  font-size: 0.925rem;
+}
+
+.print-chart-figure {
+  margin: 0.9rem 0 0;
+  padding: 0.625rem;
+  border: 1px solid #E5EDF5;
+  border-radius: 4px;
+  background: #FFFFFF;
+  break-inside: avoid;
+}
+
+.print-chart-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.4rem;
+}
+
+.print-chart-head strong {
+  font-size: 0.85rem;
+  color: #061B31;
+}
+
+.print-chart-caption {
+  font-size: 0.72rem;
+  color: #5A687D;
+}
+
+.print-chart-img {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+}
+
+.print-chart-placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8rem;
+  color: #5A687D;
+  background: #F8FAFC;
+}
+
+.print-steps-list {
+  margin: 0.35rem 0 0;
+  padding-left: 1.25rem;
+  font-size: 0.8125rem;
+  line-height: 1.55;
+  color: #0B1F3A;
+}
+
+.print-footer-disclaimer {
+  margin-top: 1.5rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid #E5EDF5;
+  display: flex;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+  color: #5A687D;
+}
+
 @page {
   size: A4;
   margin: 14mm;
@@ -1900,7 +2087,7 @@ table.sens-main {
   }
   .top,
   header,
-  footer,
+  footer:not(.print-footer-disclaimer),
   .toast-stack,
   .no-print {
     display: none !important;
@@ -1913,6 +2100,20 @@ table.sens-main {
   .print-report-sheet {
     border: 0 !important;
     padding: 0 !important;
+  }
+  .print-cover-page {
+    break-after: page;
+    min-height: 245mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+  }
+  .print-chapter {
+    break-before: auto;
+  }
+  .print-chapter h3,
+  .print-block h4 {
+    break-after: avoid;
   }
 }
 

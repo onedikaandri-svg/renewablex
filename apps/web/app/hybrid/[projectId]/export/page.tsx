@@ -3,7 +3,11 @@
 import Link from "next/link";
 import { use, useEffect, useState } from "react";
 import HybridShell from "@/components/hybrid/HybridShell";
-import PrintReportPreview, { type PrintReportSections } from "@/components/hybrid/PrintReportPreview";
+import PrintReportPreview, {
+  type ClientReportSections,
+  type InternalReportSections,
+} from "@/components/hybrid/PrintReportPreview";
+import type { ReportEdition } from "@/lib/report-charts";
 import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import { slowEngineNoteFor, downloadFile } from "@/lib/format";
@@ -30,13 +34,22 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
 
   const [sweepResult, setSweepResult] = useState<HybridSweepResult | null>(null);
   const [sensitivityResult, setSensitivityResult] = useState<HybridSensitivityResponse | null>(null);
-  const [sections, setSections] = useState<PrintReportSections>({
+  const [edition, setEdition] = useState<ReportEdition>("client");
+  const [includeClientCapex, setIncludeClientCapex] = useState<boolean>(false);
+  const [clientSections, setClientSections] = useState<ClientReportSections>({
     executive: true,
-    schematic: true,
-    monthly: true,
-    cashflow: true,
-    assumptions: true,
-    sweep: true,
+    locationAndSystem: true,
+    energyAndOperations: true,
+    lifetimeAndEsg: true,
+    clientEconomics: true,
+  });
+  const [internalSections, setInternalSections] = useState<InternalReportSections>({
+    executive: true,
+    systemAndElectrical: true,
+    energyAndAudit: true,
+    financeAndCashflow: true,
+    sensitivityAndSweep: true,
+    appendix: true,
   });
   const [includeSweepInExcel, setIncludeSweepInExcel] = useState(true);
   const [includeSensInExcel, setIncludeSensInExcel] = useState(true);
@@ -218,57 +231,181 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
       ) : (
         <>
           <div className="grid-3 no-print">
-            {/* Kartu 1: PDF Cetak A4 (Opsi P1) */}
+            {/* Kartu 1: Laporan PDF Initial Desktop Study A4 */}
             <section className="card" aria-labelledby="h-exp-pdf">
               <div className="card-header">
-                <h2 id="h-exp-pdf">{tr(lang, "PDF Report (A4)", "Laporan PDF (A4)", "PDFレポート (A4)")}</h2>
-                <span className="chip">{tr(lang, "Crisp Vector", "Vektor Tajam", "高精細ベクター")}</span>
+                <h2 id="h-exp-pdf">{tr(lang, "PDF Desktop Study (A4)", "Laporan PDF Desktop Study (A4)", "PDF調査レポート (A4)")}</h2>
+                <span className="chip">{tr(lang, "Charts & Diagrams", "Grafik & Diagram", "図表・グラフ付")}</span>
               </div>
               <p className="note">
                 {tr(
                   lang,
                   <>
-                    Formats an A4 print document with a light-theme Year 1 SVG Flow Schematic. Choose <strong>&ldquo;Save as PDF&rdquo;</strong> in your browser print dialog.
+                    Choose an edition (Client or Internal Management), then click Print and select <strong>&ldquo;Save as PDF&rdquo;</strong> in your browser.
                   </>,
                   <>
-                    Menyiapkan dokumen A4 rapi lengkap dengan Skema Aliran SVG Tahun 1. Tinggal pilih <strong>&ldquo;Save as PDF / Simpan sebagai PDF&rdquo;</strong> di jendela print browser kamu.
+                    Pilih edisi laporan (Klien atau Internal Manajemen), atur bab yang ingin ditampilkan, lalu pilih <strong>&ldquo;Save as PDF / Simpan sebagai PDF&rdquo;</strong> di jendela print browser.
                   </>,
                   <>
-                    1年目のSVGエネルギー潮流図を含むA4印刷レイアウトを生成します。ブラウザの印刷ダイアログで<strong>「PDFに保存」</strong>を選択してください。
+                    レポート版（顧客向け・社内向け）を選択し、印刷ダイアログで<strong>「PDFに保存」</strong>を選んでください。
                   </>,
                 )}
               </p>
-              <div className="fld">
+
+              <div className="fld" role="radiogroup" aria-label={tr(lang, "Report Edition", "Edisi Laporan", "レポート版")}>
                 <label className="check-row">
-                  <input type="checkbox" checked={sections.executive} onChange={(e) => setSections((s) => ({ ...s, executive: e.target.checked }))} />
-                  <span>{tr(lang, "Executive Summary & KPIs", "Ringkasan Eksekutif & KPI", "エグゼクティブサマリー＆主要KPI")}</span>
+                  <input
+                    type="radio"
+                    name="report-edition"
+                    checked={edition === "client"}
+                    onChange={() => setEdition("client")}
+                  />
+                  <span>
+                    <strong>{tr(lang, "Client Edition (Initial Desktop Study)", "Edisi Klien (Initial Desktop Study)", "顧客向け版 (初期デスクトップスタディ)")}</strong>
+                    <br />
+                    <small style={{ color: "var(--muted)" }}>
+                      {tr(
+                        lang,
+                        "Technical fit, reliability, ESG, and bill savings without internal IRR/NPV/WACC.",
+                        "Fokus kecocokan teknis, keandalan, ESG, dan manfaat tagihan tanpa IRR/NPV/WACC.",
+                        "技術適合性・信頼性・環境効果・料金削減に重点（IRR/NPV非表示）。",
+                      )}
+                    </small>
+                  </span>
                 </label>
                 <label className="check-row">
-                  <input type="checkbox" checked={sections.schematic} onChange={(e) => setSections((s) => ({ ...s, schematic: e.target.checked }))} />
-                  <span>{tr(lang, "Year 1 SVG Energy Schematic", "Skema Aliran Energi SVG (Tahun 1)", "1年目SVGエネルギー潮流図")}</span>
+                  <input
+                    type="radio"
+                    name="report-edition"
+                    checked={edition === "internal"}
+                    onChange={() => setEdition("internal")}
+                  />
+                  <span>
+                    <strong>{tr(lang, "Internal Management Edition (Full)", "Edisi Internal Manajemen (Lengkap)", "社内経営層向け版 (詳細)")}</strong>
+                    <br />
+                    <small style={{ color: "var(--muted)" }}>
+                      {tr(
+                        lang,
+                        "Full investment KPIs, energy audit, SLD/BoQ, cash flow, sensitivity, and sweep.",
+                        "Lengkap: KPI investasi, audit energi, SLD/BoQ, arus kas, sensitivitas, dan sweep.",
+                        "投資KPI・エネルギー監査・電気設計・キャッシュフロー・感度分析を網羅。",
+                      )}
+                    </small>
+                  </span>
                 </label>
-                <label className="check-row">
-                  <input type="checkbox" checked={sections.monthly} onChange={(e) => setSections((s) => ({ ...s, monthly: e.target.checked }))} />
-                  <span>{tr(lang, "Monthly Energy Table", "Tabel Energi Bulanan", "月別エネルギー収支表")}</span>
-                </label>
-                <label className="check-row">
-                  <input type="checkbox" checked={sections.cashflow} onChange={(e) => setSections((s) => ({ ...s, cashflow: e.target.checked }))} />
-                  <span>{tr(lang, "Annual Cash Flow Table", "Tabel Arus Kas Tahunan", "年次キャッシュフロー表")}</span>
-                </label>
-                <label className="check-row">
-                  <input type="checkbox" checked={sections.assumptions} onChange={(e) => setSections((s) => ({ ...s, assumptions: e.target.checked }))} />
-                  <span>{tr(lang, "Assumptions Appendix [REAL DATA]", "Lampiran Asumsi [REAL DATA]", "前提条件一覧 [REAL DATA]")}</span>
-                </label>
-                {sweepResult && (
-                  <label className="check-row">
-                    <input type="checkbox" checked={sections.sweep} onChange={(e) => setSections((s) => ({ ...s, sweep: e.target.checked }))} />
-                    <span>{tr(lang, "Sweep Results Summary", "Ringkasan Hasil Sizing (Sweep)", "容量スイープ結果サマリー")}</span>
-                  </label>
-                )}
               </div>
+
+              {edition === "client" ? (
+                <div className="fld" style={{ borderTop: "1px solid var(--border)", paddingTop: "0.625rem" }}>
+                  <label className="check-row" style={{ marginBottom: "0.35rem" }}>
+                    <input
+                      type="checkbox"
+                      checked={includeClientCapex}
+                      onChange={(e) => setIncludeClientCapex(e.target.checked)}
+                    />
+                    <span>
+                      <strong>{tr(lang, "Include Indicative Total CAPEX", "Sertakan Estimasi Indikatif Total CAPEX", "概算総CAPEXを含める")}</strong>
+                    </span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={clientSections.executive}
+                      onChange={(e) => setClientSections((s) => ({ ...s, executive: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "1. Client Executive Summary", "1. Ringkasan Eksekutif Klien", "1. 顧客向けサマリー")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={clientSections.locationAndSystem}
+                      onChange={(e) => setClientSections((s) => ({ ...s, locationAndSystem: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "2. Site, Load & System Concept (Schematic + Charts)", "2. Profil Lokasi, Beban & Konsep Sistem (Skema + Grafik)", "2. 地点・負荷・システム構成")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={clientSections.energyAndOperations}
+                      onChange={(e) => setClientSections((s) => ({ ...s, energyAndOperations: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "3. Energy Performance & Operations (Sankey + Dispatch)", "3. Kinerja Energi & Operasi (Sankey + Dispatch)", "3. エネルギー実績・運転")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={clientSections.lifetimeAndEsg}
+                      onChange={(e) => setClientSections((s) => ({ ...s, lifetimeAndEsg: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "4. Long-Term Outlook & ESG Impact", "4. Proyeksi Jangka Panjang & Dampak Lingkungan", "4. 長期見通し・環境効果")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={clientSections.clientEconomics}
+                      onChange={(e) => setClientSections((s) => ({ ...s, clientEconomics: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "5. Indicative Client Benefits & Next Steps", "5. Manfaat Ekonomi Klien & Langkah Lanjutan", "5. 顧客メリット・次のステップ")}</span>
+                  </label>
+                </div>
+              ) : (
+                <div className="fld" style={{ borderTop: "1px solid var(--border)", paddingTop: "0.625rem" }}>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={internalSections.executive}
+                      onChange={(e) => setInternalSections((s) => ({ ...s, executive: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "1. Management KPIs & Investment Summary", "1. Ringkasan Eksekutif & KPI Investasi", "1. 投資KPIサマリー")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={internalSections.systemAndElectrical}
+                      onChange={(e) => setInternalSections((s) => ({ ...s, systemAndElectrical: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "2. System Architecture, EMS & SLD/BoQ", "2. Arsitektur Sistem, EMS & Kelistrikan", "2. システム・電気設計")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={internalSections.energyAndAudit}
+                      onChange={(e) => setInternalSections((s) => ({ ...s, energyAndAudit: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "3. Technical Performance, Charts & Energy Audit", "3. Analisis Teknis, Grafik Lengkap & Audit Energi", "3. 技術性能・エネルギー監査")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={internalSections.financeAndCashflow}
+                      onChange={(e) => setInternalSections((s) => ({ ...s, financeAndCashflow: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "4. Financial Analysis, PLN Tariff & Cash Flow", "4. Analisis Finansial, Tarif PLN & Arus Kas", "4. 財務分析・キャッシュフロー")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={internalSections.sensitivityAndSweep}
+                      onChange={(e) => setInternalSections((s) => ({ ...s, sensitivityAndSweep: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "5. Sensitivity, Sizing Sweep, Lifetime & Risks", "5. Sensitivitas, Sizing Sweep, Umur Proyek & Risiko", "5. 感度分析・スイープ・リスク")}</span>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={internalSections.appendix}
+                      onChange={(e) => setInternalSections((s) => ({ ...s, appendix: e.target.checked }))}
+                    />
+                    <span>{tr(lang, "6. Design Parameters & Audit Appendix", "6. Lampiran Parameter Desain & Jejak Audit", "6. 設計前提条件付録")}</span>
+                  </label>
+                </div>
+              )}
+
               <div className="row">
                 <button type="button" className="btn primary" onClick={() => window.print()}>
-                  {tr(lang, "Print / Save as PDF", "Cetak / Simpan PDF", "印刷 / PDFとして保存")}
+                  {edition === "client"
+                    ? tr(lang, "Print / Save PDF (Client Edition)", "Cetak / Simpan PDF (Edisi Klien)", "印刷 / PDF保存 (顧客向け)")
+                    : tr(lang, "Print / Save PDF (Internal Edition)", "Cetak / Simpan PDF (Edisi Internal)", "印刷 / PDF保存 (社内向け)")}
                 </button>
               </div>
             </section>
@@ -291,7 +428,7 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
                 <li><code>Ringkasan</code> ({tr(lang, "KPIs, LCOE, Emissions", "KPI, LCOE, Emisi", "主要KPI・LCOE・排出量")})</li>
                 <li><code>Energi_Bulanan</code> ({tr(lang, "12 months + Total", "12 bulan + Total", "12ヶ月分＋合計")})</li>
                 <li><code>Arus_Kas_Tahunan</code> ({tr(lang, "Year 0 to N", "Tahun 0 sampai N", "0年目〜N年目")})</li>
-                <li><code>Asumsi_Konfigurasi</code> (<code>[REAL DATA]</code>)</li>
+                <li><code>Asumsi_Konfigurasi</code> ({tr(lang, "Project Assumptions", "Parameter & Asumsi Proyek", "設計前提条件")})</li>
               </ul>
               {sweepResult && (
                 <label className="check-row">
@@ -407,7 +544,11 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
               project={project}
               result={result}
               sweepResult={sweepResult}
-              sections={sections}
+              sensitivityResult={sensitivityResult}
+              edition={edition}
+              includeClientCapex={includeClientCapex}
+              clientSections={clientSections}
+              internalSections={internalSections}
             />
           </div>
         </>
