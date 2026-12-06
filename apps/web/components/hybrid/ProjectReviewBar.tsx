@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { IconCheckCircle, IconClose, IconCopy, IconRefreshCw, IconUser } from "@/components/Icons";
+import { IconCheckCircle, IconClipboard, IconClose, IconCopy, IconRefreshCw, IconUser } from "@/components/Icons";
+import ProjectDiscussionDrawer from "@/components/hybrid/ProjectDiscussionDrawer";
 import { useToast } from "@/components/Toast";
 import { useAuth } from "@/lib/auth-context";
 import {
@@ -63,8 +64,10 @@ type ModalMode = "submit" | "approved" | "changes_requested" | "reopen" | null;
 
 export default function ProjectReviewBar({
   project,
+  activeStep = "general",
 }: {
   project: HybridProjectConfig;
+  activeStep?: string;
 }) {
   const router = useRouter();
   const { lang } = usePreferences();
@@ -80,6 +83,7 @@ export default function ProjectReviewBar({
   const [actionError, setActionError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<CloudSyncConflictDetail | null>(null);
   const [resolvingConflict, setResolvingConflict] = useState(false);
+  const [discussionOpen, setDiscussionOpen] = useState(false);
 
   const syncLocalMeta = useCallback(() => {
     setMeta(getProjectCollabMeta(project.id));
@@ -317,6 +321,16 @@ export default function ProjectReviewBar({
         </div>
 
         <div className="actions-inline" style={{ flexWrap: "wrap" }}>
+          <button
+            type="button"
+            className="btn btn-sm ghost"
+            style={{ minHeight: "44px" }}
+            onClick={() => setDiscussionOpen(true)}
+          >
+            <IconClipboard size={14} />
+            {tr(lang, "Comments & Activity", "Diskusi & Riwayat", "コメント・履歴")}
+          </button>
+
           {canSubmit && (
             <button
               type="button"
@@ -568,6 +582,12 @@ export default function ProjectReviewBar({
           </div>
         </div>
       )}
+      <ProjectDiscussionDrawer
+        open={discussionOpen}
+        projectId={project.id}
+        activeStep={activeStep}
+        onClose={() => setDiscussionOpen(false)}
+      />
     </>
   );
 }
