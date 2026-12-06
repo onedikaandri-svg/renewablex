@@ -7,6 +7,7 @@ import { IconChevronLeft, IconChevronRight } from "@/components/Icons";
 import UnsavedChangesDialog from "@/components/hybrid/UnsavedChangesDialog";
 import { isSimulationResultStale } from "@/lib/hybrid-storage";
 import { tr, usePreferences } from "@/lib/preferences";
+import { getProjectRole } from "@/lib/supabase-hybrid-sync";
 import { stripRealDataTag } from "@/lib/system-design-helpers";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 
@@ -91,9 +92,10 @@ export default function HybridShell({
   const nextStep = currentIdx >= 0 && currentIdx < STEPS.length - 1 ? STEPS[currentIdx + 1] : null;
   const staleSource = savedProject ?? project;
   const isStale = Boolean(result && isSimulationResultStale(staleSource, result));
+  const isViewer = getProjectRole(project.id) === "viewer";
 
   function handleNavClick(e: MouseEvent<HTMLAnchorElement>, href: string) {
-    if (!isDirty) return;
+    if (!isDirty || isViewer) return;
     e.preventDefault();
     setPendingHref(href);
   }
@@ -141,9 +143,22 @@ export default function HybridShell({
         </div>
         <div className="actions-inline" style={{ justifyContent: "flex-end" }}>
           <ViabilityChip status={result?.finance_summary?.viability_status ?? null} stale={isStale} />
-          {saveControl}
+          {!isViewer && saveControl}
         </div>
       </div>
+
+      {isViewer && (
+        <div className="warn no-print" role="status" style={{ marginBottom: "0.75rem" }}>
+          <p style={{ margin: 0 }}>
+            {tr(
+              lang,
+              "Read-only mode (Viewer): You can inspect project configuration and results, but changes cannot be saved.",
+              "Mode Baca-Saja (Viewer): Anda hanya dapat melihat konfigurasi dan hasil proyek ini. Perubahan tidak dapat disimpan.",
+              "閲覧専用モード (Viewer): 設定と計算結果の閲覧のみ可能で、変更は保存できません。",
+            )}
+          </p>
+        </div>
+      )}
 
       {isStale && (
         <div className="warn no-print" role="status">

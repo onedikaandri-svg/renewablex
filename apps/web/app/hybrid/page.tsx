@@ -16,10 +16,12 @@ import {
 } from "@/components/Icons";
 import CloudWorkspaceBar from "@/components/hybrid/CloudWorkspaceBar";
 import { ViabilityChip } from "@/components/hybrid/HybridShell";
+import OrganizationSettingsModal from "@/components/hybrid/OrganizationSettingsModal";
 import ShareProjectModal from "@/components/hybrid/ShareProjectModal";
+import WorkspaceSwitcher from "@/components/hybrid/WorkspaceSwitcher";
 import { useToast } from "@/components/Toast";
 import { useAuth } from "@/lib/auth-context";
-import { syncProjectDeleteInBackground } from "@/lib/cloud-sync-bridge";
+import { syncProjectDeleteInBackground, syncProjectSaveInBackground } from "@/lib/cloud-sync-bridge";
 import { downloadFile, formatNumber } from "@/lib/format";
 import {
   createBlankProject,
@@ -34,7 +36,19 @@ import {
 } from "@/lib/hybrid-storage";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
-import { getProjectRole, type ProjectRole } from "@/lib/supabase-hybrid-sync";
+import { getSupabaseClient } from "@/lib/supabase-client";
+import {
+  getProjectOrganizationId,
+  getProjectRole,
+  setLocalProjectOrganizationId,
+  type ProjectRole,
+  type SupabaseLikeClient,
+} from "@/lib/supabase-hybrid-sync";
+import {
+  canWriteOrganizationProjects,
+  PERSONAL_WORKSPACE_ID,
+  setProjectOrganization,
+} from "@/lib/supabase-organizations";
 
 type ProjectFilterTab = "all" | "mine" | "shared";
 
@@ -42,7 +56,7 @@ export default function HybridProjectsPage() {
   const router = useRouter();
   const { pushToast } = useToast();
   const { lang } = usePreferences();
-  const { configured, user } = useAuth();
+  const { configured, user, organizations, activeWorkspaceId } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [projects, setProjects] = useState<HybridProjectConfig[]>([]);
@@ -50,8 +64,16 @@ export default function HybridProjectsPage() {
   const [rolesMap, setRolesMap] = useState<Record<string, ProjectRole>>({});
   const [filterTab, setFilterTab] = useState<ProjectFilterTab>("all");
   const [shareTarget, setShareTarget] = useState<{ id: string; name: string } | null>(null);
+  const [orgSettingsOpen, setOrgSettingsOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+
+  const isPersonalWorkspace = !configured || !user || activeWorkspaceId === PERSONAL_WORKSPACE_ID;
+  const activeOrg = isPersonalWorkspace
+    ? null
+    : organizations.find((o) => o.id === activeWorkspaceId) ?? null;
+  const isOrgViewer = Boolean(activeOrg && activeOrg.role === "viewer");
+  const canCreateInWorkspace = !isOrgViewer;
 
   const refresh = useCallback(() => {
     const items = listProjects();
@@ -82,8 +104,21 @@ export default function HybridProjectsPage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [confirmDeleteId]);
 
+  function attachToActiveWorkspace(created: HybridProjectConfig) {
+    if (!isPersonalWorkspace && activeOrg) {
+      setLocalProjectOrganizationId(created.id, activeOrg.id);
+      if (configured && user) {
+        syncProjectSaveInBackground(created);
+      }
+    } else {
+      setLocalProjectOrganizationId(created.id, null);
+    }
+  }
+
   function handleCreateSample() {
+    if (!canCreateInWorkspace) return;
     const created = createSampleProject();
+    attachToActiveWorkspace(created);
     pushToast(
       tr(
         lang,
@@ -97,9 +132,11 @@ export default function HybridProjectsPage() {
   }
 
   function handleCreateBlank() {
+    if (!canCreateInWorkspace) return;
     const created = createBlankProject(
       tr(lang, "New Hybrid Project", "Proyek Hybrid Baru", "新規ハイブリッドプロジェクト"),
     );
+    attachToActiveWorkspace(created);
     pushToast(
       tr(
         lang,
@@ -113,8 +150,10 @@ export default function HybridProjectsPage() {
   }
 
   function handleDuplicate(id: string) {
+    if (!canCreateInWorkspace) return;
     const copy = duplicateProject(id);
     if (copy) {
+      attachToActiveWorkspace(copy);
       refresh();
       pushToast(
         tr(
@@ -159,10 +198,11 @@ export default function HybridProjectsPage() {
   }
 
   async function handleImportFile(file: File | undefined) {
-    if (!file) return;
+    if (!file || !canCreateInWorkspace) return;
     try {
       const text = await file.text();
       const imported = importProjectJson(text);
+      attachToActiveWorkspace(imported);
       refresh();
       pushToast(
         tr(
@@ -188,14 +228,47 @@ export default function HybridProjectsPage() {
     }
   }
 
-  const myCount = projects.filter((p) => (rolesMap[p.id] ?? "owner") === "owner").length;
-  const sharedCount = projects.length - myCount;
-  const filteredProjects = projects.filter((p) => {
+  async function handleMoveWorkspace(projectId: string, targetWorkspaceId: string) {
+    const nextOrgId = targetWorkspaceId === PERSONAL_WORKSPACE_ID ? null : targetWorkspaceId;
+    const rawClient = getSupabaseClient();
+    if (!rawClient || !user) return;
+    const client = rawClient as unknown as SupabaseLikeClient;
+    try {
+      await setProjectOrganization(client, projectId, nextOrgId);
+      refresh();
+      pushToast(
+        tr(
+          lang,
+          "Project workspace updated.",
+          "Proyek berhasil dipindahkan ke workspace tujuan.",
+          "プロジェクトのワークスペースを変更しました。",
+        ),
+        "success",
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
+
+  const workspaceProjects = projects.filter((p) => {
+    const orgId = getProjectOrganizationId(p.id);
+    if (isPersonalWorkspace) {
+      return orgId === null;
+    }
+    return orgId === activeWorkspaceId;
+  });
+
+  const myCount = workspaceProjects.filter((p) => (rolesMap[p.id] ?? "owner") === "owner").length;
+  const sharedCount = workspaceProjects.length - myCount;
+  const filteredProjects = workspaceProjects.filter((p) => {
+    if (!isPersonalWorkspace) return true;
     const r = rolesMap[p.id] ?? "owner";
     if (filterTab === "mine") return r === "owner";
     if (filterTab === "shared") return r !== "owner";
     return true;
   });
+
+  const writableOrgs = organizations.filter((o) => canWriteOrganizationProjects(o.role));
 
   return (
     <>
@@ -220,7 +293,12 @@ export default function HybridProjectsPage() {
           </p>
         </div>
         <div className="actions-inline">
-          <button type="button" className="btn primary" onClick={handleCreateSample}>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={!canCreateInWorkspace}
+            onClick={handleCreateSample}
+          >
             {tr(
               lang,
               "Load Sample Project [REAL DATA]",
@@ -228,11 +306,21 @@ export default function HybridProjectsPage() {
               "サンプルプロジェクト読込 [REAL DATA]",
             )}
           </button>
-          <button type="button" className="btn ghost" onClick={handleCreateBlank}>
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={!canCreateInWorkspace}
+            onClick={handleCreateBlank}
+          >
             <IconPlus size={15} />
             {tr(lang, "Create New Project", "Buat Proyek Baru", "新規プロジェクト作成")}
           </button>
-          <button type="button" className="btn ghost" onClick={() => fileInputRef.current?.click()}>
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={!canCreateInWorkspace}
+            onClick={() => fileInputRef.current?.click()}
+          >
             <IconUpload size={15} />
             {tr(lang, "Import JSON", "Impor JSON", "JSONインポート")}
           </button>
@@ -259,6 +347,24 @@ export default function HybridProjectsPage() {
         </div>
       </div>
 
+      <WorkspaceSwitcher
+        onWorkspaceChanged={refresh}
+        onOpenSettings={() => setOrgSettingsOpen(true)}
+      />
+
+      {isOrgViewer && (
+        <div className="warn" role="status" style={{ marginBottom: "1rem" }}>
+          <p style={{ margin: 0 }}>
+            {tr(
+              lang,
+              "Read-only mode (Organization Viewer): You can inspect projects and results in this organization, but creating, editing, or deleting projects is disabled.",
+              "Mode Baca-Saja (Viewer Organisasi): Anda dapat melihat proyek dan hasil di organisasi ini, namun tombol buat, ubah, dan hapus dinonaktifkan.",
+              "閲覧専用モード (組織Viewer): この組織のプロジェクトと結果の閲覧のみ可能で、作成・編集・削除は無効化されています。",
+            )}
+          </p>
+        </div>
+      )}
+
       <CloudWorkspaceBar onSynced={refresh} />
 
       {!ready ? (
@@ -272,7 +378,7 @@ export default function HybridProjectsPage() {
             )}
           </p>
         </div>
-      ) : projects.length === 0 ? (
+      ) : workspaceProjects.length === 0 ? (
         <div className="state">
           <h2>
             {tr(
@@ -299,7 +405,12 @@ export default function HybridProjectsPage() {
             )}
           </p>
           <div className="row" style={{ borderTop: 0, paddingTop: "0.75rem", marginTop: "0.5rem" }}>
-            <button type="button" className="btn primary" onClick={handleCreateSample}>
+            <button
+              type="button"
+              className="btn primary"
+              disabled={!canCreateInWorkspace}
+              onClick={handleCreateSample}
+            >
               {tr(
                 lang,
                 "Load Sample Project [REAL DATA]",
@@ -307,50 +418,57 @@ export default function HybridProjectsPage() {
                 "サンプルプロジェクト読込 [REAL DATA]",
               )}
             </button>
-            <button type="button" className="btn ghost" onClick={handleCreateBlank}>
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={!canCreateInWorkspace}
+              onClick={handleCreateBlank}
+            >
               {tr(lang, "Create New Project", "Buat Proyek Baru", "新規プロジェクト作成")}
             </button>
           </div>
         </div>
       ) : (
         <>
-          <div
-            role="tablist"
-            aria-label={tr(lang, "Filter projects", "Filter daftar proyek", "プロジェクトの絞り込み")}
-            className="seg"
-            style={{ marginBottom: "1rem", flexWrap: "wrap" }}
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filterTab === "all"}
-              className={filterTab === "all" ? "btn btn-sm primary" : "btn btn-sm ghost"}
-              style={{ minHeight: "44px" }}
-              onClick={() => setFilterTab("all")}
+          {isPersonalWorkspace && (
+            <div
+              role="tablist"
+              aria-label={tr(lang, "Filter projects", "Filter daftar proyek", "プロジェクトの絞り込み")}
+              className="seg"
+              style={{ marginBottom: "1rem", flexWrap: "wrap" }}
             >
-              {tr(lang, `All (${projects.length})`, `Semua (${projects.length})`, `すべて (${projects.length})`)}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filterTab === "mine"}
-              className={filterTab === "mine" ? "btn btn-sm primary" : "btn btn-sm ghost"}
-              style={{ minHeight: "44px" }}
-              onClick={() => setFilterTab("mine")}
-            >
-              {tr(lang, `My Projects (${myCount})`, `Proyek Saya (${myCount})`, `マイプロジェクト (${myCount})`)}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filterTab === "shared"}
-              className={filterTab === "shared" ? "btn btn-sm primary" : "btn btn-sm ghost"}
-              style={{ minHeight: "44px" }}
-              onClick={() => setFilterTab("shared")}
-            >
-              {tr(lang, `Shared with Me (${sharedCount})`, `Dibagikan ke Saya (${sharedCount})`, `共有されたプロジェクト (${sharedCount})`)}
-            </button>
-          </div>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filterTab === "all"}
+                className={filterTab === "all" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+                style={{ minHeight: "44px" }}
+                onClick={() => setFilterTab("all")}
+              >
+                {tr(lang, `All (${workspaceProjects.length})`, `Semua (${workspaceProjects.length})`, `すべて (${workspaceProjects.length})`)}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filterTab === "mine"}
+                className={filterTab === "mine" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+                style={{ minHeight: "44px" }}
+                onClick={() => setFilterTab("mine")}
+              >
+                {tr(lang, `My Projects (${myCount})`, `Proyek Saya (${myCount})`, `マイプロジェクト (${myCount})`)}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filterTab === "shared"}
+                className={filterTab === "shared" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+                style={{ minHeight: "44px" }}
+                onClick={() => setFilterTab("shared")}
+              >
+                {tr(lang, `Shared with Me (${sharedCount})`, `Dibagikan ke Saya (${sharedCount})`, `共有されたプロジェクト (${sharedCount})`)}
+              </button>
+            </div>
+          )}
 
           {filteredProjects.length === 0 ? (
             <div className="state">
@@ -446,6 +564,7 @@ export default function HybridProjectsPage() {
                       <button
                         type="button"
                         className="btn btn-sm btn-icon ghost"
+                        disabled={!canCreateInWorkspace}
                         aria-label={tr(
                           lang,
                           `Duplicate project ${p.project.project_name}`,
@@ -457,6 +576,28 @@ export default function HybridProjectsPage() {
                       >
                         <IconCopy size={15} />
                       </button>
+                      {isOwner && configured && user && writableOrgs.length > 0 && (
+                        <select
+                          aria-label={tr(
+                            lang,
+                            `Workspace for ${p.project.project_name}`,
+                            `Workspace untuk ${p.project.project_name}`,
+                            `${p.project.project_name} のワークスペース`,
+                          )}
+                          value={getProjectOrganizationId(p.id) ?? PERSONAL_WORKSPACE_ID}
+                          onChange={(e) => void handleMoveWorkspace(p.id, e.target.value)}
+                          style={{ minHeight: "36px", fontSize: "0.8125rem", maxWidth: "10rem" }}
+                        >
+                          <option value={PERSONAL_WORKSPACE_ID}>
+                            {tr(lang, "Personal", "Personal", "個人")}
+                          </option>
+                          {writableOrgs.map((org) => (
+                            <option key={org.id} value={org.id}>
+                              {org.name}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <button
                         type="button"
                         className="btn btn-sm btn-icon ghost"
@@ -533,6 +674,12 @@ export default function HybridProjectsPage() {
         projectId={shareTarget?.id ?? ""}
         projectName={shareTarget?.name ?? ""}
         onClose={() => setShareTarget(null)}
+      />
+
+      <OrganizationSettingsModal
+        open={orgSettingsOpen}
+        organization={activeOrg}
+        onClose={() => setOrgSettingsOpen(false)}
       />
     </>
   );

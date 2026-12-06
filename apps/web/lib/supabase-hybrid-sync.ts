@@ -20,11 +20,14 @@ import { loadStoredProposalMeta, saveProposalMeta, type ReportProposalMeta } fro
 const CLOUD_ID_MAP_KEY = "renewablex.hybrid.cloud_id_map.v1";
 const CLOUD_SYNCED_KEY = "renewablex.hybrid.synced.v1";
 const PROJECT_ROLES_KEY = "renewablex.hybrid.project_roles.v1";
+const ORG_ROLES_KEY = "renewablex.hybrid.org_roles.v1";
+const PROJECT_ORG_MAP_KEY = "renewablex.hybrid.project_org_map.v1";
 const ARTIFACTS_BUCKET = "hybrid-artifacts";
 const INLINE_ARTIFACT_MAX_BYTES = 900_000;
 
 export type MemberRole = "editor" | "viewer";
 export type ProjectRole = "owner" | MemberRole;
+export type OrgRoleValue = "owner" | "admin" | "engineer" | "viewer";
 
 export interface ProjectMemberRow {
   id: string;
@@ -90,6 +93,7 @@ export interface SyncedProjectRecord {
 export interface CloudProjectRow {
   id: string;
   owner_id: string;
+  organization_id?: string | null;
   project_name: string;
   schema_version: string;
   config_json: HybridProjectConfig;
@@ -176,7 +180,51 @@ export function getProjectRolesMap(): Record<string, ProjectRole> {
   return readJsonMap<ProjectRole>(PROJECT_ROLES_KEY);
 }
 
+export function getOrganizationRolesMap(): Record<string, OrgRoleValue> {
+  return readJsonMap<OrgRoleValue>(ORG_ROLES_KEY);
+}
+
+export function saveOrganizationRolesMap(map: Record<string, OrgRoleValue>): void {
+  writeJsonMap(ORG_ROLES_KEY, map);
+}
+
+export function clearOrganizationRoles(): void {
+  const storage = getLocalStorageSafe();
+  if (!storage) return;
+  storage.removeItem(ORG_ROLES_KEY);
+}
+
+export function getProjectOrganizationMap(): Record<string, string | null> {
+  return readJsonMap<string | null>(PROJECT_ORG_MAP_KEY);
+}
+
+export function getProjectOrganizationId(projectId: string): string | null {
+  const map = getProjectOrganizationMap();
+  if (projectId in map) {
+    return map[projectId] ?? null;
+  }
+  const cloudMap = loadCloudIdMap();
+  const mappedCloudId = cloudMap[projectId];
+  if (mappedCloudId && mappedCloudId in map) {
+    return map[mappedCloudId] ?? null;
+  }
+  return null;
+}
+
+export function setLocalProjectOrganizationId(projectId: string, organizationId: string | null): void {
+  const map = getProjectOrganizationMap();
+  map[projectId] = organizationId;
+  writeJsonMap(PROJECT_ORG_MAP_KEY, map);
+}
+
 export function getProjectRole(projectId: string): ProjectRole {
+  const orgId = getProjectOrganizationId(projectId);
+  if (orgId) {
+    const orgRole = getOrganizationRolesMap()[orgId];
+    if (orgRole === "viewer") return "viewer";
+    if (orgRole === "engineer") return "editor";
+    if (orgRole === "owner" || orgRole === "admin") return "owner";
+  }
   const roles = getProjectRolesMap();
   if (roles[projectId]) return roles[projectId];
   const map = loadCloudIdMap();
@@ -445,6 +493,7 @@ export async function upsertCloudProject(
   userId: string,
   project: HybridProjectConfig,
   proposalMeta?: ReportProposalMeta | null,
+  organizationId?: string | null,
 ): Promise<string> {
   const cloudProjectId = resolveCloudProjectId(project.id);
   const prepared = prepareProjectConfigForCloud({ ...project, id: cloudProjectId });
@@ -456,6 +505,9 @@ export async function upsertCloudProject(
     .eq("id", cloudProjectId)
     .maybeSingle();
 
+  const resolvedOrgId =
+    organizationId !== undefined ? organizationId : getProjectOrganizationId(project.id);
+
   const rowPayload: Record<string, unknown> = {
     id: cloudProjectId,
     project_name: projectName,
@@ -466,11 +518,23 @@ export async function upsertCloudProject(
 
   if (!existing) {
     rowPayload.owner_id = userId;
+    if (resolvedOrgId !== null) {
+      rowPayload.organization_id = resolvedOrgId;
+    }
+  } else if (organizationId !== undefined) {
+    rowPayload.organization_id = organizationId;
   }
 
   const { error } = await client.from("hybrid_projects").upsert(rowPayload, { onConflict: "id" });
   if (error) {
     throw new Error(`Simpan proyek ke cloud gagal: ${getErrorMessage(error)}`);
+  }
+
+  if (resolvedOrgId !== undefined) {
+    setLocalProjectOrganizationId(project.id, resolvedOrgId);
+    if (cloudProjectId !== project.id) {
+      setLocalProjectOrganizationId(cloudProjectId, resolvedOrgId);
+    }
   }
 
   if (prepared.weatherCustomData) {
@@ -505,7 +569,7 @@ export async function deleteCloudProject(client: SupabaseLikeClient, projectId: 
 export async function listCloudProjects(client: SupabaseLikeClient): Promise<CloudProjectRow[]> {
   const { data, error } = await client
     .from("hybrid_projects")
-    .select("id, owner_id, project_name, schema_version, config_json, proposal_meta_json, created_at, updated_at")
+    .select("id, owner_id, organization_id, project_name, schema_version, config_json, proposal_meta_json, created_at, updated_at")
     .order("updated_at", { ascending: false });
 
   if (error) {
@@ -544,6 +608,7 @@ export async function syncCloudProjectsToLocalCache(client: SupabaseLikeClient):
   }
 
   const nextRoles: Record<string, ProjectRole> = { ...getProjectRolesMap() };
+  const orgRoles = getOrganizationRolesMap();
 
   for (const row of cloudRows) {
     const localExisting = getProject(row.id);
@@ -563,7 +628,12 @@ export async function syncCloudProjectsToLocalCache(client: SupabaseLikeClient):
       }
     }
 
-    if (currentUserId) {
+    setLocalProjectOrganizationId(row.id, row.organization_id ?? null);
+
+    if (row.organization_id && orgRoles[row.organization_id]) {
+      const orgRole = orgRoles[row.organization_id];
+      nextRoles[row.id] = orgRole === "viewer" ? "viewer" : orgRole === "engineer" ? "editor" : "owner";
+    } else if (currentUserId) {
       if (row.owner_id === currentUserId) {
         nextRoles[row.id] = "owner";
       } else if (membershipRoleByProject[row.id]) {
