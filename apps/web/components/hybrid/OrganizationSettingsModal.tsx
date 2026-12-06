@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { IconClose, IconTrash, IconUsers } from "@/components/Icons";
+import { IconClose, IconTrash, IconUser } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { useAuth } from "@/lib/auth-context";
 import { tr, usePreferences } from "@/lib/preferences";
@@ -264,7 +264,7 @@ export default function OrganizationSettingsModal({
                 gap: "0.5rem",
               }}
             >
-              <IconUsers size={18} />
+              <IconUser size={18} />
               <span>{tr(lang, "Organization Members", "Kelola Anggota Organisasi", "組織メンバー管理")}</span>
             </h2>
             <p className="note" style={{ margin: "0.25rem 0 0" }}>

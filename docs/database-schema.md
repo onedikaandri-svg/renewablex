@@ -1,7 +1,7 @@
 # RenewableX Database Schema
 
 **Database:** PostgreSQL (Supabase-compatible)
-**Migrations:** `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_align_with_api_v0_2.sql`, `supabase/migrations/0003_hybrid_persistence.sql`
+**Migrations:** `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_align_with_api_v0_2.sql`, `supabase/migrations/0003_hybrid_persistence.sql`, `supabase/migrations/0004_project_invite_claim.sql`, `supabase/migrations/0005_organizations.sql`
 **Aligned with:** calculation engine API v0.2.0 (`docs/api.md`, `examples/`)
 
 ## Design notes
@@ -132,3 +132,24 @@ All four `hybrid_*` tables and `storage.objects` (bucket `hybrid-artifacts`) enf
 | Non-member / Anon | Denied | Denied | Denied | Denied | Denied |
 
 Verification status: 19 of 19 checks passed on PostgreSQL (`@electric-sql/pglite`) across vanilla PostgreSQL (no `storage` schema, idempotency re-run) and full stand-in Supabase (`0001` + `0002` + `0003` + `storage.objects` RLS across Owner, Editor, Viewer, Non-member, and Anonymous roles).
+
+## Organization Workspace (0005)
+
+Migration `supabase/migrations/0005_organizations.sql` adds company/organization ownership for Hybrid projects while preserving Model 1 personal project isolation (`organization_id is null`). Full contract, helper functions, and role matrix live in [stage-11-organizations-contract.md](stage-11-organizations-contract.md).
+
+### Organization entities
+
+| Object | Purpose |
+|---|---|
+| `public.organizations` | Organization identity (`id`, `name`, `slug`, `created_by`, `created_at`, `updated_at`) |
+| `public.organization_members` | Organization membership and pending invites (`organization_id`, `user_id`, `invited_email`, `role` in `owner`, `admin`, `engineer`, `viewer`) |
+| `public.hybrid_projects.organization_id` | Optional foreign key to `public.organizations(id) on delete set null`; `null` keeps Model 1 personal ownership |
+
+### RLS summary (Organization + Model 1 Backward Compatibility)
+
+- `SECURITY DEFINER` helpers (`org_is_creator`, `org_is_member`, `org_is_owner`, `org_is_admin_or_owner`, `org_can_write_project`, `hybrid_can_manage_project_members`, `hybrid_project_org_id`) and updated `hybrid_can_read_project` / `hybrid_can_write_project` prevent mutual RLS recursion (`42P17`).
+- `org_owner`: Full CRUD on organization, members, org projects, runs, artifacts, and Storage.
+- `org_admin`: Select/Update organization, manage non-`owner` members, Full CRUD on org projects, runs, artifacts, and Storage.
+- `org_engineer`: Select organization/members; Select/Insert/Update org projects (cannot delete org projects or change `owner_id`/`organization_id`); Full CRUD on runs, artifacts, and Storage.
+- `org_viewer`: Read-only access across organization, members, org projects, runs, artifacts, and Storage.
+- `non_member` and `anon`: Denied on organization tables and org projects; personal projects (`organization_id is null`) remain isolated under Model 1.

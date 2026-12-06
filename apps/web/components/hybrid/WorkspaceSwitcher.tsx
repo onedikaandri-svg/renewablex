@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { IconClose, IconPlus, IconSliders, IconUsers } from "@/components/Icons";
+import { IconClose, IconPlus, IconSliders, IconUser } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { useAuth } from "@/lib/auth-context";
 import { tr, usePreferences } from "@/lib/preferences";
@@ -219,7 +219,7 @@ export default function WorkspaceSwitcher({
               margin: 0,
             }}
           >
-            <IconUsers size={15} />
+            <IconUser size={15} />
             <span>{tr(lang, "Workspace", "Workspace", "ワークスペース")}:</span>
           </label>
 
