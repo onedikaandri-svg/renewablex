@@ -257,7 +257,11 @@ export default function CloudWorkspaceBar({
   }
 
   return (
-    <section className="sec" aria-label={tr(lang, "Cloud workspace", "Workspace cloud", "クラウドワークスペース")}>
+    <section
+      className="state"
+      style={{ marginTop: "1.25rem", marginBottom: "1.25rem" }}
+      aria-label={tr(lang, "Cloud workspace", "Workspace cloud", "クラウドワークスペース")}
+    >
       {user ? (
         <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
           <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "0.75rem" }}>
@@ -371,7 +375,7 @@ export default function CloudWorkspaceBar({
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="nama@perusahaan.com"
+                  placeholder={tr(lang, "name@company.com", "nama@perusahaan.com", "name@company.com")}
                 />
               </div>
               <div className="field">
