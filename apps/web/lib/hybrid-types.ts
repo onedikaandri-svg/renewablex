@@ -132,6 +132,42 @@ export type DispatchStrategyId =
   | "wbp_peak_shaving"
   | "custom_ems";
 
+export type PvRoutingTarget = "hybrid_default" | "bess_priority" | "grid_direct" | "load_only";
+
+export interface HybridPvRoutingGroupRule {
+  group_id: string;
+  label: string;
+  share_fraction: number;
+  target: PvRoutingTarget;
+}
+
+export interface HybridEmsPvAllocation {
+  to_load_kwh: number;
+  to_bess_kwh: number;
+  to_grid_direct_kwh: number;
+  curtailed_kwh: number;
+}
+
+export interface HybridEmsPvGroupBreakdownItem {
+  group_id: string;
+  label: string;
+  target: PvRoutingTarget;
+  share_fraction: number;
+  energy_kwh: number;
+}
+
+export interface HybridEmsDecisionHoursItem {
+  category: string;
+  hours: number;
+  share_pct: number;
+}
+
+export interface HybridEmsSummary {
+  pv_allocation_kwh: HybridEmsPvAllocation;
+  pv_group_breakdown: HybridEmsPvGroupBreakdownItem[];
+  decision_hours: HybridEmsDecisionHoursItem[];
+}
+
 export interface HybridEmsRuleAction {
   action: string;
   limit?: string | number;
@@ -531,6 +567,7 @@ export interface HybridProjectConfig {
       wbp_start_hour?: number;
       wbp_end_hour?: number;
       ems_rules?: HybridEmsRuleSet | null;
+      pv_routing_rules?: HybridPvRoutingGroupRule[] | null;
     };
     project_lifetime_years: number;
     multi_year_mode: MultiYearMode;
@@ -1202,11 +1239,13 @@ export interface HybridSimulateResponse {
     biomass_status: string[] | null;
     diesel_status?: string[] | null;
     trace_reason: string[] | null;
+    trace_reasons?: string[] | null;
   };
   warnings: string[];
   warning_codes: string[];
   electrical_summary?: ElectricalSummary | null;
   energy_audit?: EnergyAuditReport | null;
+  ems_summary?: HybridEmsSummary | null;
 }
 
 export type AuditFilterMode = "all" | "wbp" | "curtailment" | "diesel_active" | "unmet";

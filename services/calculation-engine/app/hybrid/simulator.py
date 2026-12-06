@@ -229,6 +229,7 @@ class SimulationResult:
     diesel_summary: DieselSummary | None = None
     final_diesel_state: dict[str, Any] | None = None
     electrical_summary: dict[str, Any] | None = None
+    ems_summary: dict[str, Any] | None = None
 
     def to_summary_dict(self) -> dict[str, Any]:
         """Mengembalikan ringkasan terstruktur siap serialisasi JSON."""
@@ -263,6 +264,8 @@ class SimulationResult:
             out["diesel_summary"] = asdict(self.diesel_summary)
         if self.electrical_summary is not None:
             out["electrical_summary"] = self.electrical_summary
+        if self.ems_summary is not None:
+            out["ems_summary"] = self.ems_summary
         if self.lifecycle_events:
             out["lifecycle_events"] = [asdict(ev) for ev in self.lifecycle_events]
         return out
@@ -290,7 +293,13 @@ def _compute_config_hash(config: SimulationConfig, weather: WeatherDataset, load
     if not is_stage_1_only:
         payload["pv_model"] = "detailed_v1" if isinstance(config.pv, PVDetailedConfig) else "pvwatts_v1"
         payload["bess"] = asdict(config.bess) if config.bess is not None else None
-        payload["dispatch"] = asdict(config.dispatch) if config.dispatch is not None else None
+        if config.dispatch is not None:
+            disp_dict = asdict(config.dispatch)
+            if disp_dict.get("pv_routing_rules") is None:
+                disp_dict.pop("pv_routing_rules", None)
+            payload["dispatch"] = disp_dict
+        else:
+            payload["dispatch"] = None
         if config.biomass is not None:
             payload["biomass"] = asdict(config.biomass)
         if config.diesel is not None:
@@ -301,6 +310,61 @@ def _compute_config_hash(config: SimulationConfig, weather: WeatherDataset, load
 
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
+
+
+def _classify_trace_reason(reason: str) -> str:
+    """Mengelompokkan teks trace_reason per langkah waktu ke kategori keputusan EMS yang ringkas."""
+    low = reason.lower()
+    if "wbp" in low and ("discharge" in low or "pangkas" in low):
+        return "wbp_discharge"
+    if "peak_shaving" in low or "pangkas" in low or "peak_cut" in low:
+        return "peak_shaving"
+    if "hold_bess" in low or "tahan" in low or "hold" in low:
+        return "hold_bess"
+    if "discharge_bess" in low or "discharge" in low or "kuras" in low:
+        return "discharge_bess"
+    if "charge_bess" in low or "charge" in low or "isi" in low or "mengisi" in low:
+        return "charge_bess"
+    if "grid_direct" in low or "ekspor" in low or "export" in low:
+        return "grid_direct_export"
+    return "balanced_or_other"
+
+
+def _build_ems_summary(
+    *,
+    pv_to_load_kwh: float,
+    pv_to_bess_kwh: float,
+    pv_to_grid_kwh: float,
+    pv_curtailed_kwh: float,
+    pv_group_breakdown: list[dict[str, Any]],
+    trace_reasons: list[str],
+    step_hours: float,
+) -> dict[str, Any]:
+    """Menyusun ringkasan alokasi energi PV dan jam keputusan EMS tahunan."""
+    counts: dict[str, int] = {}
+    for reason in trace_reasons:
+        cat = _classify_trace_reason(reason)
+        counts[cat] = counts.get(cat, 0) + 1
+
+    total_hours = max(len(trace_reasons) * step_hours, 1e-9)
+    decision_hours = [
+        {
+            "category": cat,
+            "hours": round(cnt * step_hours, 1),
+            "share_pct": round((cnt * step_hours / total_hours) * 100.0, 1),
+        }
+        for cat, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:8]
+    ]
+    return {
+        "pv_allocation_kwh": {
+            "to_load_kwh": round(pv_to_load_kwh, 3),
+            "to_bess_kwh": round(pv_to_bess_kwh, 3),
+            "to_grid_direct_kwh": round(pv_to_grid_kwh, 3),
+            "curtailed_kwh": round(pv_curtailed_kwh, 3),
+        },
+        "pv_group_breakdown": pv_group_breakdown,
+        "decision_hours": decision_hours,
+    }
 
 
 def _aggregate_daily(balance: PowerBalanceSeries, time_config: TimeConfig) -> list[DailyRow]:
@@ -523,6 +587,34 @@ def run_simulation(
 
     trace_reasons: list[str] = []
 
+    routing_rules = dispatch_cfg.pv_routing_rules if (not is_stage_1_loop and pv_component is not None) else None
+    has_pv_routing = bool(routing_rules)
+    frac_bess_prio = 0.0
+    frac_hybrid = 1.0
+    frac_grid_direct = 0.0
+    frac_load_only = 0.0
+    norm_shares: list[float] = []
+    group_energy_kwh: list[float] = []
+    if has_pv_routing and routing_rules is not None:
+        raw_total = sum(r.share_fraction for r in routing_rules)
+        scale = 1.0 / raw_total if raw_total > 0.0 else 1.0
+        frac_hybrid = 0.0
+        for r in routing_rules:
+            s = r.share_fraction * scale
+            norm_shares.append(s)
+            group_energy_kwh.append(0.0)
+            if r.target == "bess_priority":
+                frac_bess_prio += s
+            elif r.target == "grid_direct":
+                frac_grid_direct += s
+            elif r.target == "load_only":
+                frac_load_only += s
+            else:
+                frac_hybrid += s
+
+    pv_direct_export_kw = np.zeros(n, dtype=np.float64) if has_pv_routing else None
+    pv_direct_curtail_kw = np.zeros(n, dtype=np.float64) if has_pv_routing else None
+
     hours_local = config.time_config.hour_of_day()
     months_local = config.time_config.month_indices()
     h = config.time_config.step_hours
@@ -607,12 +699,14 @@ def run_simulation(
                 diesel_can_start = False
                 diesel_can_stop = True
 
+            avail_for_ctx = avail * (frac_bess_prio + frac_hybrid + frac_load_only) if has_pv_routing else avail
+
             ctx = DispatchContext(
                 step_idx=t,
                 hour_of_day=int(hours_local[t]),
                 month=int(months_local[t]),
                 load_kw=demand,
-                pv_available_kw=avail,
+                pv_available_kw=avail_for_ctx,
                 bess_soc=soc_now,
                 bess_max_charge_kw=max_chg,
                 bess_max_discharge_kw=max_dis,
@@ -722,46 +816,130 @@ def run_simulation(
                 else 0.0
             )
 
-            if bess_component is not None:
-                cmd = decision.bess_command_kw
-                if cmd > 0.0 and not dispatch_cfg.allow_grid_import:
-                    max_local_chg = max(total_gen - max(demand - min_import_t, 0.0) - parasitic, 0.0)
-                    cmd = min(cmd, max_local_chg)
-                elif cmd < 0.0 and not effective_allow_export and (
-                    biomass_component is not None or diesel_component is not None
-                ):
-                    max_local_dis = max(max(demand - min_import_t, 0.0) + parasitic - total_gen, 0.0)
-                    cmd = -min(-cmd, max_local_dis)
-                bess_step = bess_component.step(t, cmd, weather, bess_state)
-                bess_state = bess_step.state_out
-                chg = bess_step.charge_kw
-                dis = bess_step.discharge_kw
-                assert bess_soc_series is not None
-                assert bess_cap_series is not None
-                assert bess_conv_losses_kw is not None
-                bess_soc_series[t] = float(bess_state["soc_fraction"])
-                bess_cap_series[t] = float(bess_state["effective_capacity_kwh"])
-                bess_conv_losses_kw[t] = bess_step.losses_kw
+            if has_pv_routing:
+                pv_bess_prio = pv_gen * frac_bess_prio
+                pv_hybrid = pv_gen * frac_hybrid
+                pv_grid_direct = pv_gen * frac_grid_direct
+                pv_load_only = pv_gen * frac_load_only
+                for idx_g, share_g in enumerate(norm_shares):
+                    group_energy_kwh[idx_g] += pv_gen * share_g * h
 
-            if dispatch_cfg.allow_grid_import:
-                g_import = max((demand + parasitic + chg) - (total_gen + dis), min_import_t)
-            elif min_import_t > 0.0:
-                g_import = min_import_t
+                if bess_component is not None:
+                    cmd = decision.bess_command_kw
+                    reason_low = step_reason.lower()
+                    bess_locked_by_ems = (
+                        ("hold" in reason_low)
+                        or ("discharge_bess" in reason_low)
+                        or ("peak_shaving" in reason_low)
+                        or ("tou_arbitrage" in reason_low and "puncak" in reason_low)
+                        or ("wbp_peak_shaving" in reason_low and "jam wbp" in reason_low)
+                    )
+                    if pv_bess_prio > 0.0 and not bess_locked_by_ems and max_chg > 0.0:
+                        cmd = max(max(cmd, 0.0), min(pv_bess_prio, max_chg))
+                    if cmd > 0.0 and not dispatch_cfg.allow_grid_import:
+                        available_for_bess = max(
+                            pv_bess_prio + pv_hybrid + bio_gen + diesel_gen + min_import_t - parasitic,
+                            0.0,
+                        )
+                        max_local_chg = pv_bess_prio + max(
+                            pv_hybrid + bio_gen + diesel_gen - max(demand - min_import_t, 0.0) - parasitic,
+                            0.0,
+                        )
+                        cmd = min(cmd, max_local_chg, available_for_bess)
+                    elif cmd < 0.0 and not effective_allow_export and (
+                        biomass_component is not None or diesel_component is not None
+                    ):
+                        pv_load_used_est = min(pv_load_only, demand + parasitic)
+                        max_local_dis = max(
+                            max(demand - min_import_t, 0.0)
+                            + parasitic
+                            - (pv_bess_prio + pv_hybrid + pv_load_used_est + bio_gen + diesel_gen),
+                            0.0,
+                        )
+                        cmd = -min(-cmd, max_local_dis)
+                    bess_step = bess_component.step(t, cmd, weather, bess_state)
+                    bess_state = bess_step.state_out
+                    chg = bess_step.charge_kw
+                    dis = bess_step.discharge_kw
+                    assert bess_soc_series is not None
+                    assert bess_cap_series is not None
+                    assert bess_conv_losses_kw is not None
+                    bess_soc_series[t] = float(bess_state["soc_fraction"])
+                    bess_cap_series[t] = float(bess_state["effective_capacity_kwh"])
+                    bess_conv_losses_kw[t] = bess_step.losses_kw
+
+                pv_load_only_used = min(pv_load_only, demand + parasitic)
+                pv_load_only_curtail = pv_load_only - pv_load_only_used
+                g_export_direct = pv_grid_direct if effective_allow_export else 0.0
+                curtail_direct = 0.0 if effective_allow_export else pv_grid_direct
+
+                local_pool_gen = pv_bess_prio + pv_hybrid + pv_load_only_used + bio_gen + diesel_gen
+                if dispatch_cfg.allow_grid_import:
+                    g_import = max((demand + parasitic + chg) - (local_pool_gen + dis), min_import_t)
+                elif min_import_t > 0.0:
+                    g_import = min_import_t
+                else:
+                    g_import = 0.0
+
+                local_supply = local_pool_gen + dis + g_import
+                served_parasitic = min(local_supply, parasitic)
+                remaining_for_load = max(local_supply - served_parasitic - chg, 0.0)
+                served = min(remaining_for_load, demand)
+                local_surplus = max(local_supply - served_parasitic - chg - served, 0.0)
+
+                g_export = g_export_direct + (local_surplus if effective_allow_export else 0.0)
+                curtail = curtail_direct + pv_load_only_curtail + (0.0 if effective_allow_export else local_surplus)
+
+                assert pv_direct_export_kw is not None
+                assert pv_direct_curtail_kw is not None
+                pv_direct_export_kw[t] = g_export_direct
+                pv_direct_curtail_kw[t] = curtail_direct + pv_load_only_curtail
+
+                if pv_grid_direct > 1e-6 or pv_bess_prio > 1e-6:
+                    trace_reasons[-1] = (
+                        f"{trace_reasons[-1]}; pv_routing(bess_prio={pv_bess_prio:.1f} kW, grid_direct={pv_grid_direct:.1f} kW)"
+                    )
             else:
-                g_import = 0.0
+                if bess_component is not None:
+                    cmd = decision.bess_command_kw
+                    if cmd > 0.0 and not dispatch_cfg.allow_grid_import:
+                        max_local_chg = max(total_gen - max(demand - min_import_t, 0.0) - parasitic, 0.0)
+                        cmd = min(cmd, max_local_chg)
+                    elif cmd < 0.0 and not effective_allow_export and (
+                        biomass_component is not None or diesel_component is not None
+                    ):
+                        max_local_dis = max(max(demand - min_import_t, 0.0) + parasitic - total_gen, 0.0)
+                        cmd = -min(-cmd, max_local_dis)
+                    bess_step = bess_component.step(t, cmd, weather, bess_state)
+                    bess_state = bess_step.state_out
+                    chg = bess_step.charge_kw
+                    dis = bess_step.discharge_kw
+                    assert bess_soc_series is not None
+                    assert bess_cap_series is not None
+                    assert bess_conv_losses_kw is not None
+                    bess_soc_series[t] = float(bess_state["soc_fraction"])
+                    bess_cap_series[t] = float(bess_state["effective_capacity_kwh"])
+                    bess_conv_losses_kw[t] = bess_step.losses_kw
 
-            total_supply = total_gen + dis + g_import
-            served_parasitic = min(total_supply, parasitic)
-            remaining_for_load = max(total_supply - served_parasitic - chg, 0.0)
-            served = min(remaining_for_load, demand)
-            surplus_after = max(total_supply - served_parasitic - chg - served, 0.0)
+                if dispatch_cfg.allow_grid_import:
+                    g_import = max((demand + parasitic + chg) - (total_gen + dis), min_import_t)
+                elif min_import_t > 0.0:
+                    g_import = min_import_t
+                else:
+                    g_import = 0.0
 
-            if effective_allow_export:
-                g_export = surplus_after
-                curtail = 0.0
-            else:
-                g_export = 0.0
-                curtail = surplus_after
+                total_supply = total_gen + dis + g_import
+                served_parasitic = min(total_supply, parasitic)
+                remaining_for_load = max(total_supply - served_parasitic - chg, 0.0)
+                served = min(remaining_for_load, demand)
+                surplus_after = max(total_supply - served_parasitic - chg - served, 0.0)
+
+                if effective_allow_export:
+                    g_export = surplus_after
+                    curtail = 0.0
+                else:
+                    g_export = 0.0
+                    curtail = surplus_after
 
             if bess_aux_served_kw is not None and parasitic > 0.0:
                 bess_aux_served_kw[t] = served_parasitic * (bess_aux / parasitic)
@@ -856,18 +1034,38 @@ def run_simulation(
                 g_import_t = float(grid_import_kw[t])
 
             total_supply_t = total_gen_t + dis_t + g_import_t
-            avail_for_sld = max(total_supply_t - base_losses_t - chg_t, 0.0)
-            served_sld_t = min(avail_for_sld, sld_loss_t)
-            remaining_for_load_t = max(avail_for_sld - served_sld_t, 0.0)
-            served_t = min(remaining_for_load_t, demand_t)
-            surplus_t = max(remaining_for_load_t - served_t, 0.0)
+            avail_after_base = max(total_supply_t - base_losses_t - chg_t, 0.0)
+            direct_exp_t = float(pv_direct_export_kw[t]) if pv_direct_export_kw is not None else 0.0
+            direct_curt_t = float(pv_direct_curtail_kw[t]) if pv_direct_curtail_kw is not None else 0.0
+            direct_reserved_t = direct_exp_t + direct_curt_t
 
-            if eff_allow_export_sld:
-                g_export_t = surplus_t
-                curtail_t = 0.0
+            if has_pv_routing and avail_after_base >= direct_reserved_t + sld_loss_t:
+                served_sld_t = sld_loss_t
+                avail_local_t = avail_after_base - direct_reserved_t - served_sld_t
+                served_t = min(avail_local_t, demand_t)
+                surplus_local_t = max(avail_local_t - served_t, 0.0)
+                if eff_allow_export_sld:
+                    g_export_t = direct_exp_t + surplus_local_t
+                    curtail_t = direct_curt_t
+                else:
+                    g_export_t = direct_exp_t
+                    curtail_t = direct_curt_t + surplus_local_t
             else:
-                g_export_t = 0.0
-                curtail_t = surplus_t
+                served_sld_t = min(avail_after_base, sld_loss_t)
+                remaining_for_load_t = max(avail_after_base - served_sld_t, 0.0)
+                served_t = min(remaining_for_load_t, demand_t)
+                surplus_t = max(remaining_for_load_t - served_t, 0.0)
+
+                if eff_allow_export_sld:
+                    g_export_t = surplus_t
+                    curtail_t = 0.0
+                else:
+                    g_export_t = 0.0
+                    curtail_t = surplus_t
+                if pv_direct_export_kw is not None:
+                    pv_direct_export_kw[t] = min(direct_exp_t, g_export_t)
+                if pv_direct_curtail_kw is not None:
+                    pv_direct_curtail_kw[t] = min(direct_curt_t, curtail_t)
 
             grid_import_kw[t] = g_import_t
             grid_export_kw[t] = g_export_t
@@ -1018,6 +1216,67 @@ def run_simulation(
         )
         events.extend(diesel_state.get("events", []))
 
+    ems_summary: dict[str, Any] | None = None
+    if not is_stage_1_loop:
+        pv_to_load_kwh = 0.0
+        pv_to_bess_kwh = 0.0
+        pv_to_grid_kwh = 0.0
+        pv_curtailed_kwh = 0.0
+        for t in range(n):
+            pv_g = float(pv_generation_kw[t])
+            if pv_g <= 0.0:
+                continue
+            curt_t = float(curtailment_kw[t])
+            chg_t = float(charge_kw[t])
+            exp_t = float(grid_export_kw[t])
+            if has_pv_routing and pv_direct_export_kw is not None and pv_direct_curtail_kw is not None:
+                d_curt = min(pv_g, float(pv_direct_curtail_kw[t]))
+                d_exp = min(pv_g - d_curt, float(pv_direct_export_kw[t]))
+                pool = pv_g - d_curt - d_exp
+                pool_curt = min(pool, max(curt_t - d_curt, 0.0))
+                pool_rem = pool - pool_curt
+                to_bess = min(pool_rem, chg_t)
+                pool_rem -= to_bess
+                pool_exp = min(pool_rem, max(exp_t - d_exp, 0.0))
+                to_load = pool_rem - pool_exp
+                pv_curtailed_kwh += (d_curt + pool_curt) * h
+                pv_to_grid_kwh += (d_exp + pool_exp) * h
+                pv_to_bess_kwh += to_bess * h
+                pv_to_load_kwh += to_load * h
+            else:
+                pv_curt = min(pv_g, curt_t)
+                pv_rem = pv_g - pv_curt
+                pv_bess = min(pv_rem, chg_t)
+                pv_rem -= pv_bess
+                pv_grid = min(pv_rem, exp_t)
+                pv_load = pv_rem - pv_grid
+                pv_curtailed_kwh += pv_curt * h
+                pv_to_bess_kwh += pv_bess * h
+                pv_to_grid_kwh += pv_grid * h
+                pv_to_load_kwh += pv_load * h
+
+        pv_group_breakdown: list[dict[str, Any]] = []
+        if has_pv_routing and routing_rules is not None:
+            for idx_g, rule in enumerate(routing_rules):
+                pv_group_breakdown.append(
+                    {
+                        "group_id": rule.group_id,
+                        "label": rule.label,
+                        "target": rule.target,
+                        "share_fraction": round(norm_shares[idx_g], 4),
+                        "energy_kwh": round(group_energy_kwh[idx_g], 3),
+                    }
+                )
+        ems_summary = _build_ems_summary(
+            pv_to_load_kwh=pv_to_load_kwh,
+            pv_to_bess_kwh=pv_to_bess_kwh,
+            pv_to_grid_kwh=pv_to_grid_kwh,
+            pv_curtailed_kwh=pv_curtailed_kwh,
+            pv_group_breakdown=pv_group_breakdown,
+            trace_reasons=trace_reasons,
+            step_hours=h,
+        )
+
     return SimulationResult(
         engine_version=ENGINE_VERSION,
         contract_version=config.contract_version,
@@ -1048,4 +1307,5 @@ def run_simulation(
         diesel_summary=diesel_summary,
         final_diesel_state=dict(diesel_state) if diesel_component is not None else None,
         electrical_summary=electrical_summary,
+        ems_summary=ems_summary,
     )

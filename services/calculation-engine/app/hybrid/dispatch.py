@@ -18,6 +18,17 @@ StrategyName = Literal[
 ]
 
 ExportPolicy = Literal["allow_export", "zero_export", "zero_credit_export"]
+PvRoutingTarget = Literal["hybrid_default", "bess_priority", "grid_direct", "load_only"]
+
+
+@dataclass(frozen=True)
+class PvRoutingGroupRule:
+    """Aturan arah aliran output untuk satu grup atau node PV."""
+
+    group_id: str
+    label: str
+    share_fraction: float
+    target: PvRoutingTarget = "hybrid_default"
 
 
 @dataclass(frozen=True)
@@ -107,6 +118,7 @@ class DispatchConfig:
     wbp_start_hour: int = 18
     wbp_end_hour: int = 22
     ems_rules: dict[str, Any] | None = None
+    pv_routing_rules: tuple[PvRoutingGroupRule, ...] | None = None
 
 
 def _validate_hours(hours: tuple[int, ...], name: str) -> None:
@@ -805,8 +817,33 @@ class WbpPeakShavingStrategy(DispatchStrategy):
         )
 
 
+def validate_pv_routing_rules(rules: tuple[PvRoutingGroupRule, ...] | None) -> None:
+    """Memvalidasi aturan pembagian aliran daya PV agar total proporsi tepat 1.0."""
+    if not rules:
+        return
+    valid_targets = ("hybrid_default", "bess_priority", "grid_direct", "load_only")
+    total_share = 0.0
+    for rule in rules:
+        if not rule.group_id or not rule.group_id.strip():
+            raise EngineError("invalid_pv_routing_rules", "Setiap grup pv_routing_rules wajib memiliki group_id.")
+        if rule.target not in valid_targets:
+            raise EngineError("invalid_pv_routing_rules", f"Target pv_routing_rules tidak dikenal: {rule.target}.")
+        if not math.isfinite(rule.share_fraction) or not (0.0 <= rule.share_fraction <= 1.0):
+            raise EngineError(
+                "invalid_pv_routing_rules",
+                f"share_fraction pada grup '{rule.group_id}' harus berada antara 0.0 dan 1.0.",
+            )
+        total_share += rule.share_fraction
+    if abs(total_share - 1.0) > 1e-3:
+        raise EngineError(
+            "invalid_pv_routing_rules",
+            f"Total share_fraction pada pv_routing_rules harus sama dengan 1.0 (saat ini {total_share:.4f}).",
+        )
+
+
 def create_dispatch_strategy(config: DispatchConfig) -> DispatchStrategy:
     """Memvalidasi DispatchConfig dan membangun strategi dispatch yang sesuai."""
+    validate_pv_routing_rules(config.pv_routing_rules)
     if config.export_policy not in ("allow_export", "zero_export", "zero_credit_export"):
         raise EngineError("invalid_dispatch_config", f"export_policy tidak dikenal: {config.export_policy}.")
     if not math.isfinite(config.zero_export_min_import_kw) or config.zero_export_min_import_kw < 0.0:

@@ -11,14 +11,21 @@ import {
   EMS_ACTION_SPECS,
   EMS_VARIABLE_SPECS,
   addVisualEmsRule,
+  compileBatteryScheduleToRuleSet,
+  deriveSldPvGroups,
+  extractBatteryScheduleFromRuleSet,
   extractVisualDraftFromRule,
   formatEmsActionSummary,
   formatEmsConditionSummary,
   formatEmsParamMeta,
   formatEmsPresetMeta,
   formatEmsStrategyMeta,
+  formatPvRoutingTargetLabel,
+  getDefaultBatterySchedule,
+  getEmsStrategyVisualSpec,
   removeEmsRuleById,
   updateVisualEmsRule,
+  type BessHourAction,
   type VisualActionKind,
   type VisualConditionCombinator,
   type VisualConditionOperator,
@@ -31,6 +38,8 @@ import type {
   HybridEmsRulePreset,
   HybridEmsRuleSet,
   HybridPresetsResponse,
+  HybridPvRoutingGroupRule,
+  PvRoutingTarget,
 } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
@@ -328,6 +337,8 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
   const [jsonDraft, setJsonDraft] = useState("");
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [visualDraft, setVisualDraft] = useState<VisualEmsRuleDraft>(() => createDefaultVisualDraft(4));
+  const [activeBrush, setActiveBrush] = useState<BessHourAction>("charge_pv");
+  const [advancedRulesOpen, setAdvancedRulesOpen] = useState(false);
   const [validationState, setValidationState] = useState<{
     status: "idle" | "checking" | "valid" | "error";
     message: string;
@@ -353,8 +364,86 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
   const dp = project.simulation.dispatch_params;
   const activeRuleSet: HybridEmsRuleSet = dp.ems_rules ?? DEFAULT_CUSTOM_EMS_RULES;
   const activeStrategyMeta = strategies.find((s) => s.id === activeStrategy);
+  const activeVisualSpec = getEmsStrategyVisualSpec(activeStrategy, lang);
   const matchedPreset = rulePresets.find((pr) => pr.rule_set.name === activeRuleSet.name);
   const selectedActionSpec = EMS_ACTION_SPECS.find((a) => a.id === visualDraft.actionType) ?? EMS_ACTION_SPECS[0];
+
+  const isSldDetail = project.simulation.topology_mode === "sld_detail";
+  const sldPvGroups = deriveSldPvGroups(project);
+  const currentRoutingRules = dp.pv_routing_rules ?? null;
+  const hasGridDirectTarget = Boolean(currentRoutingRules?.some((r) => r.target === "grid_direct" && r.share_fraction > 0));
+  const exportBlocked = dp.export_policy === "zero_export" || !dp.allow_grid_export;
+
+  const simpleSplitGridRule = currentRoutingRules?.find((r) => r.target === "grid_direct");
+  const simpleSplitEnabled = !isSldDetail && Boolean(currentRoutingRules && currentRoutingRules.length > 0);
+  const simpleGridPct = simpleSplitGridRule ? Math.round(simpleSplitGridRule.share_fraction * 100) : 30;
+  const simplePrimaryRule = currentRoutingRules?.find((r) => r.target !== "grid_direct");
+  const simplePrimaryTarget: "bess_priority" | "hybrid_default" =
+    simplePrimaryRule?.target === "hybrid_default" ? "hybrid_default" : "bess_priority";
+
+  const extractedSchedule = extractBatteryScheduleFromRuleSet(activeRuleSet);
+  const activeSchedule24h: BessHourAction[] = extractedSchedule ?? getDefaultBatterySchedule();
+  const hasChargeGridHour = activeSchedule24h.some((a) => a === "charge_grid");
+  const reserveSocFraction = Number(
+    activeRuleSet.params?.reserve_soc_fraction ?? activeRuleSet.params?.soc_min_fraction ?? 0.25,
+  );
+  const maxSocFraction = Number(activeRuleSet.params?.soc_max_fraction ?? 0.95);
+
+  function commitPvRoutingRules(nextRules: HybridPvRoutingGroupRule[] | null) {
+    updateProject((p) => ({
+      ...p,
+      simulation: {
+        ...p.simulation,
+        dispatch_params: {
+          ...p.simulation.dispatch_params,
+          pv_routing_rules: nextRules,
+        },
+      },
+    }));
+  }
+
+  function applySimplePvSplit(enabled: boolean, gridPct: number, primaryTarget: "bess_priority" | "hybrid_default") {
+    if (!enabled) {
+      commitPvRoutingRules(null);
+      return;
+    }
+    const clampedGrid = Math.min(Math.max(Math.round(gridPct), 0), 100);
+    const gridShare = Math.round((clampedGrid / 100) * 10000) / 10000;
+    const primaryShare = Math.round((1 - gridShare) * 10000) / 10000;
+    const rules: HybridPvRoutingGroupRule[] = [];
+    if (primaryShare > 0) {
+      rules.push({
+        group_id: "pv_split_primary",
+        label: primaryTarget === "bess_priority" ? "PV Prioritas Baterai" : "PV Hybrid Normal",
+        share_fraction: primaryShare,
+        target: primaryTarget,
+      });
+    }
+    if (gridShare > 0) {
+      rules.push({
+        group_id: "pv_split_grid",
+        label: "PV Langsung ke Grid",
+        share_fraction: gridShare,
+        target: "grid_direct",
+      });
+    }
+    commitPvRoutingRules(rules.length > 0 ? rules : null);
+  }
+
+  function applySchedule24h(
+    nextSchedule: BessHourAction[],
+    nextReserve = reserveSocFraction,
+    nextMax = maxSocFraction,
+  ) {
+    const compiled = compileBatteryScheduleToRuleSet(nextSchedule, {
+      reserveSoc: nextReserve,
+      maxSoc: nextMax,
+      exportLimitKw: activeRuleSet.params?.grid_export_limit_kw,
+      existingName: "custom_24h_schedule",
+    });
+    commitRuleSet(compiled);
+    setValidationState({ status: "idle", message: "" });
+  }
 
   function commitRuleSet(nextSet: HybridEmsRuleSet) {
     updateProject((p) => ({
@@ -430,6 +519,7 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
   }
 
   function handleEditRuleRow(rule: HybridEmsRuleItem) {
+    setAdvancedRulesOpen(true);
     const extracted = extractVisualDraftFromRule(rule);
     if (!extracted) {
       setJsonEditorOpen(true);
@@ -627,6 +717,7 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
               })
               .map((s) => {
               const meta = formatEmsStrategyMeta(s, lang);
+              const vSpec = getEmsStrategyVisualSpec(s.id, lang);
               return (
                 <button
                   key={s.id}
@@ -635,8 +726,11 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
                   aria-pressed={activeStrategy === s.id}
                   onClick={() => selectStrategy(s.id)}
                 >
-                  <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.25rem" }}>
+                  <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.25rem", gap: "0.5rem" }}>
                     <strong style={{ color: "var(--navytext)" }}>{meta.name}</strong>
+                    <span className="chip" style={{ fontSize: "0.7rem", padding: "0.18rem 0.55rem" }}>
+                      {vSpec.shortFlow}
+                    </span>
                   </div>
                   <p className="note">{meta.description}</p>
                 </button>
@@ -657,6 +751,144 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
                   ? formatEmsStrategyMeta(activeStrategyMeta, lang).name
                   : activeStrategy}
             </span>
+          </div>
+
+          <div
+            style={{
+              background: "var(--surface-subtle)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-md)",
+              padding: "0.875rem",
+              marginBottom: "1rem",
+            }}
+          >
+            <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.5rem" }}>
+              <strong style={{ color: "var(--navytext)", fontSize: "0.95rem" }}>
+                {tr(lang, "How This Strategy Works", "Cara Kerja Strategi Terpilih", "選択中戦略の動作イメージ")}
+              </strong>
+              <span className="chip" style={{ fontSize: "0.72rem" }}>
+                {tr(lang, "Conceptual 24h Pattern", "Ilustrasi Pola 24 Jam (Konseptual)", "24時間動作パターン概念図")}
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: "0.375rem",
+                marginBottom: "0.5rem",
+              }}
+            >
+              {activeVisualSpec.priorityFlow.map((stepLabel, idx) => (
+                <span key={stepLabel} style={{ display: "inline-flex", alignItems: "center", gap: "0.375rem" }}>
+                  <span
+                    style={{
+                      background: "var(--surface)",
+                      border: "1px solid var(--border)",
+                      borderRadius: "var(--radius-sm)",
+                      padding: "0.25rem 0.5rem",
+                      fontSize: "0.78rem",
+                      fontWeight: 600,
+                      color: "var(--text)",
+                    }}
+                  >
+                    {stepLabel}
+                  </span>
+                  {idx < activeVisualSpec.priorityFlow.length - 1 && (
+                    <span aria-hidden="true" style={{ color: "var(--muted)", fontWeight: 700 }}>
+                      &rarr;
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+
+            <p className="note" style={{ marginBottom: "0.625rem" }}>
+              <strong>{tr(lang, "Best for:", "Cocok untuk:", "推奨用途:")}</strong> {activeVisualSpec.bestFor}
+            </p>
+
+            <svg
+              viewBox="0 0 480 96"
+              role="img"
+              aria-label={tr(
+                lang,
+                "Conceptual 24-hour PV, Load, and Battery mode illustration",
+                "Ilustrasi konseptual pola PV, Beban, dan mode Baterai selama 24 jam",
+                "24時間のPV・負荷・蓄電池モードの概念図",
+              )}
+              style={{ width: "100%", height: "auto", display: "block" }}
+            >
+              {activeVisualSpec.illustrative24h.map((pt) => {
+                const x = pt.hour * 20 + 2;
+                const pvH = Math.round((pt.pv / 100) * 54);
+                const loadY = 62 - Math.round((pt.load / 100) * 54);
+                const modeColor =
+                  pt.bessMode === "charge_pv"
+                    ? "var(--success)"
+                    : pt.bessMode === "charge_grid"
+                      ? "var(--series-bess)"
+                      : pt.bessMode === "discharge"
+                        ? "var(--series-biomass)"
+                        : "var(--border)";
+                return (
+                  <g key={`ill-${pt.hour}`}>
+                    <rect x={x} y={62 - pvH} width={14} height={pvH} rx={2} fill="var(--series-pv)" opacity={0.38} />
+                    <rect x={x} y={62 - Math.round((pt.load / 100) * 54)} width={14} height={2} fill="var(--series-load)" />
+                    <circle cx={x + 7} cy={loadY} r={1.8} fill="var(--series-load)" />
+                    <rect x={x} y={67} width={14} height={10} rx={2} fill={modeColor} />
+                  </g>
+                );
+              })}
+              {[0, 6, 12, 18, 23].map((hr) => (
+                <text
+                  key={`hr-lbl-${hr}`}
+                  x={hr * 20 + 9}
+                  y={91}
+                  textAnchor="middle"
+                  fontSize={10}
+                  fill="var(--muted)"
+                >
+                  {String(hr).padStart(2, "0")}
+                </text>
+              ))}
+            </svg>
+
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: "0.75rem",
+                marginTop: "0.375rem",
+                fontSize: "0.76rem",
+                color: "var(--text)",
+              }}
+            >
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: "var(--series-pv)", opacity: 0.65, display: "inline-block" }} />
+                PV
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                <span style={{ width: 10, height: 3, background: "var(--series-load)", display: "inline-block" }} />
+                {tr(lang, "Load", "Beban", "負荷")}
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: "var(--success)", display: "inline-block" }} />
+                {tr(lang, "Charge (PV)", "Isi (PV)", "充電(PV)")}
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: "var(--series-bess)", display: "inline-block" }} />
+                {tr(lang, "Charge (Grid/LWBP)", "Isi (Grid/LWBP)", "充電(系統)")}
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: "var(--series-biomass)", display: "inline-block" }} />
+                {tr(lang, "Discharge", "Discharge", "放電")}
+              </span>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                <span style={{ width: 10, height: 10, borderRadius: 2, background: "var(--border)", display: "inline-block" }} />
+                {tr(lang, "Hold", "Tahan", "待機")}
+              </span>
+            </div>
           </div>
 
           <label className="check-row">
@@ -1016,6 +1248,197 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
             </>
           )}
 
+          {active.pv && (
+            <div className="sec">
+              <div className="card-header" style={{ marginBottom: "0.5rem" }}>
+                <h3 style={{ margin: 0 }}>
+                  {tr(
+                    lang,
+                    "PV Output Flow Control (BESS vs Direct to Grid)",
+                    "Kontrol Aliran Output PV (Baterai vs Langsung ke Grid)",
+                    "PV出力ルーティング制御（蓄電池 vs 系統直接）",
+                  )}
+                </h3>
+                <span className="chip">
+                  {isSldDetail && sldPvGroups.length > 0
+                    ? tr(lang, "Synced with SLD", "Terhubung ke SLD", "SLD連動")
+                    : tr(lang, "Split Mode", "Mode Pembagian", "分割モード")}
+                </span>
+              </div>
+
+              {isSldDetail && sldPvGroups.length > 0 ? (
+                <>
+                  <p className="note" style={{ marginBottom: "0.625rem" }}>
+                    {tr(
+                      lang,
+                      "Set the flow target for each PV group from your SLD diagram so part of your solar can charge the battery while another part goes directly to the Grid.",
+                      "Atur tujuan aliran daya untuk setiap grup PV dari diagram SLD Anda, sehingga sebagian surya dapat mengisi baterai sementara sebagian lain langsung disalurkan ke Grid.",
+                      "SLD図の各PVグループごとに送電先を設定できます（一部は蓄電池充電、一部は系統へ直接送電など）。",
+                    )}
+                  </p>
+                  <div style={{ display: "grid", gap: "0.625rem" }}>
+                    {sldPvGroups.map((grp) => (
+                      <div
+                        key={grp.group_id}
+                        style={{
+                          display: "grid",
+                          gridTemplateColumns: "minmax(0, 1fr) auto",
+                          gap: "0.5rem 0.75rem",
+                          alignItems: "center",
+                          padding: "0.625rem 0.75rem",
+                          borderRadius: "var(--radius-md)",
+                          border: "1px solid var(--border)",
+                          background: "var(--surface-subtle)",
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 600, color: "var(--navytext)" }}>{grp.label}</div>
+                          <div className="note tabular-nums">
+                            {tr(lang, "Share of total PV:", "Porsi dari total PV:", "PV総容量に対する割合:")}{" "}
+                            <strong>{Math.round(grp.share_fraction * 1000) / 10}%</strong>
+                          </div>
+                        </div>
+                        <select
+                          aria-label={tr(
+                            lang,
+                            `PV routing target for ${grp.label}`,
+                            `Tujuan aliran daya untuk ${grp.label}`,
+                            `${grp.label} の送電先`,
+                          )}
+                          value={grp.target}
+                          onChange={(e) => {
+                            const nextTarget = e.target.value as PvRoutingTarget;
+                            const nextGroups = sldPvGroups.map((item) =>
+                              item.group_id === grp.group_id ? { ...item, target: nextTarget } : item,
+                            );
+                            const allDefault = nextGroups.every((item) => item.target === "hybrid_default");
+                            commitPvRoutingRules(allDefault ? null : nextGroups);
+                          }}
+                        >
+                          {(["hybrid_default", "bess_priority", "grid_direct", "load_only"] as PvRoutingTarget[]).map(
+                            (tgt) => (
+                              <option key={tgt} value={tgt}>
+                                {formatPvRoutingTargetLabel(tgt, lang)}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                  {currentRoutingRules && currentRoutingRules.length > 0 && (
+                    <div className="actions-inline" style={{ marginTop: "0.5rem" }}>
+                      <button
+                        type="button"
+                        className="btn ghost btn-sm"
+                        onClick={() => commitPvRoutingRules(null)}
+                      >
+                        {tr(lang, "Reset All PV to Hybrid Normal", "Reset Semua PV ke Hybrid Normal", "すべて標準ハイブリッドに戻す")}
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={simpleSplitEnabled}
+                      onChange={(e) =>
+                        applySimplePvSplit(e.target.checked, simpleGridPct, simplePrimaryTarget)
+                      }
+                    />
+                    <span>
+                      {tr(
+                        lang,
+                        "Split PV output manually between Battery/Hybrid and Direct to Grid",
+                        "Atur pembagian output PV secara manual (Baterai vs Langsung ke Grid)",
+                        "PV出力を蓄電池優先と系統直接送電に手動で分割する",
+                      )}
+                    </span>
+                  </label>
+
+                  {simpleSplitEnabled && (
+                    <div
+                      style={{
+                        marginTop: "0.5rem",
+                        padding: "0.75rem",
+                        borderRadius: "var(--radius-md)",
+                        border: "1px solid var(--border)",
+                        background: "var(--surface-subtle)",
+                      }}
+                    >
+                      <div className="grid-2">
+                        <div className="fld" style={{ marginTop: 0 }}>
+                          <div className="label-row">
+                            <label htmlFor="pv-split-grid-pct">
+                              {tr(lang, "Direct to Grid Share (%)", "Porsi Langsung ke Grid (%)", "系統直接送電の割合 (%)")}
+                            </label>
+                            <span className="unit tabular-nums">
+                              {simpleGridPct}% Grid / {100 - simpleGridPct}% BESS
+                            </span>
+                          </div>
+                          <input
+                            id="pv-split-grid-pct"
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={5}
+                            value={simpleGridPct}
+                            onChange={(e) =>
+                              applySimplePvSplit(true, Number(e.target.value), simplePrimaryTarget)
+                            }
+                          />
+                        </div>
+                        <div className="fld" style={{ marginTop: 0 }}>
+                          <label htmlFor="pv-split-primary-target">
+                            {tr(
+                              lang,
+                              "Remaining PV Role",
+                              "Peran Porsi PV Sisanya",
+                              "残りPVの優先動作",
+                            )}
+                          </label>
+                          <select
+                            id="pv-split-primary-target"
+                            value={simplePrimaryTarget}
+                            onChange={(e) =>
+                              applySimplePvSplit(
+                                true,
+                                simpleGridPct,
+                                e.target.value as "bess_priority" | "hybrid_default",
+                              )
+                            }
+                          >
+                            <option value="bess_priority">
+                              {formatPvRoutingTargetLabel("bess_priority", lang)}
+                            </option>
+                            <option value="hybrid_default">
+                              {formatPvRoutingTargetLabel("hybrid_default", lang)}
+                            </option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {hasGridDirectTarget && exportBlocked && (
+                <div className="warn" role="alert" style={{ marginTop: "0.625rem" }}>
+                  <p style={{ margin: 0 }}>
+                    {tr(
+                      lang,
+                      "Grid export is currently blocked (Zero-Export policy or Allow Export unchecked). The 'Direct to Grid' PV portion will be curtailed unless grid export is enabled.",
+                      "Ekspor ke Grid saat ini diblokir (kebijakan Zero-Export aktif atau izin ekspor belum dicentang). Porsi PV 'Langsung ke Grid' akan terpangkas (curtailment) jika ekspor tidak diaktifkan.",
+                      "現在、系統への逆潮流がブロックされています（Zero-Exportまたは逆潮流不許可）。「系統直接送電」分のPV電力は出力抑制（Curtailment）されます。",
+                    )}
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
+
           {activeStrategy === "custom_ems" && (
             <div className="sec">
               <div className="card-header" style={{ marginBottom: "0.5rem" }}>
@@ -1061,6 +1484,271 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
                   );
                 })}
               </div>
+
+              {active.bess && (
+                <div className="sec">
+                  <div className="card-header" style={{ marginBottom: "0.5rem" }}>
+                    <h3 style={{ margin: 0 }}>
+                      {tr(
+                        lang,
+                        "2. 24-Hour Battery Operating Schedule",
+                        "2. Jadwal Operasi Baterai 24 Jam (Isi, Tahan, Kuras)",
+                        "2. 24時間蓄電池運用スケジュール（充電・待機・放電）",
+                      )}
+                    </h3>
+                    <span className="chip">
+                      {extractedSchedule
+                        ? tr(lang, "24h Schedule Active", "Jadwal 24 Jam Aktif", "24時間スケジュール有効")
+                        : tr(lang, "Condition Preset Active", "Preset Berbasis Kondisi", "条件ベースプリセット")}
+                    </span>
+                  </div>
+                  <p className="note" style={{ marginBottom: "0.625rem" }}>
+                    {tr(
+                      lang,
+                      "Pick an operating mode brush below, then click hour buttons (00:00 to 23:00) to control when the battery charges, holds, or discharges.",
+                      "Pilih mode aksi di bawah ini, lalu klik tombol jam (00:00 sampai 23:00) untuk mengatur kapan baterai mengisi daya, menahan SOC, atau mengeluarkan daya.",
+                      "下のモードを選択し、時間ボタン（00:00〜23:00）をクリックして蓄電池の充電・待機・放電時間帯を設定します。",
+                    )}
+                  </p>
+
+                  <div
+                    role="group"
+                    aria-label={tr(lang, "Battery schedule brush selector", "Pemilih mode jadwal baterai", "蓄電池スケジュールモード選択")}
+                    style={{
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: "0.5rem",
+                      marginBottom: "0.625rem",
+                    }}
+                  >
+                    {(
+                      [
+                        {
+                          id: "charge_pv" as const,
+                          code: "PV",
+                          label: tr(lang, "Charge from PV", "Isi dari PV", "PVから充電"),
+                          bg: "var(--successbg)",
+                          fg: "var(--success)",
+                          bd: "var(--success)",
+                        },
+                        {
+                          id: "charge_grid" as const,
+                          code: "PV+G",
+                          label: tr(lang, "Charge PV + Grid", "Isi dari PV + Grid", "PV+系統から充電"),
+                          bg: "var(--tertiary)",
+                          fg: "var(--navytext)",
+                          bd: "var(--series-bess)",
+                        },
+                        {
+                          id: "hold" as const,
+                          code: "Hold",
+                          label: tr(lang, "Hold (Surplus to Grid)", "Tahan (Surplus ke Grid)", "待機（余剰は系統へ）"),
+                          bg: "var(--surface-subtle)",
+                          fg: "var(--text)",
+                          bd: "var(--field)",
+                        },
+                        {
+                          id: "discharge" as const,
+                          code: "Dis",
+                          label: tr(lang, "Discharge to Load", "Discharge (Kuras)", "負荷へ放電"),
+                          bg: "var(--warnbg)",
+                          fg: "var(--warntext)",
+                          bd: "var(--warntext)",
+                        },
+                      ]
+                    ).map((brush) => {
+                      const selected = activeBrush === brush.id;
+                      return (
+                        <button
+                          key={brush.id}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => setActiveBrush(brush.id)}
+                          style={{
+                            display: "inline-flex",
+                            alignItems: "center",
+                            gap: "0.375rem",
+                            padding: "0.4rem 0.7rem",
+                            borderRadius: "var(--radius-sm)",
+                            background: brush.bg,
+                            color: brush.fg,
+                            border: selected ? `2px solid ${brush.bd}` : "1px solid var(--border)",
+                            fontWeight: selected ? 700 : 500,
+                            fontSize: "0.82rem",
+                            cursor: "pointer",
+                          }}
+                        >
+                          <span>[{brush.code}]</span>
+                          <span>{brush.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    role="group"
+                    aria-label={tr(lang, "24-hour battery schedule grid", "Grid jadwal baterai 24 jam", "24時間蓄電池スケジュールグリッド")}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "repeat(auto-fill, minmax(3.5rem, 1fr))",
+                      gap: "0.375rem",
+                    }}
+                  >
+                    {activeSchedule24h.map((mode, hr) => {
+                      const styleMap: Record<BessHourAction, { bg: string; fg: string; bd: string; tag: string }> = {
+                        charge_pv: { bg: "var(--successbg)", fg: "var(--success)", bd: "var(--success)", tag: "PV" },
+                        charge_grid: { bg: "var(--tertiary)", fg: "var(--navytext)", bd: "var(--series-bess)", tag: "PV+G" },
+                        hold: { bg: "var(--surface-subtle)", fg: "var(--text)", bd: "var(--border)", tag: "Hold" },
+                        discharge: { bg: "var(--warnbg)", fg: "var(--warntext)", bd: "var(--warntext)", tag: "Dis" },
+                      };
+                      const st = styleMap[mode];
+                      return (
+                        <button
+                          key={`sched-hr-${hr}`}
+                          type="button"
+                          className="tabular-nums"
+                          onClick={() => {
+                            const next = [...activeSchedule24h];
+                            next[hr] = activeBrush;
+                            applySchedule24h(next);
+                          }}
+                          style={{
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            padding: "0.35rem 0.25rem",
+                            borderRadius: "var(--radius-sm)",
+                            border: `1px solid ${st.bd}`,
+                            background: st.bg,
+                            color: st.fg,
+                            fontSize: "0.78rem",
+                            lineHeight: 1.25,
+                            cursor: "pointer",
+                          }}
+                        >
+                          <strong>{String(hr).padStart(2, "0")}:00</strong>
+                          <span style={{ fontSize: "0.68rem" }}>{st.tag}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="actions-inline" style={{ marginTop: "0.5rem", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="btn ghost btn-sm"
+                      onClick={() => applySchedule24h(getDefaultBatterySchedule())}
+                    >
+                      {tr(lang, "Apply Solar Day + Evening Discharge", "Pola Siang Isi PV + Malam Discharge", "昼PV充電+夜放電パターン")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn ghost btn-sm"
+                      onClick={() => applySchedule24h(Array.from({ length: 24 }, () => "hold"))}
+                    >
+                      {tr(lang, "Set All Hold", "Set Semua Tahan", "すべて待機に設定")}
+                    </button>
+                  </div>
+
+                  {hasChargeGridHour && !dp.allow_grid_import && (
+                    <div className="warn" role="status" style={{ marginTop: "0.625rem" }}>
+                      <div className="actions-inline" style={{ justifyContent: "space-between", flexWrap: "wrap" }}>
+                        <p style={{ margin: 0 }}>
+                          {tr(
+                            lang,
+                            "You scheduled 'Charge PV + Grid', but Grid Import is currently unchecked.",
+                            "Anda menjadwalkan 'Isi dari PV + Grid', tetapi izin impor listrik dari Grid belum dicentang.",
+                            "「PV+系統から充電」が設定されていますが、系統受電の許可がオフです。",
+                          )}
+                        </p>
+                        <button
+                          type="button"
+                          className="btn ghost btn-sm"
+                          onClick={() =>
+                            updateProject((p) => ({
+                              ...p,
+                              simulation: {
+                                ...p.simulation,
+                                dispatch_params: { ...p.simulation.dispatch_params, allow_grid_import: true },
+                              },
+                            }))
+                          }
+                        >
+                          {tr(lang, "Enable Grid Import", "Aktifkan Impor Grid", "系統受電を許可")}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid-2" style={{ marginTop: "0.75rem" }}>
+                    <div className="fld" style={{ marginTop: 0 }}>
+                      <label htmlFor="sched-reserve-soc">
+                        {tr(lang, "Minimum Reserve SOC (%)", "Batas Cadangan Minimum SOC (%)", "最小予備SOC下限 (%)")}
+                      </label>
+                      <input
+                        id="sched-reserve-soc"
+                        type="number"
+                        className="tabular-nums"
+                        min={5}
+                        max={90}
+                        value={Math.round(reserveSocFraction * 100)}
+                        onChange={(e) => {
+                          const v = Number(e.target.value) / 100;
+                          if (Number.isFinite(v)) {
+                            applySchedule24h(activeSchedule24h, v, maxSocFraction);
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="fld" style={{ marginTop: 0 }}>
+                      <label htmlFor="sched-max-soc">
+                        {tr(lang, "Maximum Charge SOC (%)", "Batas Pengisian Maksimum SOC (%)", "最大充電SOC上限 (%)")}
+                      </label>
+                      <input
+                        id="sched-max-soc"
+                        type="number"
+                        className="tabular-nums"
+                        min={20}
+                        max={100}
+                        value={Math.round(maxSocFraction * 100)}
+                        onChange={(e) => {
+                          const v = Number(e.target.value) / 100;
+                          if (Number.isFinite(v)) {
+                            applySchedule24h(activeSchedule24h, reserveSocFraction, v);
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <div className="sec">
+                <button
+                  type="button"
+                  className="btn ghost btn-sm"
+                  aria-expanded={advancedRulesOpen}
+                  onClick={() => setAdvancedRulesOpen(!advancedRulesOpen)}
+                >
+                  {advancedRulesOpen
+                    ? tr(
+                        lang,
+                        "Hide Advanced Mode (Detailed Rules Table & JSON)",
+                        "Sembunyikan Mode Lanjutan (Tabel Aturan Detail & JSON)",
+                        "詳細モードを閉じる（ルールテーブル・JSON）",
+                      )
+                    : tr(
+                        lang,
+                        "Open Advanced Mode (Detailed Rules Table, Visual Builder & JSON)",
+                        "Buka Mode Lanjutan (Tabel Aturan Detail, Perakit Visual & JSON)",
+                        "詳細モードを開く（ルールテーブル・ビジュアルビルダー・JSON）",
+                      )}
+                </button>
+              </div>
+
+              {advancedRulesOpen && (
+                <div>
 
               {activeRuleSet.params && Object.keys(activeRuleSet.params).length > 0 && (
                 <div className="sec">
@@ -1599,6 +2287,8 @@ export default function HybridEmsPage({ params }: { params: Promise<{ projectId:
                   </div>
                 )}
               </div>
+                </div>
+              )}
             </div>
           )}
         </section>

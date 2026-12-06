@@ -12,7 +12,7 @@ from app.hybrid.bess import BESSConfig
 from app.hybrid.biomass import BiomassConfig, resolve_biomass_config
 from app.hybrid.components import PVWattsConfig
 from app.hybrid.diesel import DieselConfig, resolve_diesel_config
-from app.hybrid.dispatch import DispatchConfig
+from app.hybrid.dispatch import DispatchConfig, PvRoutingGroupRule
 from app.hybrid.finance import (
     FinanceResult,
     resolve_finance_config,
@@ -192,6 +192,19 @@ def _parse_dispatch_config(sim_raw: dict[str, Any]) -> DispatchConfig | None:
     params = sim_raw.get("dispatch_params") or {}
     peak_hours_raw = params.get("peak_hours", (17, 18, 19, 20, 21))
     off_peak_raw = params.get("off_peak_hours", (0, 1, 2, 3, 4, 5))
+    pv_routing_raw = params.get("pv_routing_rules")
+    pv_routing_rules: tuple[PvRoutingGroupRule, ...] | None = None
+    if pv_routing_raw:
+        pv_routing_rules = tuple(
+            PvRoutingGroupRule(
+                group_id=str(item["group_id"]),
+                label=str(item.get("label") or item["group_id"]),
+                share_fraction=float(item["share_fraction"]),
+                target=item.get("target", "hybrid_default"),
+            )
+            for item in pv_routing_raw
+        )
+
     return DispatchConfig(
         strategy=sim_raw.get("dispatch_strategy", "self_consumption"),
         allow_grid_import=bool(params.get("allow_grid_import", False)),
@@ -208,6 +221,7 @@ def _parse_dispatch_config(sim_raw: dict[str, Any]) -> DispatchConfig | None:
         wbp_start_hour=int(params.get("wbp_start_hour", 18)),
         wbp_end_hour=int(params.get("wbp_end_hour", 22)),
         ems_rules=params.get("ems_rules"),
+        pv_routing_rules=pv_routing_rules,
     )
 
 

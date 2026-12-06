@@ -471,6 +471,8 @@ def _build_simulation_response(
     }
     if result.electrical_summary is not None:
         out["electrical_summary"] = result.electrical_summary
+    if result.ems_summary is not None:
+        out["ems_summary"] = result.ems_summary
 
     if req.output_options.include_daily:
         out["daily"] = [asdict(row) for row in result.daily]
@@ -501,6 +503,11 @@ def _build_simulation_response(
             "biomass_status": list(result.biomass_status) if result.biomass_status else None,
             "diesel_status": list(result.diesel_status) if result.diesel_status else None,
             "trace_reason": (
+                list(result.trace_reasons)
+                if (req.output_options.include_trace_reasons and result.trace_reasons)
+                else None
+            ),
+            "trace_reasons": (
                 list(result.trace_reasons)
                 if (req.output_options.include_trace_reasons and result.trace_reasons)
                 else None
