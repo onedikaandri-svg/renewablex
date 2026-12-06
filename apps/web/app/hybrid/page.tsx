@@ -12,10 +12,13 @@ import {
   IconSliders,
   IconTrash,
   IconUpload,
+  IconUsers,
 } from "@/components/Icons";
 import CloudWorkspaceBar from "@/components/hybrid/CloudWorkspaceBar";
 import { ViabilityChip } from "@/components/hybrid/HybridShell";
+import ShareProjectModal from "@/components/hybrid/ShareProjectModal";
 import { useToast } from "@/components/Toast";
+import { useAuth } from "@/lib/auth-context";
 import { syncProjectDeleteInBackground } from "@/lib/cloud-sync-bridge";
 import { downloadFile, formatNumber } from "@/lib/format";
 import {
@@ -31,15 +34,22 @@ import {
 } from "@/lib/hybrid-storage";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
+import { getProjectRole, type ProjectRole } from "@/lib/supabase-hybrid-sync";
+
+type ProjectFilterTab = "all" | "mine" | "shared";
 
 export default function HybridProjectsPage() {
   const router = useRouter();
   const { pushToast } = useToast();
   const { lang } = usePreferences();
+  const { configured, user } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [projects, setProjects] = useState<HybridProjectConfig[]>([]);
   const [resultsMap, setResultsMap] = useState<Record<string, HybridSimulateResponse | null>>({});
+  const [rolesMap, setRolesMap] = useState<Record<string, ProjectRole>>({});
+  const [filterTab, setFilterTab] = useState<ProjectFilterTab>("all");
+  const [shareTarget, setShareTarget] = useState<{ id: string; name: string } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -47,10 +57,13 @@ export default function HybridProjectsPage() {
     const items = listProjects();
     setProjects(items);
     const map: Record<string, HybridSimulateResponse | null> = {};
+    const rMap: Record<string, ProjectRole> = {};
     for (const p of items) {
       map[p.id] = getSimulationResult(p.id);
+      rMap[p.id] = getProjectRole(p.id);
     }
     setResultsMap(map);
+    setRolesMap(rMap);
     setReady(true);
   }, []);
 
@@ -175,6 +188,15 @@ export default function HybridProjectsPage() {
     }
   }
 
+  const myCount = projects.filter((p) => (rolesMap[p.id] ?? "owner") === "owner").length;
+  const sharedCount = projects.length - myCount;
+  const filteredProjects = projects.filter((p) => {
+    const r = rolesMap[p.id] ?? "owner";
+    if (filterTab === "mine") return r === "owner";
+    if (filterTab === "shared") return r !== "owner";
+    return true;
+  });
+
   return (
     <>
       <div className="page-head">
@@ -291,125 +313,227 @@ export default function HybridProjectsPage() {
           </div>
         </div>
       ) : (
-        <div className="grid-3">
-          {projects.map((p) => {
-            const res = resultsMap[p.id];
-            const isStale = Boolean(res && isSimulationResultStale(p, res));
-            const isConfirmingDelete = confirmDeleteId === p.id;
-            return (
-              <article key={p.id} className="project-card">
-                <div>
-                  <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.5rem" }}>
-                    <span className="chip">{p.project.currency_code}</span>
-                    <ViabilityChip status={res?.finance_summary?.viability_status ?? null} stale={isStale} />
-                  </div>
-                  <h3>{p.project.project_name}</h3>
-                  <p className="note tabular-nums">
-                    {tr(lang, "Coordinates", "Koordinat", "座標")}: {p.project.latitude.toFixed(2)}, {p.project.longitude.toFixed(2)} ({p.project.timezone})
-                  </p>
-                  <p className="note tabular-nums">
-                    PV {formatNumber(p.components.pv.capacity_kwp, lang, 0)} kWp
-                    {p.components.bess.enabled ? ` | BESS ${formatNumber(p.components.bess.nominal_capacity_kwh, lang, 0)} kWh` : ""}
-                    {p.components.biomass.enabled ? ` | Biomass ${formatNumber(p.components.biomass.rated_capacity_kw, lang, 0)} kW` : ""}
-                    {p.components.diesel?.enabled ? ` | Diesel ${formatNumber(p.components.diesel.rated_capacity_kw, lang, 0)} kW` : ""}
-                  </p>
-                  <p className="note">
-                    {tr(lang, "Updated", "Diperbarui", "最終更新")}:{" "}
-                    {new Date(p.updatedAt).toLocaleString(tr(lang, "en-US", "id-ID", "ja-JP"))}
-                  </p>
-                </div>
+        <>
+          <div
+            role="tablist"
+            aria-label={tr(lang, "Filter projects", "Filter daftar proyek", "プロジェクトの絞り込み")}
+            className="seg"
+            style={{ marginBottom: "1rem", flexWrap: "wrap" }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterTab === "all"}
+              className={filterTab === "all" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+              style={{ minHeight: "44px" }}
+              onClick={() => setFilterTab("all")}
+            >
+              {tr(lang, `All (${projects.length})`, `Semua (${projects.length})`, `すべて (${projects.length})`)}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterTab === "mine"}
+              className={filterTab === "mine" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+              style={{ minHeight: "44px" }}
+              onClick={() => setFilterTab("mine")}
+            >
+              {tr(lang, `My Projects (${myCount})`, `Proyek Saya (${myCount})`, `マイプロジェクト (${myCount})`)}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterTab === "shared"}
+              className={filterTab === "shared" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+              style={{ minHeight: "44px" }}
+              onClick={() => setFilterTab("shared")}
+            >
+              {tr(lang, `Shared with Me (${sharedCount})`, `Dibagikan ke Saya (${sharedCount})`, `共有されたプロジェクト (${sharedCount})`)}
+            </button>
+          </div>
 
-                <div className="actions-inline">
-                  <Link href={`/hybrid/${p.id}/location`} className="btn btn-sm primary">
-                    <IconSliders size={14} />
-                    {tr(lang, "Open Configuration", "Atur Proyek", "設定を開く")}
-                  </Link>
-                  {res && (
-                    <Link href={`/hybrid/${p.id}/results`} className="btn btn-sm ghost">
-                      <IconBarChart size={14} />
-                      {tr(lang, "View Results", "Lihat Hasil", "結果を見る")}
-                    </Link>
-                  )}
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-icon ghost"
-                    aria-label={tr(
+          {filteredProjects.length === 0 ? (
+            <div className="state">
+              <p style={{ margin: 0 }}>
+                {filterTab === "shared"
+                  ? tr(
                       lang,
-                      `Duplicate project ${p.project.project_name}`,
-                      `Duplikat proyek ${p.project.project_name}`,
-                      `プロジェクト ${p.project.project_name} を複製`,
-                    )}
-                    title={tr(lang, "Duplicate project", "Duplikat proyek", "プロジェクトを複製")}
-                    onClick={() => handleDuplicate(p.id)}
-                  >
-                    <IconCopy size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-icon ghost"
-                    aria-label={tr(
+                      "No projects have been shared with your account yet.",
+                      "Belum ada proyek yang dibagikan ke akun Anda.",
+                      "アカウントに共有されたプロジェクトはまだありません。",
+                    )
+                  : tr(
                       lang,
-                      `Export JSON for project ${p.project.project_name}`,
-                      `Ekspor JSON proyek ${p.project.project_name}`,
-                      `プロジェクト ${p.project.project_name} のJSONを出力`,
+                      "No personal projects match this filter.",
+                      "Belum ada proyek pribadi pada filter ini.",
+                      "このフィルターに一致するマイプロジェクトはありません。",
                     )}
-                    title={tr(lang, "Export JSON", "Ekspor JSON", "JSON出力")}
-                    onClick={() => handleExport(p)}
-                  >
-                    <IconDownload size={15} />
-                  </button>
+              </p>
+            </div>
+          ) : (
+            <div className="grid-3">
+              {filteredProjects.map((p) => {
+                const res = resultsMap[p.id];
+                const isStale = Boolean(res && isSimulationResultStale(p, res));
+                const isConfirmingDelete = confirmDeleteId === p.id;
+                const role = rolesMap[p.id] ?? "owner";
+                const isOwner = role === "owner";
+                const roleLabel =
+                  role === "owner"
+                    ? tr(lang, "Owner", "Owner", "オーナー")
+                    : role === "editor"
+                      ? tr(lang, "Editor", "Editor", "編集者")
+                      : tr(lang, "Viewer", "Viewer", "閲覧者");
 
-                  {isConfirmingDelete ? (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-sm danger-ghost"
-                        aria-label={tr(
-                          lang,
-                          `Confirm delete project ${p.project.project_name}`,
-                          `Yakin hapus proyek ${p.project.project_name}`,
-                          `プロジェクト ${p.project.project_name} の削除を確定`,
-                        )}
-                        onClick={() => handleConfirmDelete(p.id, p.project.project_name)}
-                      >
-                        {tr(lang, "Confirm Delete", "Yakin Hapus", "削除を確定")}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm ghost"
-                        aria-label={tr(
-                          lang,
-                          `Cancel delete project ${p.project.project_name}`,
-                          `Batal hapus proyek ${p.project.project_name}`,
-                          `プロジェクト ${p.project.project_name} の削除をキャンセル`,
-                        )}
-                        onClick={() => setConfirmDeleteId(null)}
-                      >
-                        {tr(lang, "Cancel", "Batal", "キャンセル")}
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-icon danger-ghost"
-                      aria-label={tr(
-                        lang,
-                        `Delete project ${p.project.project_name}`,
-                        `Hapus proyek ${p.project.project_name}`,
-                        `プロジェクト ${p.project.project_name} を削除`,
+                return (
+                  <article key={p.id} className="project-card">
+                    <div>
+                      <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.5rem" }}>
+                        <div className="actions-inline" style={{ gap: "0.35rem" }}>
+                          <span className="chip">{p.project.currency_code}</span>
+                          <span className={role === "viewer" ? "chip chip-marginal" : "chip"}>
+                            {roleLabel}
+                          </span>
+                        </div>
+                        <ViabilityChip status={res?.finance_summary?.viability_status ?? null} stale={isStale} />
+                      </div>
+                      <h3>{p.project.project_name}</h3>
+                      <p className="note tabular-nums">
+                        {tr(lang, "Coordinates", "Koordinat", "座標")}: {p.project.latitude.toFixed(2)}, {p.project.longitude.toFixed(2)} ({p.project.timezone})
+                      </p>
+                      <p className="note tabular-nums">
+                        PV {formatNumber(p.components.pv.capacity_kwp, lang, 0)} kWp
+                        {p.components.bess.enabled ? ` | BESS ${formatNumber(p.components.bess.nominal_capacity_kwh, lang, 0)} kWh` : ""}
+                        {p.components.biomass.enabled ? ` | Biomass ${formatNumber(p.components.biomass.rated_capacity_kw, lang, 0)} kW` : ""}
+                        {p.components.diesel?.enabled ? ` | Diesel ${formatNumber(p.components.diesel.rated_capacity_kw, lang, 0)} kW` : ""}
+                      </p>
+                      <p className="note">
+                        {tr(lang, "Updated", "Diperbarui", "最終更新")}:{" "}
+                        {new Date(p.updatedAt).toLocaleString(tr(lang, "en-US", "id-ID", "ja-JP"))}
+                      </p>
+                    </div>
+
+                    <div className="actions-inline">
+                      <Link href={`/hybrid/${p.id}/location`} className="btn btn-sm primary">
+                        <IconSliders size={14} />
+                        {role === "viewer"
+                          ? tr(lang, "View Project", "Lihat Proyek", "プロジェクトを見る")
+                          : tr(lang, "Open Configuration", "Atur Proyek", "設定を開く")}
+                      </Link>
+                      {res && (
+                        <Link href={`/hybrid/${p.id}/results`} className="btn btn-sm ghost">
+                          <IconBarChart size={14} />
+                          {tr(lang, "View Results", "Lihat Hasil", "結果を見る")}
+                        </Link>
                       )}
-                      title={tr(lang, "Delete project", "Hapus proyek", "プロジェクトを削除")}
-                      onClick={() => setConfirmDeleteId(p.id)}
-                    >
-                      <IconTrash size={15} />
-                    </button>
-                  )}
-                </div>
-              </article>
-            );
-          })}
-        </div>
+                      {isOwner && configured && user && (
+                        <button
+                          type="button"
+                          className="btn btn-sm ghost"
+                          aria-label={tr(
+                            lang,
+                            `Share project ${p.project.project_name}`,
+                            `Bagikan proyek ${p.project.project_name}`,
+                            `プロジェクト ${p.project.project_name} を共有`,
+                          )}
+                          title={tr(lang, "Share project", "Bagikan proyek", "プロジェクトを共有")}
+                          onClick={() => setShareTarget({ id: p.id, name: p.project.project_name })}
+                        >
+                          <IconUsers size={14} />
+                          {tr(lang, "Share", "Bagikan", "共有")}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-icon ghost"
+                        aria-label={tr(
+                          lang,
+                          `Duplicate project ${p.project.project_name}`,
+                          `Duplikat proyek ${p.project.project_name}`,
+                          `プロジェクト ${p.project.project_name} を複製`,
+                        )}
+                        title={tr(lang, "Duplicate project", "Duplikat proyek", "プロジェクトを複製")}
+                        onClick={() => handleDuplicate(p.id)}
+                      >
+                        <IconCopy size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-icon ghost"
+                        aria-label={tr(
+                          lang,
+                          `Export JSON for project ${p.project.project_name}`,
+                          `Ekspor JSON proyek ${p.project.project_name}`,
+                          `プロジェクト ${p.project.project_name} のJSONを出力`,
+                        )}
+                        title={tr(lang, "Export JSON", "Ekspor JSON", "JSON出力")}
+                        onClick={() => handleExport(p)}
+                      >
+                        <IconDownload size={15} />
+                      </button>
+
+                      {isOwner && (
+                        isConfirmingDelete ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm danger-ghost"
+                              aria-label={tr(
+                                lang,
+                                `Confirm delete project ${p.project.project_name}`,
+                                `Yakin hapus proyek ${p.project.project_name}`,
+                                `プロジェクト ${p.project.project_name} の削除を確定`,
+                              )}
+                              onClick={() => handleConfirmDelete(p.id, p.project.project_name)}
+                            >
+                              {tr(lang, "Confirm Delete", "Yakin Hapus", "削除を確定")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm ghost"
+                              aria-label={tr(
+                                lang,
+                                `Cancel delete project ${p.project.project_name}`,
+                                `Batal hapus proyek ${p.project.project_name}`,
+                                `プロジェクト ${p.project.project_name} の削除をキャンセル`,
+                              )}
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              {tr(lang, "Cancel", "Batal", "キャンセル")}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-icon danger-ghost"
+                            aria-label={tr(
+                              lang,
+                              `Delete project ${p.project.project_name}`,
+                              `Hapus proyek ${p.project.project_name}`,
+                              `プロジェクト ${p.project.project_name} を削除`,
+                            )}
+                            title={tr(lang, "Delete project", "Hapus proyek", "プロジェクトを削除")}
+                            onClick={() => setConfirmDeleteId(p.id)}
+                          >
+                            <IconTrash size={15} />
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
+
+      <ShareProjectModal
+        open={shareTarget !== null}
+        projectId={shareTarget?.id ?? ""}
+        projectName={shareTarget?.name ?? ""}
+        onClose={() => setShareTarget(null)}
+      />
     </>
   );
 }
