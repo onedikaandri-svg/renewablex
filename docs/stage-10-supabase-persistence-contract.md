@@ -1,7 +1,7 @@
 # Kontrak Tahap 10: Skema Database & RLS Persistensi Hybrid Supabase
 
 **Status dokumen:** Kontrak Layer DB / RLS (Brief 1 dari rangkaian Tahap 10).  
-**Migrasi terkait:** `supabase/migrations/0003_hybrid_persistence.sql`  
+**Migrasi terkait:** `supabase/migrations/0003_hybrid_persistence.sql`, `supabase/migrations/0004_project_invite_claim.sql`  
 **Cakupan:** Skema PostgreSQL (Supabase), bucket Storage `hybrid-artifacts`, kebijakan Row Level Security (RLS) Model 1 (Personal Workspace + Share Editor/Viewer), alur migrasi data lokal (`localStorage`) ke cloud, serta panduan setup Supabase untuk pemilik proyek.
 
 ---
@@ -152,6 +152,16 @@ Karena kebijakan `hybrid_projects` membaca `hybrid_project_members` dan kebijaka
 
 Seluruh fungsi di atas dicabut hak eksekusinya dari `public` dan `anon`, lalu diberikan `EXECUTE` hanya kepada role `authenticated`.
 
+### 5.1a Fungsi RPC Klaim Undangan (`0004_project_invite_claim.sql`)
+Untuk menghubungkan undangan proyek yang dikirim sebelum pengguna mendaftar (`hybrid_project_members.user_id is null`), `0004_project_invite_claim.sql` menyediakan fungsi RPC:
+
+- **`public.hybrid_claim_pending_invites()` -> `integer`**
+  - Bertipe `SECURITY DEFINER` dengan `set search_path = public`.
+  - Hak `EXECUTE` dicabut dari `public` dan `anon`, lalu diberikan hanya kepada role `authenticated`.
+  - Mengambil `auth.uid()` dan email terverifikasi dari `auth.jwt() ->> 'email'`. Jika salah satunya kosong/null, mengembalikan `0`.
+  - Memperbarui baris `public.hybrid_project_members` dengan `user_id is null` dan `lower(trim(invited_email)) = lower(trim(email))` menjadi `user_id = auth.uid()` (melewati proyek jika `user_id` tersebut sudah terdaftar sebagai anggota).
+  - Mengembalikan jumlah baris undangan yang berhasil diklaim (`integer`). Setelah klaim berhasil, pengguna langsung lolos kebijakan RLS `SELECT`/`UPDATE` sesuai perannya (`viewer` atau `editor`).
+
 ### 5.2 Matriks Akses Model 1
 
 | Sumber Daya | Owner (`owner_id = auth.uid()`) | Editor (`role = 'editor'`) | Viewer (`role = 'viewer'`) | Non-Member (Login) | Anonim (`anon`) |
@@ -203,12 +213,13 @@ Aturan penting tambahan pada `hybrid_simulation_runs`:
    - Masuk ke dashboard Supabase (`https://supabase.com/dashboard`) lalu pilih **New Project**.
    - Pilih region terdekat dengan pengguna Indonesia, disarankan **Singapore (`ap-southeast-1`)**.
    - Simpan password database dengan aman (jangan dimasukkan ke repositori Git).
-2. **Jalankan Ketiga File Migrasi Secara Berurutan:**
+2. **Jalankan Keempat File Migrasi Secara Berurutan:**
    - Buka menu **SQL Editor** di dashboard Supabase (atau gunakan Supabase CLI `supabase db push` setelah project terhubung).
    - Jalankan file migrasi berurutan:
      1) `supabase/migrations/0001_initial_schema.sql`
      2) `supabase/migrations/0002_align_with_api_v0_2.sql`
      3) `supabase/migrations/0003_hybrid_persistence.sql`
+     4) `supabase/migrations/0004_project_invite_claim.sql`
 3. **Verifikasi Tabel, Bucket, dan RLS:**
    - Buka **Table Editor** / **Database -> Tables**: pastikan tabel `hybrid_projects`, `hybrid_project_members`, `hybrid_simulation_runs`, dan `hybrid_analysis_artifacts` muncul dengan status **RLS Enabled**, serta seluruh tabel screening PV dari `0001`/`0002` tetap ada.
    - Buka **Storage -> Buckets**: pastikan bucket `hybrid-artifacts` berstatus **Private** (`Public = false`).
