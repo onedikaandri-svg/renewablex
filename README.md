@@ -2,7 +2,7 @@
 
 RenewableX is an open-source tool for designing and analysing hybrid energy systems built from solar PV, battery storage (BESS), biomass generation, and an energy management system (EMS). It also keeps a quick PV screening mode for early feasibility checks.
 
-> **Status:** active development, engine version 0.7.0, methodology version 0.3.0.
+> **Status:** active development, engine version 0.8.0, methodology version 0.3.0.
 > **License:** Apache License 2.0.
 > **Scope:** preliminary analysis only. Results are not a substitute for bankable energy-yield studies, detailed engineering, legal or tax advice, or investment due diligence.
 
@@ -12,18 +12,17 @@ The app has two workspaces.
 
 **Quick PV screening (`/`)** takes an annual specific yield and project costs, then returns annual energy, unlevered pre-tax cash flows, NPV, IRR, payback, and a one-variable sensitivity table.
 
-**Hybrid system design (`/hybrid`)** walks through ten steps: project, location and weather, load profile, system schematic, EMS strategy, economics, run, results, compare, and export. The engine behind it:
+**Hybrid system design (`/hybrid`)** walks through ten steps: project, location and weather, load profile, system schematic / SLD, EMS strategy, economics, run, results, compare, and export. The engine behind it:
 
-- simulates every hour of the year (8,760 steps) and aggregates to day, month, year, and project lifetime (up to 40 years);
-- models PV with either a PVWatts-style method or a detailed chain (transposition, cell temperature, single-diode DC model, inverter, itemised losses);
-- models BESS state of charge, efficiency, and calendar plus cycle degradation with replacement;
-- models biomass units with minimum load, ramp rate, up and down times, fuel curves, and fuel supply limits;
-- includes an optional diesel generator and grid connection;
-- dispatches with five built-in strategies (self-consumption, load following, cycle charging, peak shaving, time-of-use arbitrage) or a custom rule set stored as JSON data, never as executable code;
-- closes the power balance every hour and records unmet load and curtailment explicitly;
-- computes LCOE, total net present cost, NPV, IRR, simple and discounted payback, renewable fraction, and avoided emissions;
+- simulates every hour of the year (8,760 steps) and aggregates to day, month, year, and project lifetime (up to 40 years), including 25-year degradation projections;
+- supports component-agnostic topologies across solar PV (PVWatts or detailed single-diode chain), BESS (SOC, efficiency, calendar plus cycle degradation, replacement), biomass, optional diesel generator, and grid connection;
+- models multi-voltage Single Line Diagrams (SLD Detail) with IEC equipment sizing, voltage-mismatch guards, transformer/cable losses, diagnostics, and Bill of Quantities (BoQ);
+- supports Indonesian domain defaults: PLN tariff-group load presets, PLN WBP/LWBP Time-of-Use tariff with 40-hour minimum charge, Zero-Export policy (Permen ESDM No. 2/2024) with curtailment tracking, and ESDM regional grid emission factors;
+- dispatches with five built-in strategies, PV routing rules, 24-hour battery schedules, decision trace, or a custom rule set stored as JSON data, never as executable code;
+- closes the power balance every hour with a 4-layer Energy Balance & Audit workspace (Bus vs Primary balance, Sankey, 12-month matrix, 6 critical moments, and an 8,760-hour forensic inspector);
+- computes LCOE, total net present cost, NPV, IRR, simple and discounted payback, renewable fraction, avoided emissions, and full Project Finance metrics (debt/equity, DSCR, income statement, subsidy sensitivity) alongside pre-flight configuration validation;
 - runs size sweeps, scenario comparison, and tornado plus 5 x 5 sensitivity analysis;
-- exports PDF (print), Excel (`.xlsx`), CSV, and JSON.
+- exports dual-edition A4 Initial Desktop Study PDF reports (Client Edition without internal investment metrics plus optional CAPEX toggle, and Internal Management Edition with full charts, narratives, abbreviations, roadmap, and conclusions), multi-sheet Excel (`.xlsx`) workbooks and Audit Packs, CSV, and JSON.
 
 The web interface is available in English, Indonesian, and Japanese, with IDR or USD display and light and dark themes.
 
@@ -113,10 +112,18 @@ CI runs both sets on every pull request to `main` ([.github/workflows/ci.yml](.g
 | POST | `/v1/hybrid/weather/preview` | Fetch and summarise hourly weather |
 | POST | `/v1/hybrid/load/preview` | Validate and summarise a load profile |
 | POST | `/v1/hybrid/ems/validate` | Validate a custom EMS rule set |
+| GET | `/v1/hybrid/electrical/presets` | Multi-voltage SLD presets and IEC cable sizes |
+| POST | `/v1/hybrid/electrical/validate` | Validate SLD network and compute electrical losses |
+| POST | `/v1/hybrid/electrical/auto-size` | Auto-size IEC transformers and cables |
+| POST | `/v1/hybrid/validate` | Pre-flight validation across active components and modes |
 | POST | `/v1/hybrid/simulate` | Run one hybrid simulation synchronously |
 | POST, GET | `/v1/hybrid/jobs`, `/v1/hybrid/jobs/{job_id}` | Run a long simulation as an async job and poll it |
 | POST, GET | `/v1/hybrid/sweep/jobs`, `/v1/hybrid/sweep/jobs/{job_id}` | Size sweep as an async job (plus `/cancel`) |
 | POST | `/v1/hybrid/sensitivity` | Tornado and 5 x 5 sensitivity for a hybrid case |
+| POST | `/v1/hybrid/capex/preview` | Preview multi-mode CAPEX totals and soft warnings |
+| GET, POST | `/v1/hybrid/boq/template`, `/v1/hybrid/boq/parse` | Download 9-category EPC BoQ template and parse `.xlsx`/`.csv` upload |
+| POST | `/v1/hybrid/audit/hourly` | Hourly forensic inspector slice for Energy Audit |
+| POST | `/v1/hybrid/audit/export` | Multi-sheet Energy Audit Pack (`.xlsx`) |
 | POST | `/v1/hybrid/export/excel` | Multi-sheet Excel report |
 
 Request and response details: [docs/api.md](docs/api.md) for the PV endpoints, and the stage contracts in `docs/` (starting with [docs/hybrid-engine-contract.md](docs/hybrid-engine-contract.md)) for the hybrid endpoints. Changes to these JSON structures need owner approval first.

@@ -28,7 +28,7 @@ The engine's `ALLOWED_ORIGINS` must include this site's address (for local work,
 |---|---|
 | `app/page.tsx` | Quick PV screening |
 | `app/hybrid/` | Hybrid project list, guide, and the ten step pages under `[projectId]/` |
-| `components/hybrid/` | Dashboard, schematic canvas, charts, sweep, sensitivity, print report |
+| `components/hybrid/` | Dashboard, schematic & SLD Detail canvas (`SldDetailCanvas`), `energy-audit/`, `report/` (dual-edition Desktop Study PDF), charts, sweep, sensitivity |
 | `lib/` | API clients, formatting, storage, export helpers, and their tests |
 | `lib/preferences.tsx` | Language (EN, ID, JA), currency, and theme settings |
 
