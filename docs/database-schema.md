@@ -1,7 +1,7 @@
 # RenewableX Database Schema
 
 **Database:** PostgreSQL (Supabase-compatible)
-**Migrations:** `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_align_with_api_v0_2.sql`, `supabase/migrations/0003_hybrid_persistence.sql`, `supabase/migrations/0004_project_invite_claim.sql`, `supabase/migrations/0005_organizations.sql`
+**Migrations:** `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_align_with_api_v0_2.sql`, `supabase/migrations/0003_hybrid_persistence.sql`, `supabase/migrations/0004_project_invite_claim.sql`, `supabase/migrations/0005_organizations.sql`, `supabase/migrations/0006_collaboration_review_audit.sql`
 **Aligned with:** calculation engine API v0.2.0 (`docs/api.md`, `examples/`)
 
 ## Design notes
@@ -153,3 +153,19 @@ Migration `supabase/migrations/0005_organizations.sql` adds company/organization
 - `org_engineer`: Select organization/members; Select/Insert/Update org projects (cannot delete org projects or change `owner_id`/`organization_id`); Full CRUD on runs, artifacts, and Storage.
 - `org_viewer`: Read-only access across organization, members, org projects, runs, artifacts, and Storage.
 - `non_member` and `anon`: Denied on organization tables and org projects; personal projects (`organization_id is null`) remain isolated under Model 1.
+
+## Collaboration, Review/ACC, Comments, and Audit Trail (0006)
+
+Migration `supabase/migrations/0006_collaboration_review_audit.sql` adds project review/approval locking, optimistic `revision` tracking, contextual comments, append-only activity logs, invite links, client-edition read-only share links, organization branding profiles, and in-app notifications. Full contract, trigger guards, RPC definitions, and RLS matrix live in [stage-12-collaboration-contract.md](stage-12-collaboration-contract.md).
+
+### Collaboration entities
+
+| Object | Purpose |
+|---|---|
+| `public.hybrid_projects` (extended) | Adds `status` (`draft`, `in_review`, `changes_requested`, `approved`), `revision`, `last_edited_by`, `approved_by`, `approved_at`, `approved_run_id`, `review_note`, and `is_org_template` |
+| `public.project_comments` | Contextual review comments per step (`step_key`, `parent_id`, `resolved`) |
+| `public.project_activity_logs` | Append-only audit trail (`SELECT` and `INSERT` only for `authenticated`) |
+| `public.organization_invite_links` | Shareable organization invite tokens managed by `owner`/`admin` and redeemed via `org_accept_invite_link` |
+| `public.project_share_links` | External client-edition read-only share links resolved safely via `hybrid_get_shared_project_snapshot` |
+| `public.organization_profiles` | Company legal name, address, logo path, and default report metadata |
+| `public.user_notifications` | Per-user notification inbox for invites, review requests, decisions, and comments |
