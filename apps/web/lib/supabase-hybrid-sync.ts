@@ -45,6 +45,10 @@ export interface SupabaseLikeClient {
       error: { message: string } | null;
     }>;
     signOut: () => Promise<{ error: { message: string } | null }>;
+    resetPasswordForEmail?: (
+      email: string,
+      options?: { redirectTo?: string },
+    ) => Promise<{ error: { message: string } | null }>;
   };
   from: (table: string) => any;
   storage: {

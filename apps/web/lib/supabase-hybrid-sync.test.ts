@@ -12,7 +12,8 @@ import type {
   HybridSweepResult,
 } from "./hybrid-types";
 import { saveProposalMeta } from "./report-narrative";
-import { isSupabaseConfigured } from "./supabase-client";
+import { getSupabaseEnvConfig, isSupabaseConfigured, normalizeSupabaseUrl } from "./supabase-client";
+import { getAccountInitial, sanitizeAuthNextPath, translateAuthError } from "./auth-helpers";
 import {
   hydrateSimulationResultFromCloud,
   isValidUuidV4,
@@ -154,6 +155,44 @@ describe("supabase-client config detection", () => {
     expect(isSupabaseConfigured({ url: "https://demo.supabase.co", anonKey: "" })).toBe(false);
     expect(isSupabaseConfigured({ url: "", anonKey: "anon-key" })).toBe(false);
     expect(isSupabaseConfigured({ url: "https://demo.supabase.co", anonKey: "anon-key" })).toBe(true);
+  });
+
+  it("normalizes Supabase URL by stripping accidental path suffixes like /rest/v1/", () => {
+    expect(normalizeSupabaseUrl("  https://demo.supabase.co/rest/v1/  ")).toBe("https://demo.supabase.co");
+    expect(normalizeSupabaseUrl("https://demo.supabase.co/auth/v1")).toBe("https://demo.supabase.co");
+    expect(normalizeSupabaseUrl("https://demo.supabase.co/")).toBe("https://demo.supabase.co");
+    expect(getSupabaseEnvConfig({ url: "https://demo.supabase.co/rest/v1/", anonKey: "k " }).url).toBe(
+      "https://demo.supabase.co",
+    );
+    expect(normalizeSupabaseUrl("")).toBe("");
+    expect(normalizeSupabaseUrl("not-a-url")).toBe("not-a-url");
+  });
+});
+
+describe("auth-helpers", () => {
+  it("sanitizes auth next path and blocks open redirects or /login loops", () => {
+    expect(sanitizeAuthNextPath(null)).toBe("/hybrid");
+    expect(sanitizeAuthNextPath("")).toBe("/hybrid");
+    expect(sanitizeAuthNextPath("https://evil.example")).toBe("/hybrid");
+    expect(sanitizeAuthNextPath("//evil.example")).toBe("/hybrid");
+    expect(sanitizeAuthNextPath("/login")).toBe("/hybrid");
+    expect(sanitizeAuthNextPath("/login?next=/hybrid")).toBe("/hybrid");
+    expect(sanitizeAuthNextPath("/hybrid/proj-1/system")).toBe("/hybrid/proj-1/system");
+  });
+
+  it("translates common Supabase auth errors cleanly", () => {
+    expect(translateAuthError("Invalid login credentials", "id")).toContain("Email atau kata sandi");
+    expect(translateAuthError("User already registered", "en")).toContain("already registered");
+    expect(translateAuthError("Email not confirmed", "id")).toContain("konfirmasi");
+    expect(translateAuthError("Failed to fetch", "id")).toContain("Gagal terhubung");
+    expect(translateAuthError("Password should be at least 6 characters", "id")).toContain("minimal 6 karakter");
+  });
+
+  it("extracts uppercase account initial safely", () => {
+    expect(getAccountInitial("andi@company.com")).toBe("A");
+    expect(getAccountInitial("  budi@x.id")).toBe("B");
+    expect(getAccountInitial("")).toBe("U");
+    expect(getAccountInitial(null)).toBe("U");
   });
 });
 
