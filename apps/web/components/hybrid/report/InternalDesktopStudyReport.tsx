@@ -28,14 +28,25 @@ import {
   buildTornadoOption,
   getReportCapabilities,
 } from "@/lib/report-charts";
+import {
+  buildAbbreviationsList,
+  buildEngineeringDetailsRows,
+  buildExistingVsProposedNarrative,
+  buildInternalConclusion,
+  buildInternalExecutiveNarrative,
+  buildMainComponentsSpec,
+  type ReportProposalMeta,
+} from "@/lib/report-narrative";
 import { tr, type LangCode } from "@/lib/preferences";
 
 export interface InternalReportSections {
+  abbreviations: boolean;
   executive: boolean;
   systemAndElectrical: boolean;
   energyAndAudit: boolean;
   financeAndCashflow: boolean;
   sensitivityAndSweep: boolean;
+  conclusion: boolean;
   appendix: boolean;
 }
 
@@ -44,6 +55,7 @@ const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Se
 export default function InternalDesktopStudyReport({
   project,
   result,
+  meta,
   sweepResult,
   sensitivityResult,
   sections,
@@ -53,6 +65,7 @@ export default function InternalDesktopStudyReport({
 }: {
   project: HybridProjectConfig;
   result: HybridSimulateResponse;
+  meta: ReportProposalMeta;
   sweepResult: HybridSweepResult | null;
   sensitivityResult: HybridSensitivityResponse | null;
   sections: InternalReportSections;
@@ -68,6 +81,25 @@ export default function InternalDesktopStudyReport({
   const tb = result.tariff_breakdown;
   const audit = result.energy_audit;
   const curr = fin?.currency_code ?? project.project.currency_code;
+
+  const abbreviations = sections.abbreviations
+    ? buildAbbreviationsList(project, result, "internal", lang, true)
+    : [];
+  const execNarrative = sections.executive
+    ? buildInternalExecutiveNarrative(project, result, meta, sensitivityResult, lang)
+    : null;
+  const existingProposed = sections.systemAndElectrical
+    ? buildExistingVsProposedNarrative(project, result, lang)
+    : null;
+  const componentSpecs = sections.systemAndElectrical
+    ? buildMainComponentsSpec(project, result, lang)
+    : [];
+  const engDetails = sections.systemAndElectrical
+    ? buildEngineeringDetailsRows(project, result, lang)
+    : [];
+  const conclusionParagraphs = sections.conclusion
+    ? buildInternalConclusion(project, result, meta, lang)
+    : [];
 
   const monthlyBarOpt = sections.energyAndAudit ? buildMonthlyEnergyBarOption(result, lang) : null;
   const waterfallOpt = sections.energyAndAudit && caps.hasPv ? buildPvLossWaterfallOption(result, lang) : null;
@@ -93,14 +125,45 @@ export default function InternalDesktopStudyReport({
 
   return (
     <div className="print-edition-body">
-      {sections.executive && (
+      {sections.abbreviations && abbreviations.length > 0 && (
         <section className="print-chapter">
           <h3>
             {tr(
               lang,
-              "1. Management Executive Summary & Investment KPIs",
-              "1. Ringkasan Eksekutif & KPI Keputusan Investasi",
-              "1. 経営層向けエグゼクティブサマリー・投資KPI",
+              "Abbreviations & Financial/Technical Glossary",
+              "Daftar Singkatan & Istilah Teknis / Finansial",
+              "略語および技術・財務用語集",
+            )}
+          </h3>
+          <table className="print-table">
+            <thead>
+              <tr>
+                <th>{tr(lang, "Abbreviation", "Singkatan", "略語")}</th>
+                <th>{tr(lang, "Full Term", "Kepanjangan", "正式名称")}</th>
+                <th>{tr(lang, "Description", "Penjelasan", "説明")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {abbreviations.map((item) => (
+                <tr key={item.abbr}>
+                  <td><strong>{item.abbr}</strong></td>
+                  <td>{item.fullTerm}</td>
+                  <td>{item.description}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {sections.executive && execNarrative && (
+        <section className="print-chapter">
+          <h3>
+            {tr(
+              lang,
+              "1. Management Executive Summary & Investment Decision",
+              "1. Ringkasan Eksekutif Manajemen & Keputusan Investasi",
+              "1. 経営層向けエグゼクティブサマリー・投資判断",
             )}
           </h3>
           <div className="print-kpi-grid">
@@ -164,28 +227,115 @@ export default function InternalDesktopStudyReport({
             </div>
           </div>
 
-          <p className="print-note">
-            <strong>{tr(lang, "Year 1 Balance:", "Kinerja Neraca Tahun 1:", "1年目収支:")}</strong>{" "}
-            {tr(
-              lang,
-              `Load ${formatNumber(result.summary.total_load_kwh / 1000, lang, 1)} MWh, PV ${formatNumber(result.summary.pv_generation_kwh / 1000, lang, 1)} MWh, Biomass ${formatNumber(result.summary.biomass_generation_kwh / 1000, lang, 1)} MWh, Diesel ${formatNumber((result.summary.diesel_generation_kwh ?? 0) / 1000, lang, 1)} MWh, Served ${formatNumber(result.summary.served_load_kwh / 1000, lang, 1)} MWh, Curtailment ${formatNumber(result.summary.curtailment_kwh / 1000, lang, 1)} MWh, Max Error ${result.summary.max_balance_error_kw.toExponential(2)} kW.`,
-              `Beban ${formatNumber(result.summary.total_load_kwh / 1000, lang, 1)} MWh, PV ${formatNumber(result.summary.pv_generation_kwh / 1000, lang, 1)} MWh, Biomass ${formatNumber(result.summary.biomass_generation_kwh / 1000, lang, 1)} MWh, Diesel ${formatNumber((result.summary.diesel_generation_kwh ?? 0) / 1000, lang, 1)} MWh, Terpenuhi ${formatNumber(result.summary.served_load_kwh / 1000, lang, 1)} MWh, Curtailment ${formatNumber(result.summary.curtailment_kwh / 1000, lang, 1)} MWh, Selisih Neraca Maks ${result.summary.max_balance_error_kw.toExponential(2)} kW.`,
-              `負荷 ${formatNumber(result.summary.total_load_kwh / 1000, lang, 1)} MWh、PV ${formatNumber(result.summary.pv_generation_kwh / 1000, lang, 1)} MWh、バイオマス ${formatNumber(result.summary.biomass_generation_kwh / 1000, lang, 1)} MWh、ディーゼル ${formatNumber((result.summary.diesel_generation_kwh ?? 0) / 1000, lang, 1)} MWh。`,
+          <div className="print-narrative-block">
+            <h4>{tr(lang, "1.1 Project & Strategic Opportunity", "1.1 Peluang Proyek & Cakupan Teknis", "1.1 事業機会と技術概要")}</h4>
+            <p>{execNarrative.projectOpportunity}</p>
+          </div>
+          <div className="print-narrative-block">
+            <h4>{tr(lang, "1.2 Investment, Tariff & Financial Return", "1.2 Kebutuhan Investasi & Imbal Hasil Finansial", "1.2 投資額・収益性")}</h4>
+            <p>{execNarrative.investmentAndReturn}</p>
+          </div>
+          <div className="print-narrative-block">
+            <h4>{tr(lang, "1.3 Key Sensitivity Highlights", "1.3 Sorotan Sensitivitas Utama", "1.3 主要感度分析サマリー")}</h4>
+            <p>{execNarrative.sensitivityHighlight}</p>
+            {execNarrative.sensitivitySummaryRows.length > 0 && (
+              <table className="print-table" style={{ marginTop: "0.45rem" }}>
+                <thead>
+                  <tr>
+                    <th>{tr(lang, "Key Driver", "Variabel Penggerak", "変動要因")}</th>
+                    <th>{tr(lang, "Downside Case (NPV / IRR)", "Skenario Downside (NPV / IRR)", "下振れケース")}</th>
+                    <th>{tr(lang, "Base Case (NPV / IRR)", "Skenario Dasar (NPV / IRR)", "ベースケース")}</th>
+                    <th>{tr(lang, "Upside Case (NPV / IRR)", "Skenario Upside (NPV / IRR)", "上振れケース")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {execNarrative.sensitivitySummaryRows.map((r) => (
+                    <tr key={r.driver}>
+                      <td><strong>{r.driver}</strong></td>
+                      <td>{r.downside}</td>
+                      <td>{r.base}</td>
+                      <td>{r.upside}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
-          </p>
+          </div>
+          <div className="print-narrative-block">
+            <h4>{tr(lang, "1.4 Commercial Scheme & Development Conditions", "1.4 Skema Proyek & Prasyarat Eksekusi", "1.4 事業スキーム・実行条件")}</h4>
+            <p>{execNarrative.schemeAndConditions}</p>
+          </div>
         </section>
       )}
 
-      {sections.systemAndElectrical && (
+      {sections.systemAndElectrical && existingProposed && (
         <section className="print-chapter">
           <h3>
             {tr(
               lang,
-              "2. System Architecture, EMS & Electrical Engineering",
-              "2. Arsitektur Sistem, EMS & Kelistrikan (SLD / BoQ)",
-              "2. システム構成・EMS・電気設計",
+              "2. Project Design: Baseline vs Proposed, EMS & Electrical",
+              "2. Desain Proyek: Sistem Eksisting vs Usulan, EMS & Kelistrikan",
+              "2. プロジェクト設計・EMS・電気設備",
             )}
           </h3>
+
+          <div className="print-two-col">
+            <div className="print-narrative-card">
+              <h4>{tr(lang, "Existing System (Baseline)", "Sistem Eksisting (Baseline)", "現状システム")}</h4>
+              <p>{existingProposed.existingSystem}</p>
+            </div>
+            <div className="print-narrative-card">
+              <h4>{tr(lang, "Proposed Hybrid Architecture", "Arsitektur Hybrid Usulan", "提案システム")}</h4>
+              <p>{existingProposed.proposedSystem}</p>
+            </div>
+          </div>
+
+          <p className="print-note" style={{ marginTop: "0.65rem", marginBottom: "0.75rem" }}>
+            {existingProposed.energyContribution}
+          </p>
+
+          <div className="print-block">
+            <h4>{tr(lang, "Main System Components", "Spesifikasi Komponen Utama", "主要構成機器")}</h4>
+            <table className="print-table">
+              <thead>
+                <tr>
+                  <th>No</th>
+                  <th>{tr(lang, "Component", "Komponen", "設備")}</th>
+                  <th>{tr(lang, "Preliminary Specification", "Spesifikasi Awal", "仕様")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {componentSpecs.map((row) => (
+                  <tr key={row.no}>
+                    <td>{row.no}</td>
+                    <td><strong>{row.component}</strong></td>
+                    <td>{row.specification}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="print-block">
+            <h4>{tr(lang, "Engineering Performance Summary", "Ringkasan Parameter Teknik", "技術パラメータ一覧")}</h4>
+            <table className="print-table">
+              <thead>
+                <tr>
+                  <th>{tr(lang, "Metric", "Parameter", "項目")}</th>
+                  <th>{tr(lang, "Value", "Nilai", "数値")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {engDetails.map((row) => (
+                  <tr key={row.label}>
+                    <td>{row.label}</td>
+                    <td><strong>{row.value}</strong></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
           <div className="print-block">
             <h4>{tr(lang, "Hybrid System Energy Flow Schematic (Year 1)", "Skema Aliran Energi Sistem Hybrid (Tahun 1)", "システムエネルギー潮流図（1年目）")}</h4>
             {lightSchematicSvg ? (
@@ -386,11 +536,71 @@ export default function InternalDesktopStudyReport({
           <h3>
             {tr(
               lang,
-              "4. Financial Analysis, PLN Tariff & Cash Flow Schedule",
-              "4. Analisis Finansial, Tarif PLN & Arus Kas",
-              "4. 財務分析・電気料金・キャッシュフロー",
+              "4. Commercial Overview, Financial Model & Cash Flow",
+              "4. Gambaran Komersial, Analisis Finansial & Arus Kas",
+              "4. 商業概要・財務分析・キャッシュフロー",
             )}
           </h3>
+
+          {fin && (
+            <div className="print-block">
+              <h4>{tr(lang, "Commercial & Financial Structure Summary", "Ringkasan Struktur Komersial & Finansial", "商業・財務条件サマリー")}</h4>
+              <table className="print-table">
+                <thead>
+                  <tr>
+                    <th>{tr(lang, "Financial Parameter", "Parameter Finansial", "財務項目")}</th>
+                    <th>{tr(lang, "Value", "Nilai", "数値")}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>{tr(lang, "Gross CAPEX", "Total CAPEX (Bruto)", "総CAPEX")}</td>
+                    <td><strong>{formatCompactCurrency(fin.gross_capex, curr, lang)}</strong></td>
+                  </tr>
+                  <tr>
+                    <td>{tr(lang, "Capital Grant / Subsidy", "Hibah / Subsidi Modal", "補助金・助成金")}</td>
+                    <td>{formatCompactCurrency(fin.capital_grant, curr, lang)}</td>
+                  </tr>
+                  <tr>
+                    <td>{tr(lang, "Net CAPEX", "CAPEX Netto", "正味CAPEX")}</td>
+                    <td><strong>{formatCompactCurrency(fin.net_capex, curr, lang)}</strong></td>
+                  </tr>
+                  <tr>
+                    <td>{tr(lang, "Discount Rate (WACC) / Tax Model", "Tingkat Diskonto (WACC) / Model Pajak", "割引率 / 税制モデル")}</td>
+                    <td>{formatPercent(fin.discount_rate, lang, 1)} ({fin.tax_model})</td>
+                  </tr>
+                  <tr>
+                    <td>{tr(lang, "Project IRR / NPV", "Project IRR / NPV", "プロジェクトIRR / NPV")}</td>
+                    <td>
+                      <strong>
+                        {fin.irr !== null ? formatPercent(fin.irr, lang, 2) : "-"} / {formatCompactCurrency(fin.npv, curr, lang)}
+                      </strong>
+                    </td>
+                  </tr>
+                  <tr>
+                    <td>{tr(lang, "LCOE / Total NPC", "LCOE / Total NPC", "LCOE / 総NPC")}</td>
+                    <td>{formatCurrency(fin.lcoe, curr, lang, 0)}/kWh / {formatCompactCurrency(fin.total_npc, curr, lang)}</td>
+                  </tr>
+                  <tr>
+                    <td>{tr(lang, "Simple / Discounted Payback", "Payback Sederhana / Terdiskonto", "回収期間（単純／割引）")}</td>
+                    <td>
+                      {fin.simple_payback_years !== null ? `${formatNumber(fin.simple_payback_years, lang, 1)} thn` : "-"} /{" "}
+                      {fin.discounted_payback_years !== null ? `${formatNumber(fin.discounted_payback_years, lang, 1)} thn` : "-"}
+                    </td>
+                  </tr>
+                  {pf && (
+                    <tr>
+                      <td>{tr(lang, "Project Finance (Debt / Equity / Min DSCR)", "Project Finance (Utang / Ekuitas / Min DSCR)", "PF条件（借入・自己資本・最小DSCR）")}</td>
+                      <td>
+                        {formatCompactCurrency(pf.debt_amount, curr, lang)} / {formatCompactCurrency(pf.total_equity_commitment, curr, lang)} /{" "}
+                        {pf.min_dscr !== null ? `${formatNumber(pf.min_dscr, lang, 2)}x` : "-"}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {tb && (
             <div className="print-block">
@@ -556,14 +766,32 @@ export default function InternalDesktopStudyReport({
         </section>
       )}
 
+      {sections.conclusion && conclusionParagraphs.length > 0 && (
+        <section className="print-chapter">
+          <h3>
+            {tr(
+              lang,
+              "6. Conclusion & Management Recommendation",
+              "6. Kesimpulan & Rekomendasi Manajemen",
+              "6. 結論および経営層への提言",
+            )}
+          </h3>
+          <div className="print-conclusion-box">
+            {conclusionParagraphs.map((p, idx) => (
+              <p key={idx}>{p}</p>
+            ))}
+          </div>
+        </section>
+      )}
+
       {sections.appendix && (
         <section className="print-chapter">
           <h3>
             {tr(
               lang,
-              "6. Technical Assumptions & Audit Appendix",
-              "6. Lampiran Parameter Desain, Asumsi & Jejak Audit",
-              "6. 設計前提条件・監査付録",
+              "7. Technical Assumptions & Audit Appendix",
+              "7. Lampiran Parameter Desain, Asumsi & Jejak Audit",
+              "7. 設計前提条件・監査付録",
             )}
           </h3>
           <p className="print-note">
