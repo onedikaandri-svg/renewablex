@@ -152,7 +152,7 @@ export default function HybridShell({
         </div>
       </div>
 
-      <ProjectReviewBar project={project} />
+      <ProjectReviewBar project={project} activeStep={activeStep} />
 
       {isViewer ? (
         <div className="warn no-print" role="status" style={{ marginBottom: "0.75rem" }}>
