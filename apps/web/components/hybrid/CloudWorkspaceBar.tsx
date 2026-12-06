@@ -164,6 +164,21 @@ export default function CloudWorkspaceBar({
           );
         }
       }
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      if (rawMsg.toLowerCase().includes("failed to fetch")) {
+        pushToast(
+          tr(
+            lang,
+            "Network error (Failed to fetch). Check internet connection, ensure Supabase URL is valid, and restart dev server / redeploy if env vars were just added.",
+            "Gagal terhubung ke server Supabase (Failed to fetch). Periksa koneksi internet, pastikan URL Supabase valid, dan restart dev server atau redeploy Vercel jika env baru saja ditambahkan.",
+            "Supabaseサーバーへの接続に失敗しました (Failed to fetch)。通信状況と環境変数設定を確認し、必要に応じて再起動または再デプロイしてください。",
+          ),
+          "error",
+        );
+      } else {
+        pushToast(rawMsg, "error");
+      }
     } finally {
       setBusy(false);
     }
