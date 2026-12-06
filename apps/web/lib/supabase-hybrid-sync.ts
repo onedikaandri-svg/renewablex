@@ -19,8 +19,21 @@ import { loadStoredProposalMeta, saveProposalMeta, type ReportProposalMeta } fro
 
 const CLOUD_ID_MAP_KEY = "renewablex.hybrid.cloud_id_map.v1";
 const CLOUD_SYNCED_KEY = "renewablex.hybrid.synced.v1";
+const PROJECT_ROLES_KEY = "renewablex.hybrid.project_roles.v1";
 const ARTIFACTS_BUCKET = "hybrid-artifacts";
 const INLINE_ARTIFACT_MAX_BYTES = 900_000;
+
+export type MemberRole = "editor" | "viewer";
+export type ProjectRole = "owner" | MemberRole;
+
+export interface ProjectMemberRow {
+  id: string;
+  project_id: string;
+  user_id: string | null;
+  role: MemberRole;
+  invited_email: string;
+  created_at: string;
+}
 
 const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -51,6 +64,10 @@ export interface SupabaseLikeClient {
     ) => Promise<{ error: { message: string } | null }>;
   };
   from: (table: string) => any;
+  rpc?: (
+    fn: string,
+    params?: Record<string, unknown>,
+  ) => Promise<{ data: unknown; error: { message: string } | null }>;
   storage: {
     from: (bucket: string) => {
       upload: (
@@ -79,6 +96,18 @@ export interface CloudProjectRow {
   proposal_meta_json: Partial<ReportProposalMeta> | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface CloudSimulationRunRow {
+  id: string;
+  project_id: string;
+  owner_id: string;
+  config_hash: string;
+  engine_version: string;
+  contract_version: string;
+  summary_json: Record<string, unknown>;
+  hourly_storage_path: string | null;
+  created_at: string;
 }
 
 export interface PreparedCloudProjectConfig {
@@ -141,6 +170,27 @@ export function loadCloudIdMap(): Record<string, string> {
 
 export function loadSyncedProjectsMap(): Record<string, SyncedProjectRecord> {
   return readJsonMap<SyncedProjectRecord>(CLOUD_SYNCED_KEY);
+}
+
+export function getProjectRolesMap(): Record<string, ProjectRole> {
+  return readJsonMap<ProjectRole>(PROJECT_ROLES_KEY);
+}
+
+export function getProjectRole(projectId: string): ProjectRole {
+  const roles = getProjectRolesMap();
+  if (roles[projectId]) return roles[projectId];
+  const map = loadCloudIdMap();
+  const mappedCloudId = map[projectId];
+  if (mappedCloudId && roles[mappedCloudId]) {
+    return roles[mappedCloudId];
+  }
+  return "owner";
+}
+
+export function clearProjectRoles(): void {
+  const storage = getLocalStorageSafe();
+  if (!storage) return;
+  storage.removeItem(PROJECT_ROLES_KEY);
 }
 
 export function markProjectSynced(localId: string, cloudProjectId: string): void {
@@ -228,6 +278,52 @@ export function hydrateSimulationResultFromCloud(
     ...(summaryJson as unknown as HybridSimulateResponse),
     hourly_year_1: hourlyYear1 ?? undefined,
   };
+}
+
+export async function listCloudSimulationRuns(
+  client: SupabaseLikeClient,
+  projectId: string,
+): Promise<CloudSimulationRunRow[]> {
+  const cloudProjectId = resolveCloudProjectId(projectId);
+  const { data, error } = await client
+    .from("hybrid_simulation_runs")
+    .select("id, project_id, owner_id, config_hash, engine_version, contract_version, summary_json, hourly_storage_path, created_at")
+    .eq("project_id", cloudProjectId)
+    .order("created_at", { ascending: false });
+
+  if (error) {
+    throw new Error(`Muat riwayat simulasi cloud gagal: ${getErrorMessage(error)}`);
+  }
+  return (data ?? []) as CloudSimulationRunRow[];
+}
+
+export async function loadCloudSimulationRunById(
+  client: SupabaseLikeClient,
+  projectId: string,
+  runId: string,
+): Promise<HybridSimulateResponse | null> {
+  const cloudProjectId = resolveCloudProjectId(projectId);
+  const { data, error } = await client
+    .from("hybrid_simulation_runs")
+    .select("id, project_id, owner_id, config_hash, engine_version, contract_version, summary_json, hourly_storage_path, created_at")
+    .eq("project_id", cloudProjectId)
+    .eq("id", runId)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(`Muat detail run simulasi gagal: ${getErrorMessage(error)}`);
+  }
+  if (!data) return null;
+
+  const typedRow = data as CloudSimulationRunRow;
+  const hourly = typedRow.hourly_storage_path
+    ? await downloadJsonFromArtifacts<HybridSimulateResponse["hourly_year_1"]>(
+        client,
+        typedRow.hourly_storage_path,
+      )
+    : null;
+
+  return hydrateSimulationResultFromCloud(typedRow.summary_json, hourly);
 }
 
 function getErrorMessage(error: unknown): string {
@@ -420,6 +516,35 @@ export async function listCloudProjects(client: SupabaseLikeClient): Promise<Clo
 
 export async function syncCloudProjectsToLocalCache(client: SupabaseLikeClient): Promise<HybridProjectConfig[]> {
   const cloudRows = await listCloudProjects(client);
+  let currentUserId: string | null = null;
+  try {
+    const { data: userData } = await client.auth.getUser();
+    currentUserId = userData?.user?.id ?? null;
+  } catch {
+    currentUserId = null;
+  }
+
+  const membershipRoleByProject: Record<string, MemberRole> = {};
+  if (currentUserId) {
+    try {
+      const { data: memberRows } = await client
+        .from("hybrid_project_members")
+        .select("project_id, role")
+        .eq("user_id", currentUserId);
+      if (Array.isArray(memberRows)) {
+        for (const m of memberRows as Array<{ project_id?: string; role?: string }>) {
+          if (m.project_id && (m.role === "editor" || m.role === "viewer")) {
+            membershipRoleByProject[m.project_id] = m.role;
+          }
+        }
+      }
+    } catch {
+      // Abaikan jika tabel anggota belum tersedia di mock minimal.
+    }
+  }
+
+  const nextRoles: Record<string, ProjectRole> = { ...getProjectRolesMap() };
+
   for (const row of cloudRows) {
     const localExisting = getProject(row.id);
     const cloudUpdated = Date.parse(row.updated_at);
@@ -437,9 +562,109 @@ export async function syncCloudProjectsToLocalCache(client: SupabaseLikeClient):
         saveProposalMeta(row.id, row.proposal_meta_json as ReportProposalMeta);
       }
     }
+
+    if (currentUserId) {
+      if (row.owner_id === currentUserId) {
+        nextRoles[row.id] = "owner";
+      } else if (membershipRoleByProject[row.id]) {
+        nextRoles[row.id] = membershipRoleByProject[row.id];
+      }
+    }
+
     markProjectSynced(row.id, row.id);
   }
+
+  writeJsonMap(PROJECT_ROLES_KEY, nextRoles);
   return listProjects();
+}
+
+const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export async function listProjectMembers(
+  client: SupabaseLikeClient,
+  projectId: string,
+): Promise<ProjectMemberRow[]> {
+  const cloudProjectId = resolveCloudProjectId(projectId);
+  const { data, error } = await client
+    .from("hybrid_project_members")
+    .select("id, project_id, user_id, role, invited_email, created_at")
+    .eq("project_id", cloudProjectId)
+    .order("created_at", { ascending: true });
+
+  if (error) {
+    throw new Error(`Muat daftar anggota proyek gagal: ${getErrorMessage(error)}`);
+  }
+  return (data ?? []) as ProjectMemberRow[];
+}
+
+export async function inviteProjectMember(
+  client: SupabaseLikeClient,
+  projectId: string,
+  email: string,
+  role: MemberRole,
+): Promise<ProjectMemberRow> {
+  const normalizedEmail = email.trim().toLowerCase();
+  if (!SIMPLE_EMAIL_RE.test(normalizedEmail)) {
+    throw new Error("Format email tidak valid.");
+  }
+  const cloudProjectId = resolveCloudProjectId(projectId);
+  const { data, error } = await client
+    .from("hybrid_project_members")
+    .insert({
+      project_id: cloudProjectId,
+      invited_email: normalizedEmail,
+      role,
+    })
+    .select("id, project_id, user_id, role, invited_email, created_at")
+    .single();
+
+  if (error || !data) {
+    throw new Error(`Undang anggota gagal: ${getErrorMessage(error)}`);
+  }
+  return data as ProjectMemberRow;
+}
+
+export async function updateProjectMemberRole(
+  client: SupabaseLikeClient,
+  memberId: string,
+  role: MemberRole,
+): Promise<ProjectMemberRow> {
+  const { data, error } = await client
+    .from("hybrid_project_members")
+    .update({ role })
+    .eq("id", memberId)
+    .select("id, project_id, user_id, role, invited_email, created_at")
+    .single();
+
+  if (error || !data) {
+    throw new Error(`Ubah peran anggota gagal: ${getErrorMessage(error)}`);
+  }
+  return data as ProjectMemberRow;
+}
+
+export async function removeProjectMember(
+  client: SupabaseLikeClient,
+  memberId: string,
+): Promise<void> {
+  const { error } = await client
+    .from("hybrid_project_members")
+    .delete()
+    .eq("id", memberId);
+
+  if (error) {
+    throw new Error(`Hapus akses anggota gagal: ${getErrorMessage(error)}`);
+  }
+}
+
+export async function claimPendingInvites(client: SupabaseLikeClient): Promise<number> {
+  if (typeof client.rpc !== "function") return 0;
+  try {
+    const { data, error } = await client.rpc("hybrid_claim_pending_invites");
+    if (error) return 0;
+    return typeof data === "number" ? data : 0;
+  } catch {
+    return 0;
+  }
 }
 
 export async function loadCloudProjectBundle(

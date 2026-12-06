@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   IconBarChart,
   IconBookOpen,
@@ -31,6 +31,19 @@ import {
 } from "@/lib/hybrid-storage";
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
+import {
+  DEFAULT_PROJECT_FILTER_STATE,
+  extractProjectFolders,
+  extractProjectTags,
+  filterAndSortProjects,
+  hasActiveProjectFilter,
+  type ProjectFilterState,
+  type ProjectSortOption,
+  type ProjectViabilityFilter,
+} from "@/lib/project-organization";
+import { getProjectRole, type ProjectRole } from "@/lib/supabase-hybrid-sync";
+
+type ProjectFilterTab = "all" | "mine" | "shared";
 
 export default function HybridProjectsPage() {
   const router = useRouter();
@@ -40,6 +53,9 @@ export default function HybridProjectsPage() {
 
   const [projects, setProjects] = useState<HybridProjectConfig[]>([]);
   const [resultsMap, setResultsMap] = useState<Record<string, HybridSimulateResponse | null>>({});
+  const [rolesMap, setRolesMap] = useState<Record<string, ProjectRole>>({});
+  const [filterTab, setFilterTab] = useState<ProjectFilterTab>("all");
+  const [orgFilter, setOrgFilter] = useState<ProjectFilterState>(DEFAULT_PROJECT_FILTER_STATE);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -47,10 +63,13 @@ export default function HybridProjectsPage() {
     const items = listProjects();
     setProjects(items);
     const map: Record<string, HybridSimulateResponse | null> = {};
+    const rMap: Record<string, ProjectRole> = {};
     for (const p of items) {
       map[p.id] = getSimulationResult(p.id);
+      rMap[p.id] = getProjectRole(p.id);
     }
     setResultsMap(map);
+    setRolesMap(rMap);
     setReady(true);
   }, []);
 
@@ -175,6 +194,29 @@ export default function HybridProjectsPage() {
     }
   }
 
+  const myCount = projects.filter((p) => (rolesMap[p.id] ?? "owner") === "owner").length;
+  const sharedCount = projects.length - myCount;
+
+  const folders = useMemo(() => extractProjectFolders(projects), [projects]);
+  const tags = useMemo(() => extractProjectTags(projects), [projects]);
+  const filterIsActive = hasActiveProjectFilter(orgFilter);
+
+  const tabFilteredProjects = useMemo(
+    () =>
+      projects.filter((p) => {
+        const r = rolesMap[p.id] ?? "owner";
+        if (filterTab === "mine") return r === "owner";
+        if (filterTab === "shared") return r !== "owner";
+        return true;
+      }),
+    [filterTab, projects, rolesMap],
+  );
+
+  const filteredProjects = useMemo(
+    () => filterAndSortProjects(tabFilteredProjects, resultsMap, orgFilter),
+    [orgFilter, resultsMap, tabFilteredProjects],
+  );
+
   return (
     <>
       <div className="page-head">
@@ -291,124 +333,365 @@ export default function HybridProjectsPage() {
           </div>
         </div>
       ) : (
-        <div className="grid-3">
-          {projects.map((p) => {
-            const res = resultsMap[p.id];
-            const isStale = Boolean(res && isSimulationResultStale(p, res));
-            const isConfirmingDelete = confirmDeleteId === p.id;
-            return (
-              <article key={p.id} className="project-card">
-                <div>
-                  <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.5rem" }}>
-                    <span className="chip">{p.project.currency_code}</span>
-                    <ViabilityChip status={res?.finance_summary?.viability_status ?? null} stale={isStale} />
-                  </div>
-                  <h3>{p.project.project_name}</h3>
-                  <p className="note tabular-nums">
-                    {tr(lang, "Coordinates", "Koordinat", "座標")}: {p.project.latitude.toFixed(2)}, {p.project.longitude.toFixed(2)} ({p.project.timezone})
-                  </p>
-                  <p className="note tabular-nums">
-                    PV {formatNumber(p.components.pv.capacity_kwp, lang, 0)} kWp
-                    {p.components.bess.enabled ? ` | BESS ${formatNumber(p.components.bess.nominal_capacity_kwh, lang, 0)} kWh` : ""}
-                    {p.components.biomass.enabled ? ` | Biomass ${formatNumber(p.components.biomass.rated_capacity_kw, lang, 0)} kW` : ""}
-                    {p.components.diesel?.enabled ? ` | Diesel ${formatNumber(p.components.diesel.rated_capacity_kw, lang, 0)} kW` : ""}
-                  </p>
-                  <p className="note">
-                    {tr(lang, "Updated", "Diperbarui", "最終更新")}:{" "}
-                    {new Date(p.updatedAt).toLocaleString(tr(lang, "en-US", "id-ID", "ja-JP"))}
-                  </p>
-                </div>
+        <>
+          <div
+            role="tablist"
+            aria-label={tr(lang, "Filter projects", "Filter daftar proyek", "プロジェクトの絞り込み")}
+            className="seg"
+            style={{ marginBottom: "1rem", flexWrap: "wrap" }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterTab === "all"}
+              className={filterTab === "all" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+              style={{ minHeight: "44px" }}
+              onClick={() => setFilterTab("all")}
+            >
+              {tr(lang, `All (${projects.length})`, `Semua (${projects.length})`, `すべて (${projects.length})`)}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterTab === "mine"}
+              className={filterTab === "mine" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+              style={{ minHeight: "44px" }}
+              onClick={() => setFilterTab("mine")}
+            >
+              {tr(lang, `My Projects (${myCount})`, `Proyek Saya (${myCount})`, `マイプロジェクト (${myCount})`)}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={filterTab === "shared"}
+              className={filterTab === "shared" ? "btn btn-sm primary" : "btn btn-sm ghost"}
+              style={{ minHeight: "44px" }}
+              onClick={() => setFilterTab("shared")}
+            >
+              {tr(lang, `Shared with Me (${sharedCount})`, `Dibagikan ke Saya (${sharedCount})`, `共有されたプロジェクト (${sharedCount})`)}
+            </button>
+          </div>
 
-                <div className="actions-inline">
-                  <Link href={`/hybrid/${p.id}/location`} className="btn btn-sm primary">
-                    <IconSliders size={14} />
-                    {tr(lang, "Open Configuration", "Atur Proyek", "設定を開く")}
-                  </Link>
-                  {res && (
-                    <Link href={`/hybrid/${p.id}/results`} className="btn btn-sm ghost">
-                      <IconBarChart size={14} />
-                      {tr(lang, "View Results", "Lihat Hasil", "結果を見る")}
-                    </Link>
+          <section
+            className="project-org-toolbar"
+            aria-label={tr(lang, "Search and filter projects", "Cari dan saring proyek", "プロジェクト検索と絞り込み")}
+          >
+            <div className="project-org-controls">
+              <div className="project-org-field is-search">
+                <label htmlFor="project-org-search">
+                  {tr(lang, "Search projects", "Cari proyek", "プロジェクト検索")}
+                </label>
+                <input
+                  id="project-org-search"
+                  type="search"
+                  value={orgFilter.query}
+                  onChange={(e) => setOrgFilter((prev) => ({ ...prev, query: e.target.value }))}
+                  placeholder={tr(
+                    lang,
+                    "Name, client, folder, tag, timezone...",
+                    "Nama, klien, folder, tag, zona waktu...",
+                    "案件名、顧客、フォルダ、タグ...",
                   )}
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-icon ghost"
-                    aria-label={tr(
-                      lang,
-                      `Duplicate project ${p.project.project_name}`,
-                      `Duplikat proyek ${p.project.project_name}`,
-                      `プロジェクト ${p.project.project_name} を複製`,
-                    )}
-                    title={tr(lang, "Duplicate project", "Duplikat proyek", "プロジェクトを複製")}
-                    onClick={() => handleDuplicate(p.id)}
-                  >
-                    <IconCopy size={15} />
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-icon ghost"
-                    aria-label={tr(
-                      lang,
-                      `Export JSON for project ${p.project.project_name}`,
-                      `Ekspor JSON proyek ${p.project.project_name}`,
-                      `プロジェクト ${p.project.project_name} のJSONを出力`,
-                    )}
-                    title={tr(lang, "Export JSON", "Ekspor JSON", "JSON出力")}
-                    onClick={() => handleExport(p)}
-                  >
-                    <IconDownload size={15} />
-                  </button>
+                />
+              </div>
 
-                  {isConfirmingDelete ? (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-sm danger-ghost"
-                        aria-label={tr(
-                          lang,
-                          `Confirm delete project ${p.project.project_name}`,
-                          `Yakin hapus proyek ${p.project.project_name}`,
-                          `プロジェクト ${p.project.project_name} の削除を確定`,
-                        )}
-                        onClick={() => handleConfirmDelete(p.id, p.project.project_name)}
-                      >
-                        {tr(lang, "Confirm Delete", "Yakin Hapus", "削除を確定")}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-sm ghost"
-                        aria-label={tr(
-                          lang,
-                          `Cancel delete project ${p.project.project_name}`,
-                          `Batal hapus proyek ${p.project.project_name}`,
-                          `プロジェクト ${p.project.project_name} の削除をキャンセル`,
-                        )}
-                        onClick={() => setConfirmDeleteId(null)}
-                      >
-                        {tr(lang, "Cancel", "Batal", "キャンセル")}
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-sm btn-icon danger-ghost"
-                      aria-label={tr(
+              <div className="project-org-field">
+                <label htmlFor="project-org-viability">
+                  {tr(lang, "Status", "Status Kelayakan", "採算性ステータス")}
+                </label>
+                <select
+                  id="project-org-viability"
+                  value={orgFilter.viability}
+                  onChange={(e) =>
+                    setOrgFilter((prev) => ({
+                      ...prev,
+                      viability: e.target.value as ProjectViabilityFilter,
+                    }))
+                  }
+                >
+                  <option value="all">{tr(lang, "All statuses", "Semua status", "すべて")}</option>
+                  <option value="viable">{tr(lang, "Viable", "Layak", "採算性あり")}</option>
+                  <option value="marginal">{tr(lang, "Marginal", "Marjinal", "境界水準")}</option>
+                  <option value="unviable">{tr(lang, "Unviable", "Belum Layak", "採算性なし")}</option>
+                  <option value="not_simulated">{tr(lang, "Not simulated", "Belum disimulasikan", "未計算")}</option>
+                </select>
+              </div>
+
+              {folders.length > 0 && (
+                <div className="project-org-field">
+                  <label htmlFor="project-org-folder">
+                    {tr(lang, "Folder", "Folder", "フォルダ")}
+                  </label>
+                  <select
+                    id="project-org-folder"
+                    value={orgFilter.folder}
+                    onChange={(e) => setOrgFilter((prev) => ({ ...prev, folder: e.target.value }))}
+                  >
+                    <option value="all">{tr(lang, "All folders", "Semua folder", "すべて")}</option>
+                    {folders.map((folder) => (
+                      <option key={folder} value={folder}>
+                        {folder}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {tags.length > 0 && (
+                <div className="project-org-field">
+                  <label htmlFor="project-org-tag">
+                    {tr(lang, "Tag", "Tag", "タグ")}
+                  </label>
+                  <select
+                    id="project-org-tag"
+                    value={orgFilter.tag}
+                    onChange={(e) => setOrgFilter((prev) => ({ ...prev, tag: e.target.value }))}
+                  >
+                    <option value="all">{tr(lang, "All tags", "Semua tag", "すべて")}</option>
+                    {tags.map((tag) => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div className="project-org-field">
+                <label htmlFor="project-org-sort">
+                  {tr(lang, "Sort by", "Urutkan", "並び替え")}
+                </label>
+                <select
+                  id="project-org-sort"
+                  value={orgFilter.sortBy}
+                  onChange={(e) =>
+                    setOrgFilter((prev) => ({
+                      ...prev,
+                      sortBy: e.target.value as ProjectSortOption,
+                    }))
+                  }
+                >
+                  <option value="updated_desc">{tr(lang, "Recently updated", "Terbaru diubah", "更新が新しい順")}</option>
+                  <option value="updated_asc">{tr(lang, "Oldest updated", "Terlama diubah", "更新が古い順")}</option>
+                  <option value="name_asc">{tr(lang, "Name (A to Z)", "Nama (A ke Z)", "名前順 (昇順)")}</option>
+                  <option value="name_desc">{tr(lang, "Name (Z to A)", "Nama (Z ke A)", "名前順 (降順)")}</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="project-org-meta">
+              <span className="tabular-nums">
+                {tr(
+                  lang,
+                  `Showing ${filteredProjects.length} of ${tabFilteredProjects.length} project(s)`,
+                  `Menampilkan ${filteredProjects.length} dari ${tabFilteredProjects.length} proyek`,
+                  `${tabFilteredProjects.length} 件中 ${filteredProjects.length} 件を表示`,
+                )}
+              </span>
+              {filterIsActive && (
+                <button
+                  type="button"
+                  className="btn btn-sm ghost"
+                  onClick={() => setOrgFilter(DEFAULT_PROJECT_FILTER_STATE)}
+                >
+                  {tr(lang, "Reset Filter", "Reset Filter", "フィルターをリセット")}
+                </button>
+              )}
+            </div>
+          </section>
+
+          {filteredProjects.length === 0 ? (
+            <div className="state">
+              <p style={{ margin: 0 }}>
+                {filterIsActive
+                  ? tr(
+                      lang,
+                      "No projects match the active search or filters.",
+                      "Tidak ada proyek yang cocok dengan pencarian atau filter.",
+                      "検索条件またはフィルターに一致するプロジェクトがありません。",
+                    )
+                  : filterTab === "shared"
+                    ? tr(
                         lang,
-                        `Delete project ${p.project.project_name}`,
-                        `Hapus proyek ${p.project.project_name}`,
-                        `プロジェクト ${p.project.project_name} を削除`,
+                        "No projects have been shared with your account yet.",
+                        "Belum ada proyek yang dibagikan ke akun Anda.",
+                        "アカウントに共有されたプロジェクトはまだありません。",
+                      )
+                    : tr(
+                        lang,
+                        "No personal projects match this filter.",
+                        "Belum ada proyek pribadi pada filter ini.",
+                        "このフィルターに一致するマイプロジェクトはありません。",
                       )}
-                      title={tr(lang, "Delete project", "Hapus proyek", "プロジェクトを削除")}
-                      onClick={() => setConfirmDeleteId(p.id)}
-                    >
-                      <IconTrash size={15} />
-                    </button>
-                  )}
+              </p>
+              {filterIsActive && (
+                <div className="actions-inline" style={{ marginTop: "0.75rem" }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm ghost"
+                    onClick={() => setOrgFilter(DEFAULT_PROJECT_FILTER_STATE)}
+                  >
+                    {tr(lang, "Reset Filter", "Reset Filter", "フィルターをリセット")}
+                  </button>
                 </div>
-              </article>
-            );
-          })}
-        </div>
+              )}
+            </div>
+          ) : (
+            <div className="grid-3">
+              {filteredProjects.map((p) => {
+                const res = resultsMap[p.id];
+                const isStale = Boolean(res && isSimulationResultStale(p, res));
+                const isConfirmingDelete = confirmDeleteId === p.id;
+                const role = rolesMap[p.id] ?? "owner";
+                const isOwner = role === "owner";
+                const roleLabel =
+                  role === "owner"
+                    ? tr(lang, "Owner", "Owner", "オーナー")
+                    : role === "editor"
+                      ? tr(lang, "Editor", "Editor", "編集者")
+                      : tr(lang, "Viewer", "Viewer", "閲覧者");
+
+                return (
+                  <article key={p.id} className="project-card">
+                    <div>
+                      <div className="actions-inline" style={{ justifyContent: "space-between", marginBottom: "0.5rem" }}>
+                        <div className="actions-inline" style={{ gap: "0.35rem" }}>
+                          <span className="chip">{p.project.currency_code}</span>
+                          <span className={role === "viewer" ? "chip chip-marginal" : "chip"}>
+                            {roleLabel}
+                          </span>
+                        </div>
+                        <ViabilityChip status={res?.finance_summary?.viability_status ?? null} stale={isStale} />
+                      </div>
+                      <h3>{p.project.project_name}</h3>
+                      <p className="note tabular-nums">
+                        {tr(lang, "Coordinates", "Koordinat", "座標")}: {p.project.latitude.toFixed(2)}, {p.project.longitude.toFixed(2)} ({p.project.timezone})
+                      </p>
+                      <p className="note tabular-nums">
+                        PV {formatNumber(p.components.pv.capacity_kwp, lang, 0)} kWp
+                        {p.components.bess.enabled ? ` | BESS ${formatNumber(p.components.bess.nominal_capacity_kwh, lang, 0)} kWh` : ""}
+                        {p.components.biomass.enabled ? ` | Biomass ${formatNumber(p.components.biomass.rated_capacity_kw, lang, 0)} kW` : ""}
+                        {p.components.diesel?.enabled ? ` | Diesel ${formatNumber(p.components.diesel.rated_capacity_kw, lang, 0)} kW` : ""}
+                      </p>
+                      <p className="note">
+                        {tr(lang, "Updated", "Diperbarui", "最終更新")}:{" "}
+                        {new Date(p.updatedAt).toLocaleString(tr(lang, "en-US", "id-ID", "ja-JP"))}
+                      </p>
+                      {(p.project.client_name || p.project.folder_label || (p.project.tags && p.project.tags.length > 0)) && (
+                        <div className="project-meta-chips">
+                          {p.project.client_name && (
+                            <span className="project-meta-chip">
+                              {tr(lang, "Client", "Klien", "顧客")}: {p.project.client_name}
+                            </span>
+                          )}
+                          {p.project.folder_label && (
+                            <span className="project-meta-chip">{p.project.folder_label}</span>
+                          )}
+                          {p.project.tags?.map((tag) => (
+                            <span key={tag} className="project-meta-chip">
+                              #{tag}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="actions-inline">
+                      <Link href={`/hybrid/${p.id}/location`} className="btn btn-sm primary">
+                        <IconSliders size={14} />
+                        {role === "viewer"
+                          ? tr(lang, "View Project", "Lihat Proyek", "プロジェクトを見る")
+                          : tr(lang, "Open Configuration", "Atur Proyek", "設定を開く")}
+                      </Link>
+                      {res && (
+                        <Link href={`/hybrid/${p.id}/results`} className="btn btn-sm ghost">
+                          <IconBarChart size={14} />
+                          {tr(lang, "View Results", "Lihat Hasil", "結果を見る")}
+                        </Link>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-icon ghost"
+                        aria-label={tr(
+                          lang,
+                          `Duplicate project ${p.project.project_name}`,
+                          `Duplikat proyek ${p.project.project_name}`,
+                          `プロジェクト ${p.project.project_name} を複製`,
+                        )}
+                        title={tr(lang, "Duplicate project", "Duplikat proyek", "プロジェクトを複製")}
+                        onClick={() => handleDuplicate(p.id)}
+                      >
+                        <IconCopy size={15} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-icon ghost"
+                        aria-label={tr(
+                          lang,
+                          `Export JSON for project ${p.project.project_name}`,
+                          `Ekspor JSON proyek ${p.project.project_name}`,
+                          `プロジェクト ${p.project.project_name} のJSONを出力`,
+                        )}
+                        title={tr(lang, "Export JSON", "Ekspor JSON", "JSON出力")}
+                        onClick={() => handleExport(p)}
+                      >
+                        <IconDownload size={15} />
+                      </button>
+
+                      {isOwner && (
+                        isConfirmingDelete ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn btn-sm danger-ghost"
+                              aria-label={tr(
+                                lang,
+                                `Confirm delete project ${p.project.project_name}`,
+                                `Yakin hapus proyek ${p.project.project_name}`,
+                                `プロジェクト ${p.project.project_name} の削除を確定`,
+                              )}
+                              onClick={() => handleConfirmDelete(p.id, p.project.project_name)}
+                            >
+                              {tr(lang, "Confirm Delete", "Yakin Hapus", "削除を確定")}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-sm ghost"
+                              aria-label={tr(
+                                lang,
+                                `Cancel delete project ${p.project.project_name}`,
+                                `Batal hapus proyek ${p.project.project_name}`,
+                                `プロジェクト ${p.project.project_name} の削除をキャンセル`,
+                              )}
+                              onClick={() => setConfirmDeleteId(null)}
+                            >
+                              {tr(lang, "Cancel", "Batal", "キャンセル")}
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-icon danger-ghost"
+                            aria-label={tr(
+                              lang,
+                              `Delete project ${p.project.project_name}`,
+                              `Hapus proyek ${p.project.project_name}`,
+                              `プロジェクト ${p.project.project_name} を削除`,
+                            )}
+                            title={tr(lang, "Delete project", "Hapus proyek", "プロジェクトを削除")}
+                            onClick={() => setConfirmDeleteId(p.id)}
+                          >
+                            <IconTrash size={15} />
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </>
       )}
     </>
   );

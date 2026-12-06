@@ -15,13 +15,23 @@ import { saveProposalMeta } from "./report-narrative";
 import { getSupabaseEnvConfig, isSupabaseConfigured, normalizeSupabaseUrl } from "./supabase-client";
 import { getAccountInitial, sanitizeAuthNextPath, translateAuthError } from "./auth-helpers";
 import {
+  claimPendingInvites,
+  getProjectRole,
+  getProjectRolesMap,
   hydrateSimulationResultFromCloud,
+  inviteProjectMember,
   isValidUuidV4,
+  listCloudSimulationRuns,
+  listProjectMembers,
   loadCloudIdMap,
+  loadCloudSimulationRunById,
   migrateLocalProjectsToCloud,
   prepareProjectConfigForCloud,
+  removeProjectMember,
   resolveCloudProjectId,
   splitSimulationResultForCloud,
+  syncCloudProjectsToLocalCache,
+  updateProjectMemberRole,
   type SupabaseLikeClient,
 } from "./supabase-hybrid-sync";
 
@@ -311,5 +321,221 @@ describe("supabase-hybrid-sync", () => {
     expect(res.migratedCount).toBe(0);
     expect(res.failedCount).toBe(1);
     expect(window.localStorage.getItem("renewablex.hybrid.projects.v1")).not.toBeNull();
+  });
+});
+
+describe("project sharing, member roles, and invite claiming", () => {
+  beforeEach(() => {
+    Object.defineProperty(globalThis, "window", {
+      value: { localStorage: new MemoryStorage() },
+      configurable: true,
+    });
+  });
+
+  it("defaults getProjectRole to owner when project is local-only or unmapped", () => {
+    expect(getProjectRole("proj-local-only")).toBe("owner");
+    expect(getProjectRolesMap()).toEqual({});
+  });
+
+  it("lists, invites, updates, and removes project members", async () => {
+    const memberRows: Array<{
+      id: string;
+      project_id: string;
+      user_id: string | null;
+      role: "editor" | "viewer";
+      invited_email: string;
+      created_at: string;
+    }> = [
+      {
+        id: "mem-1",
+        project_id: "22222222-2222-4222-8222-222222222222",
+        user_id: null,
+        role: "viewer",
+        invited_email: "viewer@example.com",
+        created_at: "2026-12-06T00:00:00Z",
+      },
+    ];
+
+    const client: SupabaseLikeClient = {
+      ...makeFakeSupabaseClient().client,
+      from(table: string) {
+        if (table !== "hybrid_project_members") {
+          return makeFakeSupabaseClient().client.from(table);
+        }
+        return {
+          select() {
+            return {
+              eq() {
+                return {
+                  order: async () => ({ data: [...memberRows], error: null }),
+                };
+              },
+            };
+          },
+          insert(payload: { project_id: string; invited_email: string; role: "editor" | "viewer" }) {
+            const duplicate = memberRows.some(
+              (m) => m.project_id === payload.project_id && m.invited_email === payload.invited_email,
+            );
+            if (duplicate) {
+              return {
+                select: () => ({
+                  single: async () => ({
+                    data: null,
+                    error: { message: "duplicate key value violates unique constraint" },
+                  }),
+                }),
+              };
+            }
+            const inserted = {
+              id: `mem-${memberRows.length + 1}`,
+              project_id: payload.project_id,
+              user_id: null,
+              role: payload.role,
+              invited_email: payload.invited_email,
+              created_at: "2026-12-06T01:00:00Z",
+            };
+            memberRows.push(inserted);
+            return {
+              select: () => ({
+                single: async () => ({ data: inserted, error: null }),
+              }),
+            };
+          },
+          update(patch: { role: "editor" | "viewer" }) {
+            return {
+              eq(_col: string, id: string) {
+                const target = memberRows.find((m) => m.id === id);
+                if (target) target.role = patch.role;
+                return {
+                  select: () => ({
+                    single: async () => ({ data: target ?? null, error: null }),
+                  }),
+                };
+              },
+            };
+          },
+          delete() {
+            return {
+              eq: async (_col: string, id: string) => {
+                const idx = memberRows.findIndex((m) => m.id === id);
+                if (idx >= 0) memberRows.splice(idx, 1);
+                return { data: null, error: null };
+              },
+            };
+          },
+        };
+      },
+    };
+
+    const projectId = "22222222-2222-4222-8222-222222222222";
+    const initial = await listProjectMembers(client, projectId);
+    expect(initial).toHaveLength(1);
+    expect(initial[0].invited_email).toBe("viewer@example.com");
+
+    const added = await inviteProjectMember(client, projectId, "  Editor@Example.COM ", "editor");
+    expect(added.invited_email).toBe("editor@example.com");
+    expect(added.role).toBe("editor");
+
+    await expect(inviteProjectMember(client, projectId, "invalid-email", "viewer")).rejects.toThrow();
+    await expect(inviteProjectMember(client, projectId, "editor@example.com", "viewer")).rejects.toThrow();
+
+    const updated = await updateProjectMemberRole(client, added.id, "viewer");
+    expect(updated.role).toBe("viewer");
+
+    await removeProjectMember(client, added.id);
+    const afterRemove = await listProjectMembers(client, projectId);
+    expect(afterRemove).toHaveLength(1);
+  });
+
+  it("claims pending invites via RPC and returns 0 when rpc is unavailable", async () => {
+    const noRpcClient = makeFakeSupabaseClient().client;
+    expect(await claimPendingInvites(noRpcClient)).toBe(0);
+
+    const rpcSpy = vi.fn(async () => ({ data: 3, error: null }));
+    const rpcClient: SupabaseLikeClient = {
+      ...noRpcClient,
+      rpc: rpcSpy,
+    };
+    const claimed = await claimPendingInvites(rpcClient);
+    expect(claimed).toBe(3);
+    expect(rpcSpy).toHaveBeenCalledWith("hybrid_claim_pending_invites");
+  });
+
+  it("hydrates owner, editor, and viewer roles when syncing cloud projects", async () => {
+    const ownerId = "11111111-1111-4111-8111-111111111111";
+    const otherOwnerId = "99999999-9999-4999-8999-999999999999";
+    const pOwn = buildSampleProject("33333333-3333-4333-8333-333333333333");
+    const pEdit = buildSampleProject("44444444-4444-4444-8444-444444444444");
+    const pView = buildSampleProject("55555555-5555-4555-8555-555555555555");
+
+    const client: SupabaseLikeClient = {
+      ...makeFakeSupabaseClient().client,
+      from(table: string) {
+        if (table === "hybrid_projects") {
+          return {
+            select() {
+              return {
+                order: async () => ({
+                  data: [
+                    {
+                      id: pOwn.id,
+                      owner_id: ownerId,
+                      project_name: pOwn.project.project_name,
+                      schema_version: "0.8",
+                      config_json: pOwn,
+                      proposal_meta_json: {},
+                      created_at: pOwn.updatedAt,
+                      updated_at: pOwn.updatedAt,
+                    },
+                    {
+                      id: pEdit.id,
+                      owner_id: otherOwnerId,
+                      project_name: pEdit.project.project_name,
+                      schema_version: "0.8",
+                      config_json: pEdit,
+                      proposal_meta_json: {},
+                      created_at: pEdit.updatedAt,
+                      updated_at: pEdit.updatedAt,
+                    },
+                    {
+                      id: pView.id,
+                      owner_id: otherOwnerId,
+                      project_name: pView.project.project_name,
+                      schema_version: "0.8",
+                      config_json: pView,
+                      proposal_meta_json: {},
+                      created_at: pView.updatedAt,
+                      updated_at: pView.updatedAt,
+                    },
+                  ],
+                  error: null,
+                }),
+              };
+            },
+          };
+        }
+        if (table === "hybrid_project_members") {
+          return {
+            select() {
+              return {
+                eq: async () => ({
+                  data: [
+                    { project_id: pEdit.id, role: "editor" },
+                    { project_id: pView.id, role: "viewer" },
+                  ],
+                  error: null,
+                }),
+              };
+            },
+          };
+        }
+        return makeFakeSupabaseClient().client.from(table);
+      },
+    };
+
+    await syncCloudProjectsToLocalCache(client);
+    expect(getProjectRole(pOwn.id)).toBe("owner");
+    expect(getProjectRole(pEdit.id)).toBe("editor");
+    expect(getProjectRole(pView.id)).toBe("viewer");
   });
 });

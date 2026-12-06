@@ -542,6 +542,9 @@ export interface HybridProjectConfig {
     elevation_m: number | null;
     timezone: string;
     currency_code: "IDR" | "USD";
+    tags?: string[];
+    client_name?: string;
+    folder_label?: string;
   };
   simulation: {
     step_minutes: 60;
