@@ -1,0 +1,580 @@
+import {
+  getProject,
+  getSensitivityResult,
+  getSimulationResult,
+  getSweepResult,
+  listProjects,
+  saveProject,
+  saveSensitivityResult,
+  saveSimulationResult,
+  saveSweepResult,
+} from "@/lib/hybrid-storage";
+import type {
+  HybridProjectConfig,
+  HybridSensitivityResponse,
+  HybridSimulateResponse,
+  HybridSweepResult,
+} from "@/lib/hybrid-types";
+import { loadStoredProposalMeta, saveProposalMeta, type ReportProposalMeta } from "@/lib/report-narrative";
+
+const CLOUD_ID_MAP_KEY = "renewablex.hybrid.cloud_id_map.v1";
+const CLOUD_SYNCED_KEY = "renewablex.hybrid.synced.v1";
+const ARTIFACTS_BUCKET = "hybrid-artifacts";
+const INLINE_ARTIFACT_MAX_BYTES = 900_000;
+
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export interface SupabaseAuthUser {
+  id: string;
+  email?: string | null;
+}
+
+export interface SupabaseLikeClient {
+  auth: {
+    getUser: () => Promise<{ data: { user: SupabaseAuthUser | null }; error: unknown }>;
+    getSession: () => Promise<{ data: { session: { user: SupabaseAuthUser } | null }; error: unknown }>;
+    onAuthStateChange: (
+      callback: (event: string, session: { user: SupabaseAuthUser } | null) => void,
+    ) => { data: { subscription: { unsubscribe: () => void } } };
+    signInWithPassword: (credentials: { email: string; password: string }) => Promise<{
+      data: { user: SupabaseAuthUser | null; session: unknown };
+      error: { message: string } | null;
+    }>;
+    signUp: (credentials: { email: string; password: string }) => Promise<{
+      data: { user: SupabaseAuthUser | null; session: unknown };
+      error: { message: string } | null;
+    }>;
+    signOut: () => Promise<{ error: { message: string } | null }>;
+  };
+  from: (table: string) => any;
+  storage: {
+    from: (bucket: string) => {
+      upload: (
+        path: string,
+        fileBody: string | Blob,
+        options?: { upsert?: boolean; contentType?: string },
+      ) => Promise<{ data: { path: string } | null; error: { message: string } | null }>;
+      download: (path: string) => Promise<{ data: Blob | null; error: { message: string } | null }>;
+      list: (path?: string) => Promise<{ data: Array<{ name: string }> | null; error: { message: string } | null }>;
+      remove: (paths: string[]) => Promise<{ data: unknown; error: { message: string } | null }>;
+    };
+  };
+}
+
+export interface SyncedProjectRecord {
+  cloudProjectId: string;
+  syncedAt: string;
+}
+
+export interface CloudProjectRow {
+  id: string;
+  owner_id: string;
+  project_name: string;
+  schema_version: string;
+  config_json: HybridProjectConfig;
+  proposal_meta_json: Partial<ReportProposalMeta> | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PreparedCloudProjectConfig {
+  configJson: HybridProjectConfig;
+  weatherCustomData: HybridProjectConfig["simulation"]["weather_data"];
+  loadCsvText: string | null;
+}
+
+export interface MigrationSummary {
+  migratedCount: number;
+  skippedCount: number;
+  failedCount: number;
+  errors: string[];
+}
+
+function getLocalStorageSafe(): Storage | null {
+  if (typeof window === "undefined" || !window.localStorage) return null;
+  return window.localStorage;
+}
+
+export function isValidUuidV4(id: string): boolean {
+  return UUID_V4_RE.test(id.trim());
+}
+
+export function generateUuidV4(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  const bytes = Array.from({ length: 16 }, () => Math.floor(Math.random() * 256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = bytes.map((b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function readJsonMap<T>(key: string): Record<string, T> {
+  const storage = getLocalStorageSafe();
+  if (!storage) return {};
+  try {
+    const raw = storage.getItem(key);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, T>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeJsonMap<T>(key: string, map: Record<string, T>): void {
+  const storage = getLocalStorageSafe();
+  if (!storage) return;
+  storage.setItem(key, JSON.stringify(map));
+}
+
+export function loadCloudIdMap(): Record<string, string> {
+  return readJsonMap<string>(CLOUD_ID_MAP_KEY);
+}
+
+export function loadSyncedProjectsMap(): Record<string, SyncedProjectRecord> {
+  return readJsonMap<SyncedProjectRecord>(CLOUD_SYNCED_KEY);
+}
+
+export function markProjectSynced(localId: string, cloudProjectId: string): void {
+  const synced = loadSyncedProjectsMap();
+  synced[localId] = {
+    cloudProjectId,
+    syncedAt: new Date().toISOString(),
+  };
+  writeJsonMap(CLOUD_SYNCED_KEY, synced);
+}
+
+/**
+ * Memetakan ID proyek lokal ke UUID v4 cloud secara idempoten.
+ */
+export function resolveCloudProjectId(localId: string): string {
+  if (isValidUuidV4(localId)) {
+    return localId;
+  }
+  const map = loadCloudIdMap();
+  if (map[localId] && isValidUuidV4(map[localId])) {
+    return map[localId];
+  }
+  const nextUuid = generateUuidV4();
+  map[localId] = nextUuid;
+  writeJsonMap(CLOUD_ID_MAP_KEY, map);
+  return nextUuid;
+}
+
+export function getLocalIdForCloudId(cloudId: string): string {
+  const map = loadCloudIdMap();
+  for (const [localId, mappedCloudId] of Object.entries(map)) {
+    if (mappedCloudId === cloudId) {
+      return localId;
+    }
+  }
+  return cloudId;
+}
+
+/**
+ * Memisahkan weatherPreview, loadPreview, weather_data kustom, dan csv_text beban
+ * agar baris config_json di hybrid_projects tetap ringan.
+ */
+export function prepareProjectConfigForCloud(project: HybridProjectConfig): PreparedCloudProjectConfig {
+  const clone: HybridProjectConfig = JSON.parse(JSON.stringify(project));
+  delete clone.weatherPreview;
+  delete clone.loadPreview;
+
+  let weatherCustomData: HybridProjectConfig["simulation"]["weather_data"] = null;
+  if (clone.simulation.weather_source === "custom_json" && clone.simulation.weather_data) {
+    weatherCustomData = clone.simulation.weather_data;
+    clone.simulation.weather_data = null;
+  }
+
+  let loadCsvText: string | null = null;
+  if (clone.load_profile.mode === "csv" && clone.load_profile.csv_text.trim().length > 0) {
+    loadCsvText = clone.load_profile.csv_text;
+    clone.load_profile.csv_text = "";
+  }
+
+  return {
+    configJson: clone,
+    weatherCustomData,
+    loadCsvText,
+  };
+}
+
+export function splitSimulationResultForCloud(result: HybridSimulateResponse): {
+  summaryJson: Omit<HybridSimulateResponse, "hourly_year_1">;
+  hourlyYear1: HybridSimulateResponse["hourly_year_1"] | null;
+} {
+  const clone = JSON.parse(JSON.stringify(result)) as HybridSimulateResponse & Record<string, unknown>;
+  const hourlyYear1 = clone.hourly_year_1 ?? null;
+  delete clone.hourly_year_1;
+  return {
+    summaryJson: clone,
+    hourlyYear1,
+  };
+}
+
+export function hydrateSimulationResultFromCloud(
+  summaryJson: Record<string, unknown>,
+  hourlyYear1: HybridSimulateResponse["hourly_year_1"] | null,
+): HybridSimulateResponse {
+  return {
+    ...(summaryJson as unknown as HybridSimulateResponse),
+    hourly_year_1: hourlyYear1 ?? undefined,
+  };
+}
+
+function getErrorMessage(error: unknown): string {
+  if (error && typeof error === "object" && "message" in error) {
+    return String((error as { message: unknown }).message);
+  }
+  return "Terjadi galat tidak dikenal.";
+}
+
+async function uploadTextToArtifacts(
+  client: SupabaseLikeClient,
+  path: string,
+  content: string,
+  contentType: string,
+): Promise<void> {
+  const { error } = await client.storage.from(ARTIFACTS_BUCKET).upload(path, content, {
+    upsert: true,
+    contentType,
+  });
+  if (error) {
+    throw new Error(`Storage upload gagal (${path}): ${getErrorMessage(error)}`);
+  }
+}
+
+async function downloadJsonFromArtifacts<T>(client: SupabaseLikeClient, path: string): Promise<T | null> {
+  const { data, error } = await client.storage.from(ARTIFACTS_BUCKET).download(path);
+  if (error || !data) return null;
+  const text = await data.text();
+  return JSON.parse(text) as T;
+}
+
+async function downloadTextFromArtifacts(client: SupabaseLikeClient, path: string): Promise<string | null> {
+  const { data, error } = await client.storage.from(ARTIFACTS_BUCKET).download(path);
+  if (error || !data) return null;
+  return data.text();
+}
+
+export async function saveCloudArtifact(
+  client: SupabaseLikeClient,
+  cloudProjectId: string,
+  artifactType: "sweep" | "sensitivity" | "weather_custom" | "load_csv",
+  payload: unknown,
+): Promise<void> {
+  const artifactId = generateUuidV4();
+  let payloadJson: unknown = null;
+  let storagePath: string | null = null;
+
+  if (artifactType === "weather_custom") {
+    storagePath = `${cloudProjectId}/artifacts/weather_custom/${artifactId}.json`;
+    await uploadTextToArtifacts(client, storagePath, JSON.stringify(payload), "application/json");
+  } else if (artifactType === "load_csv") {
+    storagePath = `${cloudProjectId}/artifacts/load_csv/${artifactId}.csv`;
+    await uploadTextToArtifacts(client, storagePath, String(payload), "text/csv");
+  } else {
+    const serialized = JSON.stringify(payload);
+    if (serialized.length > INLINE_ARTIFACT_MAX_BYTES) {
+      storagePath = `${cloudProjectId}/artifacts/${artifactType}/${artifactId}.json`;
+      await uploadTextToArtifacts(client, storagePath, serialized, "application/json");
+    } else {
+      payloadJson = payload;
+    }
+  }
+
+  const { error } = await client.from("hybrid_analysis_artifacts").insert({
+    id: artifactId,
+    project_id: cloudProjectId,
+    artifact_type: artifactType,
+    payload_json: payloadJson,
+    storage_path: storagePath,
+  });
+  if (error) {
+    throw new Error(`Simpan artefak (${artifactType}) gagal: ${getErrorMessage(error)}`);
+  }
+}
+
+export async function saveCloudSimulationRun(
+  client: SupabaseLikeClient,
+  ownerId: string,
+  cloudProjectId: string,
+  result: HybridSimulateResponse,
+  projectConfig?: HybridProjectConfig,
+): Promise<void> {
+  const runId = generateUuidV4();
+  const { summaryJson, hourlyYear1 } = splitSimulationResultForCloud(result);
+
+  let hourlyStoragePath: string | null = null;
+  if (hourlyYear1) {
+    hourlyStoragePath = `${cloudProjectId}/runs/${runId}/hourly_year_1.json`;
+    await uploadTextToArtifacts(
+      client,
+      hourlyStoragePath,
+      JSON.stringify(hourlyYear1),
+      "application/json",
+    );
+  }
+
+  const configHash =
+    (typeof result.config_hash === "string" && result.config_hash.trim()) ||
+    (projectConfig ? `local-${projectConfig.updatedAt}` : `run-${runId}`);
+
+  const { error } = await client.from("hybrid_simulation_runs").insert({
+    id: runId,
+    project_id: cloudProjectId,
+    owner_id: ownerId,
+    config_hash: configHash,
+    engine_version: result.engine_version || "0.8.0",
+    contract_version: result.contract_version || "0.8",
+    summary_json: summaryJson,
+    hourly_storage_path: hourlyStoragePath,
+  });
+
+  if (error) {
+    throw new Error(`Simpan simulation run gagal: ${getErrorMessage(error)}`);
+  }
+}
+
+export async function upsertCloudProject(
+  client: SupabaseLikeClient,
+  userId: string,
+  project: HybridProjectConfig,
+  proposalMeta?: ReportProposalMeta | null,
+): Promise<string> {
+  const cloudProjectId = resolveCloudProjectId(project.id);
+  const prepared = prepareProjectConfigForCloud({ ...project, id: cloudProjectId });
+  const projectName = prepared.configJson.project.project_name.trim().slice(0, 160) || "Proyek Hybrid";
+
+  const { data: existing } = await client
+    .from("hybrid_projects")
+    .select("id, owner_id")
+    .eq("id", cloudProjectId)
+    .maybeSingle();
+
+  const rowPayload: Record<string, unknown> = {
+    id: cloudProjectId,
+    project_name: projectName,
+    schema_version: prepared.configJson.schemaVersion || "0.8",
+    config_json: prepared.configJson,
+    proposal_meta_json: proposalMeta ?? {},
+  };
+
+  if (!existing) {
+    rowPayload.owner_id = userId;
+  }
+
+  const { error } = await client.from("hybrid_projects").upsert(rowPayload, { onConflict: "id" });
+  if (error) {
+    throw new Error(`Simpan proyek ke cloud gagal: ${getErrorMessage(error)}`);
+  }
+
+  if (prepared.weatherCustomData) {
+    await saveCloudArtifact(client, cloudProjectId, "weather_custom", prepared.weatherCustomData);
+  }
+  if (prepared.loadCsvText) {
+    await saveCloudArtifact(client, cloudProjectId, "load_csv", prepared.loadCsvText);
+  }
+
+  markProjectSynced(project.id, cloudProjectId);
+  return cloudProjectId;
+}
+
+export async function deleteCloudProject(client: SupabaseLikeClient, projectId: string): Promise<void> {
+  const cloudProjectId = resolveCloudProjectId(projectId);
+  const folders = [`${cloudProjectId}/runs`, `${cloudProjectId}/artifacts/weather_custom`, `${cloudProjectId}/artifacts/load_csv`, `${cloudProjectId}/artifacts/sweep`, `${cloudProjectId}/artifacts/sensitivity`];
+
+  for (const folder of folders) {
+    const { data: files } = await client.storage.from(ARTIFACTS_BUCKET).list(folder);
+    if (files && files.length > 0) {
+      const paths = files.map((f) => `${folder}/${f.name}`);
+      await client.storage.from(ARTIFACTS_BUCKET).remove(paths);
+    }
+  }
+
+  const { error } = await client.from("hybrid_projects").delete().eq("id", cloudProjectId);
+  if (error) {
+    throw new Error(`Hapus proyek cloud gagal: ${getErrorMessage(error)}`);
+  }
+}
+
+export async function listCloudProjects(client: SupabaseLikeClient): Promise<CloudProjectRow[]> {
+  const { data, error } = await client
+    .from("hybrid_projects")
+    .select("id, owner_id, project_name, schema_version, config_json, proposal_meta_json, created_at, updated_at")
+    .order("updated_at", { ascending: false });
+
+  if (error) {
+    throw new Error(`Muat daftar proyek cloud gagal: ${getErrorMessage(error)}`);
+  }
+  return (data ?? []) as CloudProjectRow[];
+}
+
+export async function syncCloudProjectsToLocalCache(client: SupabaseLikeClient): Promise<HybridProjectConfig[]> {
+  const cloudRows = await listCloudProjects(client);
+  for (const row of cloudRows) {
+    const localExisting = getProject(row.id);
+    const cloudUpdated = Date.parse(row.updated_at);
+    const localUpdated = localExisting ? Date.parse(localExisting.updatedAt) : 0;
+
+    if (!localExisting || cloudUpdated >= localUpdated) {
+      const merged: HybridProjectConfig = {
+        ...row.config_json,
+        id: row.id,
+        schemaVersion: (row.schema_version || row.config_json.schemaVersion || "0.8") as HybridProjectConfig["schemaVersion"],
+        updatedAt: row.updated_at || row.config_json.updatedAt,
+      };
+      saveProject(merged);
+      if (row.proposal_meta_json && Object.keys(row.proposal_meta_json).length > 0) {
+        saveProposalMeta(row.id, row.proposal_meta_json as ReportProposalMeta);
+      }
+    }
+    markProjectSynced(row.id, row.id);
+  }
+  return listProjects();
+}
+
+export async function loadCloudProjectBundle(
+  client: SupabaseLikeClient,
+  projectId: string,
+): Promise<HybridProjectConfig | null> {
+  const cloudProjectId = resolveCloudProjectId(projectId);
+  const { data: row, error } = await client
+    .from("hybrid_projects")
+    .select("id, owner_id, project_name, schema_version, config_json, proposal_meta_json, created_at, updated_at")
+    .eq("id", cloudProjectId)
+    .maybeSingle();
+
+  if (error || !row) return null;
+  const typedRow = row as CloudProjectRow;
+  let config: HybridProjectConfig = {
+    ...typedRow.config_json,
+    id: typedRow.id,
+    schemaVersion: (typedRow.schema_version || typedRow.config_json.schemaVersion || "0.8") as HybridProjectConfig["schemaVersion"],
+    updatedAt: typedRow.updated_at,
+  };
+
+  const { data: artifacts } = await client
+    .from("hybrid_analysis_artifacts")
+    .select("artifact_type, payload_json, storage_path, created_at")
+    .eq("project_id", cloudProjectId)
+    .order("created_at", { ascending: false });
+
+  if (Array.isArray(artifacts)) {
+    const seen = new Set<string>();
+    for (const art of artifacts) {
+      if (seen.has(art.artifact_type)) continue;
+      seen.add(art.artifact_type);
+
+      if (art.artifact_type === "weather_custom" && art.storage_path) {
+        const weather = await downloadJsonFromArtifacts<HybridProjectConfig["simulation"]["weather_data"]>(
+          client,
+          art.storage_path,
+        );
+        if (weather) config.simulation.weather_data = weather;
+      } else if (art.artifact_type === "load_csv" && art.storage_path) {
+        const csvText = await downloadTextFromArtifacts(client, art.storage_path);
+        if (csvText !== null) config.load_profile.csv_text = csvText;
+      } else if (art.artifact_type === "sweep") {
+        const payload = art.payload_json ?? (art.storage_path ? await downloadJsonFromArtifacts(client, art.storage_path) : null);
+        if (payload) saveSweepResult(typedRow.id, payload as HybridSweepResult);
+      } else if (art.artifact_type === "sensitivity") {
+        const payload = art.payload_json ?? (art.storage_path ? await downloadJsonFromArtifacts(client, art.storage_path) : null);
+        if (payload) saveSensitivityResult(typedRow.id, payload as HybridSensitivityResponse);
+      }
+    }
+  }
+
+  saveProject(config);
+  if (typedRow.proposal_meta_json && Object.keys(typedRow.proposal_meta_json).length > 0) {
+    saveProposalMeta(typedRow.id, typedRow.proposal_meta_json as ReportProposalMeta);
+  }
+
+  const { data: latestRuns } = await client
+    .from("hybrid_simulation_runs")
+    .select("summary_json, hourly_storage_path, created_at")
+    .eq("project_id", cloudProjectId)
+    .order("created_at", { ascending: false })
+    .limit(1);
+
+  if (Array.isArray(latestRuns) && latestRuns.length > 0) {
+    const run = latestRuns[0];
+    const hourly = run.hourly_storage_path
+      ? await downloadJsonFromArtifacts<HybridSimulateResponse["hourly_year_1"]>(client, run.hourly_storage_path)
+      : null;
+    const hydrated = hydrateSimulationResultFromCloud(run.summary_json, hourly);
+    saveSimulationResult(typedRow.id, hydrated, config);
+  }
+
+  markProjectSynced(typedRow.id, typedRow.id);
+  return config;
+}
+
+export function getLocalProjectsPendingCloudSync(): HybridProjectConfig[] {
+  const locals = listProjects();
+  const synced = loadSyncedProjectsMap();
+  return locals.filter((p) => !synced[p.id]);
+}
+
+/**
+ * Memigrasikan seluruh proyek lokal (beserta proposalMeta, hasil simulasi, sweep, sensitivity)
+ * ke akun cloud secara idempoten. Data lokal TIDAK dihapus sebelum seluruh unggahan sukses.
+ */
+export async function migrateLocalProjectsToCloud(
+  client: SupabaseLikeClient,
+  userId: string,
+): Promise<MigrationSummary> {
+  const locals = listProjects();
+  const syncedMap = loadSyncedProjectsMap();
+
+  let migratedCount = 0;
+  let skippedCount = 0;
+  let failedCount = 0;
+  const errors: string[] = [];
+
+  for (const localProject of locals) {
+    if (syncedMap[localProject.id]) {
+      skippedCount += 1;
+      continue;
+    }
+
+    try {
+      const cloudProjectId = resolveCloudProjectId(localProject.id);
+      const proposalMeta = loadStoredProposalMeta(localProject.id);
+
+      await upsertCloudProject(client, userId, localProject, proposalMeta);
+
+      const simResult = getSimulationResult(localProject.id);
+      if (simResult) {
+        await saveCloudSimulationRun(client, userId, cloudProjectId, simResult, localProject);
+      }
+
+      const sweepResult = getSweepResult(localProject.id);
+      if (sweepResult) {
+        await saveCloudArtifact(client, cloudProjectId, "sweep", sweepResult);
+      }
+
+      const sensitivityResult = getSensitivityResult(localProject.id);
+      if (sensitivityResult) {
+        await saveCloudArtifact(client, cloudProjectId, "sensitivity", sensitivityResult);
+      }
+
+      markProjectSynced(localProject.id, cloudProjectId);
+      migratedCount += 1;
+    } catch (err) {
+      failedCount += 1;
+      errors.push(`${localProject.project.project_name}: ${getErrorMessage(err)}`);
+    }
+  }
+
+  return {
+    migratedCount,
+    skippedCount,
+    failedCount,
+    errors,
+  };
+}

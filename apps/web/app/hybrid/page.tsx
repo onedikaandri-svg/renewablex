@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   IconBarChart,
   IconBookOpen,
@@ -13,8 +13,10 @@ import {
   IconTrash,
   IconUpload,
 } from "@/components/Icons";
+import CloudWorkspaceBar from "@/components/hybrid/CloudWorkspaceBar";
 import { ViabilityChip } from "@/components/hybrid/HybridShell";
 import { useToast } from "@/components/Toast";
+import { syncProjectDeleteInBackground } from "@/lib/cloud-sync-bridge";
 import { downloadFile, formatNumber } from "@/lib/format";
 import {
   createBlankProject,
@@ -41,7 +43,7 @@ export default function HybridProjectsPage() {
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
-  function refresh() {
+  const refresh = useCallback(() => {
     const items = listProjects();
     setProjects(items);
     const map: Record<string, HybridSimulateResponse | null> = {};
@@ -50,11 +52,11 @@ export default function HybridProjectsPage() {
     }
     setResultsMap(map);
     setReady(true);
-  }
+  }, []);
 
   useEffect(() => {
     refresh();
-  }, []);
+  }, [refresh]);
 
   useEffect(() => {
     if (!confirmDeleteId) return;
@@ -115,6 +117,7 @@ export default function HybridProjectsPage() {
 
   function handleConfirmDelete(id: string, name: string) {
     deleteProject(id);
+    syncProjectDeleteInBackground(id);
     setConfirmDeleteId(null);
     refresh();
     pushToast(
@@ -233,6 +236,8 @@ export default function HybridProjectsPage() {
           />
         </div>
       </div>
+
+      <CloudWorkspaceBar onSynced={refresh} />
 
       {!ready ? (
         <div className="state" role="status">

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { hydrateCloudProjectIfLoggedIn } from "@/lib/cloud-sync-bridge";
 import { HYBRID_PROJECT_UPDATED_EVENT } from "@/lib/hybrid-storage";
 import {
   discardTabChanges,
@@ -28,6 +29,8 @@ export function useHybridProject(projectId: string) {
     setLastSavedAt(loaded?.updatedAt ?? null);
     setResult(loaded ? projectStorageAdapter.loadSimulationResult(projectId) : null);
     setReady(true);
+
+    void hydrateCloudProjectIfLoggedIn(projectId);
 
     function handleExternalUpdate(e: Event) {
       const detail = (e as CustomEvent<{ projectId?: string }>).detail;

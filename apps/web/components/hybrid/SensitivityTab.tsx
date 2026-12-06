@@ -5,6 +5,7 @@ import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hy
 import { ViabilityChip } from "@/components/hybrid/HybridShell";
 import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
+import { syncArtifactInBackground } from "@/lib/cloud-sync-bridge";
 import { slowEngineNoteFor, formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import { runHybridSensitivity } from "@/lib/hybrid-api";
 import { getSensitivityResult, saveSensitivityResult } from "@/lib/hybrid-storage";
@@ -104,6 +105,7 @@ export default function SensitivityTab({ project }: { project: HybridProjectConf
           : null,
       });
       saveSensitivityResult(project.id, res);
+      syncArtifactInBackground(project.id, "sensitivity", res);
       setSensData(res);
       if (res.matrix_result?.cells?.length) {
         const mid = res.matrix_result.cells.find((c) => c.x_shift === 0 && c.y_shift === 0) ?? res.matrix_result.cells[0];

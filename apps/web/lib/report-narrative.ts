@@ -111,6 +111,17 @@ export function loadProposalMeta(
   }
 }
 
+export function loadStoredProposalMeta(projectId: string): ReportProposalMeta | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(`${REPORT_META_KEY_PREFIX}${projectId}`);
+    if (!raw) return null;
+    return JSON.parse(raw) as ReportProposalMeta;
+  } catch {
+    return null;
+  }
+}
+
 export function saveProposalMeta(projectId: string, meta: ReportProposalMeta): void {
   if (typeof window === "undefined") return;
   try {

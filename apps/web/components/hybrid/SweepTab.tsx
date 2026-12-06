@@ -6,6 +6,7 @@ import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hy
 import { ViabilityChip } from "@/components/hybrid/HybridShell";
 import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
+import { syncArtifactInBackground } from "@/lib/cloud-sync-bridge";
 import { translateDetailText } from "@/lib/errors-id";
 import { slowEngineNoteFor, downloadFile, formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import { cancelHybridSweepJob, getHybridSweepJob, submitHybridSweepJob } from "@/lib/hybrid-api";
@@ -157,6 +158,7 @@ export default function SweepTab({
 
         if (status.status === "completed" && status.result) {
           saveSweepResult(project.id, status.result);
+          syncArtifactInBackground(project.id, "sweep", status.result);
           setSweepResult(status.result);
           setTableSort(status.result.sort_by);
           setActiveJobId(null);
