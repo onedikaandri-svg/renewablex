@@ -1,7 +1,7 @@
 # RenewableX Database Schema
 
 **Database:** PostgreSQL (Supabase-compatible)
-**Migrations:** `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_align_with_api_v0_2.sql`
+**Migrations:** `supabase/migrations/0001_initial_schema.sql`, `supabase/migrations/0002_align_with_api_v0_2.sql`, `supabase/migrations/0003_hybrid_persistence.sql`
 **Aligned with:** calculation engine API v0.2.0 (`docs/api.md`, `examples/`)
 
 ## Design notes
@@ -105,3 +105,30 @@ Checked on PostgreSQL 16 with a stand-in for the Supabase `auth` schema, using t
 2. **Open, needs a decision.** Owners can update and delete their own `calculation_runs` and `annual_results`, including `input_snapshot`. The "immutable run" intent is not enforced. A trigger or a narrower policy would fix it. This belongs to the persistence design (D3).
 3. **Open, not blocking.** Policies apply to every role and rely on `auth.uid()` being null for anonymous users, which works. Restricting them to `authenticated` and writing `(select auth.uid())` is the usual hardening and speeds up large scans. `updated_at` on `profiles` and `projects` has no trigger, so it never changes after insert.
 4. **Out of scope here.** `reports.storage_path` points to Supabase Storage. Bucket policies on `storage.objects` are not part of these migrations and must be added when reports are implemented.
+
+## Hybrid Persistence (0003)
+
+Migration `supabase/migrations/0003_hybrid_persistence.sql` adds persistence and sharing support for RenewableX Hybrid projects without modifying or dropping any quick PV screening tables from `0001` and `0002`. Full column definitions, JSON mapping, local-to-cloud migration flow, and setup instructions live in [stage-10-supabase-persistence-contract.md](stage-10-supabase-persistence-contract.md).
+
+### Hybrid entities and Storage
+
+| Object | Purpose |
+|---|---|
+| `public.hybrid_projects` | Hybrid project identity, `schema_version`, full `config_json`, and `proposal_meta_json` |
+| `public.hybrid_project_members` | Project sharing table (Model 1) with `role` (`editor` or `viewer`) and `invited_email` |
+| `public.hybrid_simulation_runs` | Simulation run metadata (`config_hash`, `engine_version`, `contract_version`), `summary_json`, and `hourly_storage_path` |
+| `public.hybrid_analysis_artifacts` | Project artifacts (`sweep`, `sensitivity`, `weather_custom`, `load_csv`) stored inline or in Storage |
+| `storage.buckets` (`hybrid-artifacts`) | Private bucket (50 MiB limit) for 8,760-hour time series and large input/analysis files under `{project_id}/...` |
+
+### RLS summary (Model 1: Personal Workspace + Share Editor/Viewer)
+
+All four `hybrid_*` tables and `storage.objects` (bucket `hybrid-artifacts`) enforce RLS restricted to `authenticated`, with `anon` revoked and denied. `SECURITY DEFINER` helper functions (`hybrid_is_project_owner`, `hybrid_matches_project_owner`, `hybrid_is_project_member`, `hybrid_is_project_editor`, `hybrid_can_read_project`, `hybrid_can_write_project`) prevent mutual RLS recursion between `hybrid_projects` and `hybrid_project_members`.
+
+| Actor | `hybrid_projects` | `hybrid_project_members` | `hybrid_simulation_runs` | `hybrid_analysis_artifacts` | Storage `hybrid-artifacts` |
+|---|---|---|---|---|---|
+| Owner | Full CRUD | Full CRUD | Full CRUD | Full CRUD | Full CRUD (`{project_id}/...`) |
+| Editor | Select, Update (cannot change `owner_id`) | Select own row only | Full CRUD | Full CRUD | Full CRUD (`{project_id}/...`) |
+| Viewer | Select | Select own row only | Select | Select | Select (`{project_id}/...`) |
+| Non-member / Anon | Denied | Denied | Denied | Denied | Denied |
+
+Verification status: 19 of 19 checks passed on PostgreSQL (`@electric-sql/pglite`) across vanilla PostgreSQL (no `storage` schema, idempotency re-run) and full stand-in Supabase (`0001` + `0002` + `0003` + `storage.objects` RLS across Owner, Editor, Viewer, Non-member, and Anonymous roles).
