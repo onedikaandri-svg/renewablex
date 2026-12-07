@@ -33,6 +33,8 @@ export default function PrintReportPreview({
   includeClientCapex,
   clientSections,
   internalSections,
+  orgLogoUrl,
+  orgLegalName,
 }: {
   project: HybridProjectConfig;
   result: HybridSimulateResponse;
@@ -43,6 +45,8 @@ export default function PrintReportPreview({
   includeClientCapex: boolean;
   clientSections: ClientReportSections;
   internalSections: InternalReportSections;
+  orgLogoUrl?: string | null;
+  orgLegalName?: string | null;
 }) {
   const { lang } = usePreferences();
   const schematicHostRef = useRef<HTMLDivElement | null>(null);
@@ -109,7 +113,15 @@ export default function PrintReportPreview({
         </div>
       ) : null}
 
-      <ReportCoverPage project={project} result={result} edition={edition} meta={meta} lang={lang} />
+      <ReportCoverPage
+        project={project}
+        result={result}
+        edition={edition}
+        meta={meta}
+        lang={lang}
+        orgLogoUrl={orgLogoUrl}
+        orgLegalName={orgLegalName}
+      />
 
       {edition === "client" ? (
         <ClientDesktopStudyReport

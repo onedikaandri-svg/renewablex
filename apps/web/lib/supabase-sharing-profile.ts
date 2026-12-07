@@ -279,18 +279,35 @@ export async function getOrganizationProfile(
   return (data as OrganizationProfileRow | null) ?? null;
 }
 
+const SAFE_LOGO_DATA_URL_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const MAX_LOGO_DATA_URL_LENGTH = 180_000;
+
+export function validateOrganizationLogoDataUrl(input: string | null | undefined): string | null {
+  if (!input) return null;
+  const trimmed = input.trim();
+  if (!trimmed || trimmed.length > MAX_LOGO_DATA_URL_LENGTH) return null;
+  if (!SAFE_LOGO_DATA_URL_RE.test(trimmed)) return null;
+  return trimmed;
+}
+
 export async function upsertOrganizationProfile(
   client: SupabaseLikeClient,
   organizationId: string,
   profile: {
     legal_name?: string | null;
     address?: string | null;
+    logo_storage_path?: string | null;
     default_prepared_by?: string | null;
     default_footer_note?: string | null;
     default_currency_code?: "IDR" | "USD" | "JPY";
   },
 ): Promise<OrganizationProfileRow> {
-  const payload = {
+  const safeLogo =
+    profile.logo_storage_path !== undefined
+      ? validateOrganizationLogoDataUrl(profile.logo_storage_path)
+      : undefined;
+
+  const payload: Record<string, unknown> = {
     organization_id: organizationId,
     legal_name: profile.legal_name?.trim() ? profile.legal_name.trim().slice(0, 160) : null,
     address: profile.address?.trim() ? profile.address.trim().slice(0, 500) : null,
@@ -302,6 +319,9 @@ export async function upsertOrganizationProfile(
       : null,
     default_currency_code: profile.default_currency_code ?? "IDR",
   };
+  if (safeLogo !== undefined) {
+    payload.logo_storage_path = safeLogo;
+  }
 
   const { data, error } = await client
     .from("organization_profiles")
