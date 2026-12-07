@@ -5,11 +5,12 @@ import HybridShell from "@/components/hybrid/HybridShell";
 import ScenarioCompareTab from "@/components/hybrid/ScenarioCompareTab";
 import SensitivityTab from "@/components/hybrid/SensitivityTab";
 import SweepTab from "@/components/hybrid/SweepTab";
+import UncertaintyTab from "@/components/hybrid/UncertaintyTab";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
 
-type CompareTabKey = "sweep" | "scenarios" | "sensitivity";
-const COMPARE_TABS: CompareTabKey[] = ["sweep", "scenarios", "sensitivity"];
+type CompareTabKey = "sweep" | "scenarios" | "sensitivity" | "uncertainty";
+const COMPARE_TABS: CompareTabKey[] = ["sweep", "scenarios", "sensitivity", "uncertainty"];
 
 export default function HybridComparePage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
@@ -115,6 +116,20 @@ export default function HybridComparePage({ params }: { params: Promise<{ projec
         >
           {tr(lang, "Hybrid Sensitivity", "Sensitivitas (Tornado & 5x5)", "感度分析（トルネード＆5x5）")}
         </button>
+        <button
+          ref={(el) => { tabRefs.current.uncertainty = el; }}
+          type="button"
+          role="tab"
+          id="tab-uncertainty"
+          tabIndex={activeTab === "uncertainty" ? 0 : -1}
+          aria-selected={activeTab === "uncertainty"}
+          aria-controls="panel-uncertainty"
+          className="tab-btn"
+          onClick={() => setActiveTab("uncertainty")}
+          onKeyDown={(e) => handleTabKeyDown(e, "uncertainty")}
+        >
+          {tr(lang, "Uncertainty (P50/P90)", "Ketidakpastian P50/P90", "不確実性 (P50/P90)")}
+        </button>
       </div>
 
       {activeTab === "sweep" && (
@@ -137,6 +152,12 @@ export default function HybridComparePage({ params }: { params: Promise<{ projec
       {activeTab === "sensitivity" && (
         <div id="panel-sensitivity" role="tabpanel" aria-labelledby="tab-sensitivity">
           <SensitivityTab project={project} />
+        </div>
+      )}
+
+      {activeTab === "uncertainty" && (
+        <div id="panel-uncertainty" role="tabpanel" aria-labelledby="tab-uncertainty">
+          <UncertaintyTab project={project} />
         </div>
       )}
     </HybridShell>

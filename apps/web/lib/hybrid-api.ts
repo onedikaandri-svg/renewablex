@@ -22,6 +22,7 @@ import type {
   HybridSweepJobResponse,
   HybridSweepRequestInput,
   HybridSweepResult,
+  HybridUncertaintyResponse,
   HybridValidateResponse,
   HybridWeatherPreviewResponse,
 } from "@/lib/hybrid-types";
@@ -760,6 +761,38 @@ export async function runHybridSensitivity(
       ...(options.variables ? { variables: options.variables } : {}),
       ...(options.shifts ? { shifts: options.shifts } : {}),
       ...(options.matrix ? { matrix: options.matrix } : {}),
+    },
+    signal,
+  );
+}
+
+export async function runHybridUncertainty(
+  cfg: HybridProjectConfig,
+  options: {
+    interannual_irradiance_cv?: number;
+    model_uncertainty_cv?: number;
+    availability_uncertainty_cv?: number;
+    n_samples?: number;
+    seed?: number;
+  } = {},
+  signal?: AbortSignal,
+): Promise<HybridUncertaintyResponse> {
+  return postJson<HybridUncertaintyResponse>(
+    "/v1/hybrid/uncertainty",
+    {
+      contract_version: "0.8",
+      base_request: buildCompactBaseRequest(cfg),
+      ...(options.interannual_irradiance_cv !== undefined
+        ? { interannual_irradiance_cv: options.interannual_irradiance_cv }
+        : {}),
+      ...(options.model_uncertainty_cv !== undefined
+        ? { model_uncertainty_cv: options.model_uncertainty_cv }
+        : {}),
+      ...(options.availability_uncertainty_cv !== undefined
+        ? { availability_uncertainty_cv: options.availability_uncertainty_cv }
+        : {}),
+      ...(options.n_samples !== undefined ? { n_samples: options.n_samples } : {}),
+      ...(options.seed !== undefined ? { seed: options.seed } : {}),
     },
     signal,
   );
