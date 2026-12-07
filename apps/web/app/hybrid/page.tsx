@@ -35,6 +35,11 @@ import {
 import type { HybridProjectConfig, HybridSimulateResponse } from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 import {
+  cloneProjectFromTemplate,
+  computeOrganizationPortfolioSummary,
+  toggleProjectOrgTemplate,
+} from "@/lib/org-portfolio";
+import {
   DEFAULT_PROJECT_FILTER_STATE,
   extractProjectFolders,
   extractProjectTags,
@@ -313,6 +318,56 @@ export default function HybridProjectsPage() {
   );
 
   const writableOrgs = organizations.filter((o) => canWriteOrganizationProjects(o.role));
+  const portfolioSummary = useMemo(
+    () =>
+      !isPersonalWorkspace
+        ? computeOrganizationPortfolioSummary(workspaceProjects, resultsMap, collabMap)
+        : null,
+    [collabMap, isPersonalWorkspace, resultsMap, workspaceProjects],
+  );
+  const orgTemplates = useMemo(
+    () =>
+      !isPersonalWorkspace
+        ? workspaceProjects.filter((p) => collabMap[p.id]?.isOrgTemplate)
+        : [],
+    [collabMap, isPersonalWorkspace, workspaceProjects],
+  );
+
+  function handleCreateFromTemplate(templateId: string) {
+    if (!canCreateInWorkspace || !templateId) return;
+    const tpl = orgTemplates.find((p) => p.id === templateId);
+    if (!tpl) return;
+    const created = cloneProjectFromTemplate(tpl);
+    attachToActiveWorkspace(created);
+    pushToast(
+      tr(
+        lang,
+        `Created project from template "${tpl.project.project_name}".`,
+        `Proyek baru dibuat dari template "${tpl.project.project_name}".`,
+        `テンプレート「${tpl.project.project_name}」から新規作成しました。`,
+      ),
+      "success",
+    );
+    router.push(`/hybrid/${created.id}/location`);
+  }
+
+  async function handleToggleTemplate(projectId: string, nextVal: boolean) {
+    const rawClient = getSupabaseClient();
+    if (!rawClient || !user) return;
+    const client = rawClient as unknown as SupabaseLikeClient;
+    try {
+      await toggleProjectOrgTemplate(client, projectId, nextVal);
+      refresh();
+      pushToast(
+        nextVal
+          ? tr(lang, "Saved as organization template.", "Ditandai sebagai template organisasi.", "組織テンプレートに設定しました。")
+          : tr(lang, "Removed from organization templates.", "Dihapus dari template organisasi.", "組織テンプレートから解除しました。"),
+        "success",
+      );
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), "error");
+    }
+  }
 
   return (
     <>
@@ -368,6 +423,28 @@ export default function HybridProjectsPage() {
             <IconUpload size={15} />
             {tr(lang, "Import JSON", "Impor JSON", "JSONインポート")}
           </button>
+          {orgTemplates.length > 0 && canCreateInWorkspace && (
+            <select
+              aria-label={tr(lang, "Create from organization template", "Buat dari template organisasi", "組織テンプレートから作成")}
+              defaultValue=""
+              onChange={(e) => {
+                if (e.target.value) {
+                  handleCreateFromTemplate(e.target.value);
+                  e.target.value = "";
+                }
+              }}
+              style={{ minHeight: "44px" }}
+            >
+              <option value="">
+                {tr(lang, "New from Template...", "Buat dari Template...", "テンプレートから作成...")}
+              </option>
+              {orgTemplates.map((tpl) => (
+                <option key={tpl.id} value={tpl.id}>
+                  {tpl.project.project_name}
+                </option>
+              ))}
+            </select>
+          )}
           <Link href="/hybrid/guide" className="btn ghost">
             <IconBookOpen size={15} />
             {tr(lang, "Open Guide", "Buka Panduan", "利用ガイド")}
@@ -395,6 +472,61 @@ export default function HybridProjectsPage() {
         onWorkspaceChanged={refresh}
         onOpenSettings={() => setOrgSettingsOpen(true)}
       />
+
+      {portfolioSummary && activeOrg && portfolioSummary.totalProjects > 0 && (
+        <section
+          className="card"
+          aria-label={tr(lang, "Organization Portfolio Summary", "Ringkasan Portofolio Organisasi", "組織ポートフォリオ概要")}
+          style={{
+            marginBottom: "1rem",
+            padding: "0.75rem 1rem",
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(8.5rem, 1fr))",
+            gap: "0.75rem",
+          }}
+        >
+          <div>
+            <span className="note" style={{ display: "block", fontSize: "0.75rem" }}>
+              {tr(lang, "Total Projects", "Total Proyek", "総案件数")}
+            </span>
+            <strong className="tabular-nums" style={{ fontSize: "1.1rem" }}>
+              {portfolioSummary.totalProjects}
+            </strong>
+          </div>
+          <div>
+            <span className="note" style={{ display: "block", fontSize: "0.75rem" }}>
+              {tr(lang, "Pipeline PV", "Total PV", "PV合計容量")}
+            </span>
+            <strong className="tabular-nums" style={{ fontSize: "1.1rem" }}>
+              {formatNumber(portfolioSummary.totalPvKwp, lang, 0)} kWp
+            </strong>
+          </div>
+          <div>
+            <span className="note" style={{ display: "block", fontSize: "0.75rem" }}>
+              {tr(lang, "Pipeline BESS", "Total BESS", "蓄電池合計")}
+            </span>
+            <strong className="tabular-nums" style={{ fontSize: "1.1rem" }}>
+              {formatNumber(portfolioSummary.totalBessKwh, lang, 0)} kWh
+            </strong>
+          </div>
+          <div>
+            <span className="note" style={{ display: "block", fontSize: "0.75rem" }}>
+              {tr(lang, "Viable", "Layak", "採算性あり")}
+            </span>
+            <strong className="tabular-nums" style={{ fontSize: "1.1rem" }}>
+              {portfolioSummary.viableCount}
+            </strong>
+          </div>
+          <div>
+            <span className="note" style={{ display: "block", fontSize: "0.75rem" }}>
+              {tr(lang, "Pending ACC", "Menunggu ACC", "承認待ち")}
+            </span>
+            <strong className="tabular-nums" style={{ fontSize: "1.1rem" }}>
+              {portfolioSummary.inReviewCount}
+            </strong>
+          </div>
+        </section>
+      )}
 
       {isOrgViewer && (
         <div className="warn" role="status" style={{ marginBottom: "1rem" }}>
@@ -754,6 +886,11 @@ export default function HybridProjectsPage() {
                           {collab && (collab.revision > 1 || collab.status !== "draft") && (
                             <span className="chip tabular-nums">Rev {collab.revision}</span>
                           )}
+                          {collab?.isOrgTemplate && (
+                            <span className="chip chip-viable">
+                              {tr(lang, "Template", "Template", "テンプレート")}
+                            </span>
+                          )}
                         </div>
                         <ViabilityChip status={res?.finance_summary?.viability_status ?? null} stale={isStale} />
                       </div>
@@ -818,6 +955,17 @@ export default function HybridProjectsPage() {
                       >
                         <IconCopy size={15} />
                       </button>
+                      {isOwner && configured && user && !isPersonalWorkspace && !isCardLocked && (
+                        <button
+                          type="button"
+                          className="btn btn-sm ghost"
+                          onClick={() => void handleToggleTemplate(p.id, !collab?.isOrgTemplate)}
+                        >
+                          {collab?.isOrgTemplate
+                            ? tr(lang, "Unset Template", "Hapus Template", "テンプレート解除")
+                            : tr(lang, "Set Template", "Jadikan Template", "テンプレート化")}
+                        </button>
+                      )}
                       {isOwner && configured && user && writableOrgs.length > 0 && (
                         <select
                           aria-label={tr(

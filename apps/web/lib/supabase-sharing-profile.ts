@@ -382,6 +382,56 @@ export async function markNotificationRead(
   }
 }
 
+export async function dispatchOrganizationNotifications(
+  client: SupabaseLikeClient,
+  params: {
+    projectId: string;
+    organizationId?: string | null;
+    kind: UserNotificationRow["kind"];
+    title: string;
+    body?: string | null;
+    targetRoles?: Array<"owner" | "admin" | "engineer" | "viewer">;
+  },
+): Promise<void> {
+  try {
+    if (!params.organizationId) return;
+    const { data: userData } = await client.auth.getUser();
+    const actorId = userData?.user?.id ?? null;
+
+    const { data: members } = await client
+      .from("organization_members")
+      .select("user_id, role")
+      .eq("organization_id", params.organizationId);
+
+    if (!Array.isArray(members) || members.length === 0) return;
+
+    const recipients = new Set<string>();
+    for (const m of members as Array<{ user_id?: string | null; role?: string }>) {
+      if (!m.user_id) continue;
+      if (actorId && m.user_id === actorId) continue;
+      if (params.targetRoles && m.role && !params.targetRoles.includes(m.role as "owner" | "admin" | "engineer" | "viewer")) {
+        continue;
+      }
+      recipients.add(m.user_id);
+    }
+
+    if (recipients.size === 0) return;
+
+    const rows = Array.from(recipients).map((uid) => ({
+      user_id: uid,
+      organization_id: params.organizationId,
+      project_id: resolveCloudProjectId(params.projectId),
+      kind: params.kind,
+      title: params.title.slice(0, 200),
+      body: params.body ? params.body.slice(0, 1000) : null,
+    }));
+
+    await client.from("user_notifications").insert(rows);
+  } catch {
+    // Pengiriman notifikasi bersifat best-effort agar tidak mengganggu alur utama.
+  }
+}
+
 export async function markAllNotificationsRead(client: SupabaseLikeClient): Promise<void> {
   const { data: userData } = await client.auth.getUser();
   const userId = userData?.user?.id;

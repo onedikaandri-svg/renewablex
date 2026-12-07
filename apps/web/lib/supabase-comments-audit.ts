@@ -3,6 +3,7 @@ import {
   resolveCloudProjectId,
   type SupabaseLikeClient,
 } from "@/lib/supabase-hybrid-sync";
+import { dispatchOrganizationNotifications } from "@/lib/supabase-sharing-profile";
 
 export type CommentStepKey =
   | "general"
@@ -196,6 +197,17 @@ export async function createProjectComment(
     action: "comment_added",
     metadata: { step_key: normalizedStep, parent_id: parentId },
   });
+
+  const orgId = getProjectOrganizationId(projectId);
+  if (orgId) {
+    await dispatchOrganizationNotifications(client, {
+      projectId: cloudProjectId,
+      organizationId: orgId,
+      kind: "comment_added",
+      title: `Komentar baru pada langkah ${normalizedStep}`,
+      body: trimmedBody,
+    });
+  }
 
   const row = data as ProjectCommentRow;
   return {

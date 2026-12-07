@@ -15,6 +15,7 @@ import {
   type SupabaseLikeClient,
 } from "@/lib/supabase-hybrid-sync";
 import type { OrganizationRole } from "@/lib/supabase-organizations";
+import { dispatchOrganizationNotifications } from "@/lib/supabase-sharing-profile";
 
 export {
   CloudSyncConflictError,
@@ -107,7 +108,19 @@ export async function submitProjectForReview(
   if (error) {
     throw new Error(`Ajukan review gagal: ${getErrorMessage(error)}`);
   }
-  return persistRpcCollabResult(projectId, cloudProjectId, data);
+  const meta = persistRpcCollabResult(projectId, cloudProjectId, data);
+  const orgId = getProjectOrganizationId(projectId);
+  if (orgId) {
+    await dispatchOrganizationNotifications(client, {
+      projectId: cloudProjectId,
+      organizationId: orgId,
+      kind: "review_requested",
+      title: "Proyek menunggu review (ACC)",
+      body: trimmedNote,
+      targetRoles: ["owner", "admin"],
+    });
+  }
+  return meta;
 }
 
 export async function decideProjectReview(
@@ -131,7 +144,19 @@ export async function decideProjectReview(
   if (error) {
     throw new Error(`Keputusan review gagal: ${getErrorMessage(error)}`);
   }
-  return persistRpcCollabResult(projectId, cloudProjectId, data);
+  const meta = persistRpcCollabResult(projectId, cloudProjectId, data);
+  const orgId = getProjectOrganizationId(projectId);
+  if (orgId) {
+    await dispatchOrganizationNotifications(client, {
+      projectId: cloudProjectId,
+      organizationId: orgId,
+      kind: decision === "approved" ? "project_approved" : "changes_requested",
+      title: decision === "approved" ? "Proyek disetujui (ACC)" : "Proyek perlu revisi",
+      body: trimmedNote,
+      targetRoles: ["owner", "admin", "engineer"],
+    });
+  }
+  return meta;
 }
 
 export async function reopenProjectRevision(
