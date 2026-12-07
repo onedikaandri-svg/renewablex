@@ -28,6 +28,7 @@ from app.api.hybrid_schemas import (
     HybridSensitivityRequest,
     HybridSimulateRequest,
     HybridSweepJobRequest,
+    HybridUncertaintyRequest,
     HybridWeatherPreviewRequest,
 )
 from app.errors import EngineError
@@ -95,6 +96,7 @@ from app.hybrid.lifetime import (
 )
 from app.hybrid.load import LoadProfile, generate_synthetic_load, load_profile_from_csv
 from app.hybrid.sensitivity import run_hybrid_sensitivity
+from app.hybrid.uncertainty import run_hybrid_uncertainty
 from app.hybrid.simulator import SimulationConfig, SimulationResult, run_simulation
 from app.hybrid.sweep import run_hybrid_sweep, validate_sweep_axis, validate_sweep_limits
 from app.hybrid.time_grid import TimeConfig
@@ -1502,6 +1504,39 @@ def sensitivity_hybrid(req: HybridSensitivityRequest) -> dict[str, Any]:
             variables=req.variables,
             shifts=req.shifts,
             matrix=req.matrix.model_dump() if req.matrix is not None else None,
+        )
+    except EngineError as exc:
+        _raise_engine_error(exc)
+    except ResourceError as exc:
+        _raise_resource_error(exc)
+
+    return {
+        "engine_version": ENGINE_VERSION,
+        "contract_version": req.contract_version,
+        "calculated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        **res,
+    }
+
+
+@router.post("/uncertainty")
+def uncertainty_hybrid(req: HybridUncertaintyRequest) -> dict[str, Any]:
+    """Menjalankan analisis ketidakpastian cuaca & risiko produksi (P50/P75/P90)."""
+    try:
+        sim_config, lifetime_cfg, finance_cfg, weather, load_profile = _build_core_inputs(req.base_request)
+        if finance_cfg is None:
+            finance_cfg = resolve_finance_config({}, currency_code=req.base_request.project.currency_code)
+
+        res = run_hybrid_uncertainty(
+            base_sim_config=sim_config,
+            weather=weather,
+            load_profile=load_profile,
+            base_lifetime_config=lifetime_cfg,
+            base_finance_config=finance_cfg,
+            interannual_irradiance_cv=req.interannual_irradiance_cv,
+            model_uncertainty_cv=req.model_uncertainty_cv,
+            availability_uncertainty_cv=req.availability_uncertainty_cv,
+            n_samples=req.n_samples,
+            seed=req.seed,
         )
     except EngineError as exc:
         _raise_engine_error(exc)
