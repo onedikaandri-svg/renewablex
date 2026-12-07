@@ -1635,3 +1635,56 @@ export interface HybridSensitivityResponse {
     cells: HybridSensitivityMatrixCell[];
   } | null;
 }
+
+export interface UncertaintyExceedanceMetrics {
+  p50: number;
+  p75: number;
+  p90: number;
+  p99: number;
+  mean: number;
+  std_dev: number;
+}
+
+export interface UncertaintyHistogramBin {
+  bin_start: number;
+  bin_end: number;
+  count: number;
+}
+
+export interface UncertaintyAnchorScenario {
+  z_score: number;
+  irradiance_factor: number;
+  pv_energy_year_1_kwh: number;
+  renewable_fraction_pct: number;
+  npv: number;
+  lcoe: number;
+  irr_pct: number | null;
+}
+
+export interface HybridUncertaintyResponse {
+  engine_version: string;
+  contract_version: string;
+  calculated_at: string;
+  methodology: string;
+  uncertainty_params: {
+    interannual_irradiance_cv: number;
+    model_uncertainty_cv: number;
+    availability_uncertainty_cv: number;
+    combined_sigma_total: number;
+    n_samples: number;
+    seed: number;
+  };
+  summary_percentiles: {
+    pv_energy_year_1_kwh: UncertaintyExceedanceMetrics;
+    renewable_fraction_pct: UncertaintyExceedanceMetrics;
+    npv: UncertaintyExceedanceMetrics;
+    lcoe: UncertaintyExceedanceMetrics;
+    irr_pct: UncertaintyExceedanceMetrics | null;
+    prob_positive_npv_pct: number;
+  };
+  histograms: {
+    pv_energy_year_1_kwh: UncertaintyHistogramBin[];
+    npv: UncertaintyHistogramBin[];
+  };
+  anchor_scenarios: UncertaintyAnchorScenario[];
+}
