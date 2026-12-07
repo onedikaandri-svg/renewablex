@@ -2,7 +2,7 @@
 
 Read this before starting new work. It records where the project stands, where things live, and what is still open. Update it when a major feature or stage finishes or a decision changes.
 
-Last updated: 2026-12-07, after Stage 10, Stage 11, and Stage 12 (A through F).
+Last updated: 2026-12-07, after Stage 10 through Stage 14.
 
 ## Current state
 
@@ -53,6 +53,8 @@ Stages follow `docs/PRODUCT_SPEC.md` section 5. Each major stage has a contract 
 | 10 (Cloud Persistence & Auth) | Supabase Auth (`/login`), sinkronisasi cloud proyek hybrid (`hybrid_projects`, `hybrid_simulation_runs`, `hybrid_analysis_artifacts`, Storage `hybrid-artifacts`), riwayat run simulasi, serta berbagi proyek personal (`hybrid_project_members`) | [stage-10-supabase-persistence-contract.md](../stage-10-supabase-persistence-contract.md), `0003_hybrid_persistence.sql`, `0004_project_invite_claim.sql`, `auth-context.tsx`, `supabase-hybrid-sync.ts`, `AccountMenu.tsx` | Merged |
 | 11 (Organization Workspace) | Kepemilikan proyek tingkat perusahaan/organisasi (`organizations`, `organization_members`), Workspace Switcher (`Personal` vs Organisasi), modal kelola anggota (`owner`, `admin`, `engineer`, `viewer`), dan mode baca-saja `viewer` | [stage-11-organizations-contract.md](../stage-11-organizations-contract.md), `0005_organizations.sql`, `supabase-organizations.ts`, `WorkspaceSwitcher.tsx`, `OrganizationSettingsModal.tsx` | Merged (PR #121) |
 | 12 (Collaboration, Review/ACC, Audit, & Org Branding) | Optimistic locking (`revision`), penguncian edit saat `in_review`/`approved`, alur Review/ACC, komentar kontekstual per langkah, audit trail append-only, tautan undangan (`/join`), tautan berbagi klien (`/share`), notifikasi in-app, portofolio & template organisasi, serta profil & logo kop PDF organisasi | [stage-12-collaboration-contract.md](../stage-12-collaboration-contract.md), `0006_collaboration_review_audit.sql`, `supabase-collaboration.ts`, `supabase-comments-audit.ts`, `supabase-sharing-profile.ts`, `org-portfolio.ts`, `ProjectReviewBar.tsx`, `ProjectDiscussionDrawer.tsx`, `ClientShareModal.tsx` | Merged (PR #122+) |
+| 13 (Weather Uncertainty & Risk P50/P75/P90) | Analisis ketidakpastian cuaca & risiko produksi probabilistik deterministik (RSS 7-titik jangkar + Monte Carlo ber-`seed`), endpoint `POST /v1/hybrid/uncertainty`, tabel persentil exceedance (`P50`, `P75`, `P90`, `P99`), serta histogram 10-bin di Langkah 9 Compare | `uncertainty.py`, `hybrid_schemas.py`, `hybrid.py`, `test_uncertainty.py`, `UncertaintyTab.tsx`, `compare/page.tsx`, `uncertainty-ui.test.ts` | Merged |
+| 14 (Auto-Sizing & Pareto Optimizer) | Pencarian otomatis kapasitas PV + BESS di sekitar beban puncak dengan objektif (`max_npv`, `min_lcoe`, `min_npc`, `max_irr`, `max_renewable_fraction`) dan batasan teknis/anggaran, endpoint `POST /v1/hybrid/autosize`, kurva Pareto SVG, serta tombol terapkan ke proyek | `autosize.py`, `hybrid_schemas.py`, `hybrid.py`, `test_autosize.py`, `AutoSizeTab.tsx`, `compare/page.tsx`, `autosize-ui.test.ts` | Merged |
 
 ## Where things live
 
