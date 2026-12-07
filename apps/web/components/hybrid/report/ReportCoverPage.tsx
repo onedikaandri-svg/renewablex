@@ -14,12 +14,16 @@ export default function ReportCoverPage({
   edition,
   meta,
   lang,
+  orgLogoUrl,
+  orgLegalName,
 }: {
   project: HybridProjectConfig;
   result: HybridSimulateResponse;
   edition: ReportEdition;
   meta: ReportProposalMeta;
   lang: LangCode;
+  orgLogoUrl?: string | null;
+  orgLegalName?: string | null;
 }) {
   const active = getActiveComponents(project);
   const fin = result.finance_summary;
@@ -38,7 +42,18 @@ export default function ReportCoverPage({
   return (
     <section className="print-cover-page">
       <div className="print-cover-top">
-        <span className="print-eyebrow">RenewableX Hybrid Energy Studio</span>
+        <div style={{ display: "flex", alignItems: "center", gap: "0.65rem", flexWrap: "wrap" }}>
+          {orgLogoUrl && (
+            <img
+              src={orgLogoUrl}
+              alt={orgLegalName || "Organization Logo"}
+              style={{ maxHeight: "36px", maxWidth: "150px", objectFit: "contain" }}
+            />
+          )}
+          <span className="print-eyebrow">
+            {orgLegalName ? `${orgLegalName} | RenewableX` : "RenewableX Hybrid Energy Studio"}
+          </span>
+        </div>
         <span className="print-edition-badge">
           {edition === "client"
             ? tr(lang, "CLIENT EDITION | INITIAL DESKTOP STUDY", "EDISI KLIEN | INITIAL DESKTOP STUDY", "顧客向け | 初期デスクトップスタディ")

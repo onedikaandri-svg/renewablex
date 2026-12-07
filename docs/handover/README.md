@@ -2,7 +2,7 @@
 
 Read this before starting new work. It records where the project stands, where things live, and what is still open. Update it when a major feature or stage finishes or a decision changes.
 
-Last updated: 2026-12-06, from `main` at commit `68b863d` (PR #110).
+Last updated: 2026-12-07, after Stage 10, Stage 11, and Stage 12 (A through F).
 
 ## Current state
 
@@ -50,6 +50,9 @@ Stages follow `docs/PRODUCT_SPEC.md` section 5. Each major stage has a contract 
 | Kejelasan Strategi EMS, Routing Output PV (SLD/Split), & Jadwal Baterai 24 Jam | Routing `pv_routing_rules` (`hybrid_default`/`bess_priority`/`grid_direct`/`load_only`) dan `ems_summary` di backend; visualisasi alur + pola 24 jam strategi, kontrol PV SLD/Split, jadwal baterai 24 jam visual, dan ringkasan alokasi serta tooltip jejak keputusan EMS di Dashboard | `dispatch.py`, `hybrid_schemas.py`, `cli.py`, `simulator.py`, `hybrid.py`, `test_pv_routing_and_ems_summary.py`, `hybrid-types.ts`, `hybrid-api.ts`, `hybrid-ems-utils.ts`, `ems/page.tsx`, `HybridDashboard.tsx` | Merged (PR #108) |
 | Hierarki KPI Eksekutif, Pola Langkah 3-9 & Kejelasan Mode Ekonomi (Frontend) | Pemisahan tegas Mode Ringkas vs Mode Project Finance, hierarki KPI eksekutif & struktur pembiayaan, serta perapian tata letak Langkah 3, 5, 6, 7, dan 9 | `economics/page.tsx`, `load/page.tsx`, `ems/page.tsx`, `run/page.tsx`, `compare/page.tsx`, `HybridDashboard.tsx`, `ProjectFinancePanel.tsx` | Merged (PR #104-#107) |
 | Laporan PDF Initial Desktop Study (Edisi Klien & Internal) | Laporan PDF A4 2 edisi (Edisi Klien tanpa metrik investasi internal + toggle CAPEX opsional, dan Edisi Internal Manajemen lengkap), renderer grafik cetak `PrintChartImage`, narasi FS deterministik (Executive Summary 3/4 blok, Daftar Singkatan, Sistem Eksisting vs Usulan, Roadmap, Kesimpulan), dan metadata proposal | `export/page.tsx`, `PrintReportPreview.tsx`, `report/*`, `report-charts.ts`, `report-narrative.ts`, `globals.css` | Merged (PR #109, #110) |
+| 10 (Cloud Persistence & Auth) | Supabase Auth (`/login`), sinkronisasi cloud proyek hybrid (`hybrid_projects`, `hybrid_simulation_runs`, `hybrid_analysis_artifacts`, Storage `hybrid-artifacts`), riwayat run simulasi, serta berbagi proyek personal (`hybrid_project_members`) | [stage-10-supabase-persistence-contract.md](../stage-10-supabase-persistence-contract.md), `0003_hybrid_persistence.sql`, `0004_project_invite_claim.sql`, `auth-context.tsx`, `supabase-hybrid-sync.ts`, `AccountMenu.tsx` | Merged |
+| 11 (Organization Workspace) | Kepemilikan proyek tingkat perusahaan/organisasi (`organizations`, `organization_members`), Workspace Switcher (`Personal` vs Organisasi), modal kelola anggota (`owner`, `admin`, `engineer`, `viewer`), dan mode baca-saja `viewer` | [stage-11-organizations-contract.md](../stage-11-organizations-contract.md), `0005_organizations.sql`, `supabase-organizations.ts`, `WorkspaceSwitcher.tsx`, `OrganizationSettingsModal.tsx` | Merged (PR #121) |
+| 12 (Collaboration, Review/ACC, Audit, & Org Branding) | Optimistic locking (`revision`), penguncian edit saat `in_review`/`approved`, alur Review/ACC, komentar kontekstual per langkah, audit trail append-only, tautan undangan (`/join`), tautan berbagi klien (`/share`), notifikasi in-app, portofolio & template organisasi, serta profil & logo kop PDF organisasi | [stage-12-collaboration-contract.md](../stage-12-collaboration-contract.md), `0006_collaboration_review_audit.sql`, `supabase-collaboration.ts`, `supabase-comments-audit.ts`, `supabase-sharing-profile.ts`, `org-portfolio.ts`, `ProjectReviewBar.tsx`, `ProjectDiscussionDrawer.tsx`, `ClientShareModal.tsx` | Merged (PR #122+) |
 
 ## Where things live
 

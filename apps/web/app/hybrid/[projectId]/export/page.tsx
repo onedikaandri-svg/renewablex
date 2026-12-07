@@ -21,7 +21,7 @@ import { ApiError } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
 import { getSupabaseClient } from "@/lib/supabase-client";
 import { getProjectOrganizationId, type SupabaseLikeClient } from "@/lib/supabase-hybrid-sync";
-import { getOrganizationProfile } from "@/lib/supabase-sharing-profile";
+import { getOrganizationProfile, validateOrganizationLogoDataUrl } from "@/lib/supabase-sharing-profile";
 import { slowEngineNoteFor, downloadFile } from "@/lib/format";
 import { downloadHybridExcelReport } from "@/lib/hybrid-api";
 import {
@@ -57,6 +57,10 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
     keyConditions: "",
   });
   const [metaLoaded, setMetaLoaded] = useState(false);
+  const [orgBranding, setOrgBranding] = useState<{ logoUrl: string | null; legalName: string | null }>({
+    logoUrl: null,
+    legalName: null,
+  });
   const [clientSections, setClientSections] = useState<ClientReportSections>({
     abbreviations: true,
     executive: true,
@@ -106,6 +110,10 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
       try {
         const profile = await getOrganizationProfile(client, orgId);
         if (!active || !profile) return;
+        setOrgBranding({
+          logoUrl: validateOrganizationLogoDataUrl(profile.logo_storage_path),
+          legalName: profile.legal_name ?? null,
+        });
         setProposalMeta((prev) => ({
           ...prev,
           preparedBy:
@@ -711,6 +719,8 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
               includeClientCapex={includeClientCapex}
               clientSections={clientSections}
               internalSections={internalSections}
+              orgLogoUrl={orgBranding.logoUrl}
+              orgLegalName={orgBranding.legalName}
             />
           </div>
         </>

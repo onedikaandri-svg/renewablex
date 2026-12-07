@@ -12,6 +12,7 @@ import {
   revokeOrganizationInviteLink,
   transferOrganizationOwnership,
   upsertOrganizationProfile,
+  validateOrganizationLogoDataUrl,
 } from "./supabase-sharing-profile";
 
 function makeFakeSharingSupabase() {
@@ -215,10 +216,18 @@ describe("supabase-sharing-profile", () => {
 
     const savedProfile = await upsertOrganizationProfile(client, "org-1", {
       legal_name: "PT Surya Nusantara Tbk",
+      logo_storage_path: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
       default_currency_code: "IDR",
     });
     expect(savedProfile.legal_name).toBe("PT Surya Nusantara Tbk");
+    expect(savedProfile.logo_storage_path).toBe("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB");
     expect(upserts[0].table).toBe("organization_profiles");
+
+    expect(validateOrganizationLogoDataUrl("data:image/svg+xml;base64,PHN2Zz4=")).toBeNull();
+    expect(validateOrganizationLogoDataUrl("javascript:alert(1)")).toBeNull();
+    expect(validateOrganizationLogoDataUrl("data:image/webp;base64,UklGRg==")).toBe(
+      "data:image/webp;base64,UklGRg==",
+    );
 
     await transferOrganizationOwnership(client, "org-1", "user-2");
     await leaveOrganization(client, "org-1");

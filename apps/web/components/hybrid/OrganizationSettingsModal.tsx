@@ -27,6 +27,7 @@ import {
   revokeOrganizationInviteLink,
   transferOrganizationOwnership,
   upsertOrganizationProfile,
+  validateOrganizationLogoDataUrl,
   type OrganizationInviteLinkRow,
 } from "@/lib/supabase-sharing-profile";
 
@@ -53,6 +54,7 @@ export default function OrganizationSettingsModal({
 
   const [legalName, setLegalName] = useState("");
   const [address, setAddress] = useState("");
+  const [logoDataUrl, setLogoDataUrl] = useState<string | null>(null);
   const [preparedBy, setPreparedBy] = useState("");
   const [footerNote, setFooterNote] = useState("");
   const [defaultCurrency, setDefaultCurrency] = useState<"IDR" | "USD" | "JPY">("IDR");
@@ -87,12 +89,14 @@ export default function OrganizationSettingsModal({
       if (prof) {
         setLegalName(prof.legal_name ?? "");
         setAddress(prof.address ?? "");
+        setLogoDataUrl(validateOrganizationLogoDataUrl(prof.logo_storage_path));
         setPreparedBy(prof.default_prepared_by ?? "");
         setFooterNote(prof.default_footer_note ?? "");
         setDefaultCurrency(prof.default_currency_code ?? "IDR");
       } else {
         setLegalName("");
         setAddress("");
+        setLogoDataUrl(null);
         setPreparedBy("");
         setFooterNote("");
         setDefaultCurrency("IDR");
@@ -180,6 +184,7 @@ export default function OrganizationSettingsModal({
       await upsertOrganizationProfile(client, organization.id, {
         legal_name: legalName,
         address,
+        logo_storage_path: logoDataUrl,
         default_prepared_by: preparedBy,
         default_footer_note: footerNote,
         default_currency_code: defaultCurrency,
@@ -251,6 +256,50 @@ export default function OrganizationSettingsModal({
     } finally {
       setGovernanceBusy(false);
     }
+  }
+
+  function handleLogoFileSelect(file: File | undefined) {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setErrorText(
+        tr(
+          lang,
+          "Please select a PNG, JPG, or WebP image.",
+          "Pilih gambar berformat PNG, JPG, atau WebP.",
+          "PNG、JPG、またはWebP画像を選択してください。",
+        ),
+      );
+      return;
+    }
+    if (file.size > 120 * 1024) {
+      setErrorText(
+        tr(
+          lang,
+          "Logo image must be 120 KB or smaller.",
+          "Ukuran gambar logo maksimal 120 KB.",
+          "ロゴ画像は120KB以下にしてください。",
+        ),
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? validateOrganizationLogoDataUrl(reader.result) : null;
+      if (!result) {
+        setErrorText(
+          tr(
+            lang,
+            "Invalid image format or size.",
+            "Format atau ukuran gambar tidak valid.",
+            "画像形式またはサイズが無効です。",
+          ),
+        );
+        return;
+      }
+      setErrorText(null);
+      setLogoDataUrl(result);
+    };
+    reader.readAsDataURL(file);
   }
 
   return () => window.removeEventListener("keydown", handleKeyDown);
@@ -457,6 +506,7 @@ export default function OrganizationSettingsModal({
       await upsertOrganizationProfile(client, organization.id, {
         legal_name: legalName,
         address,
+        logo_storage_path: logoDataUrl,
         default_prepared_by: preparedBy,
         default_footer_note: footerNote,
         default_currency_code: defaultCurrency,
@@ -528,6 +578,50 @@ export default function OrganizationSettingsModal({
     } finally {
       setGovernanceBusy(false);
     }
+  }
+
+  function handleLogoFileSelect(file: File | undefined) {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setErrorText(
+        tr(
+          lang,
+          "Please select a PNG, JPG, or WebP image.",
+          "Pilih gambar berformat PNG, JPG, atau WebP.",
+          "PNG、JPG、またはWebP画像を選択してください。",
+        ),
+      );
+      return;
+    }
+    if (file.size > 120 * 1024) {
+      setErrorText(
+        tr(
+          lang,
+          "Logo image must be 120 KB or smaller.",
+          "Ukuran gambar logo maksimal 120 KB.",
+          "ロゴ画像は120KB以下にしてください。",
+        ),
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? validateOrganizationLogoDataUrl(reader.result) : null;
+      if (!result) {
+        setErrorText(
+          tr(
+            lang,
+            "Invalid image format or size.",
+            "Format atau ukuran gambar tidak valid.",
+            "画像形式またはサイズが無効です。",
+          ),
+        );
+        return;
+      }
+      setErrorText(null);
+      setLogoDataUrl(result);
+    };
+    reader.readAsDataURL(file);
   }
 
   return (
@@ -782,6 +876,7 @@ export default function OrganizationSettingsModal({
       await upsertOrganizationProfile(client, organization.id, {
         legal_name: legalName,
         address,
+        logo_storage_path: logoDataUrl,
         default_prepared_by: preparedBy,
         default_footer_note: footerNote,
         default_currency_code: defaultCurrency,
@@ -853,6 +948,50 @@ export default function OrganizationSettingsModal({
     } finally {
       setGovernanceBusy(false);
     }
+  }
+
+  function handleLogoFileSelect(file: File | undefined) {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setErrorText(
+        tr(
+          lang,
+          "Please select a PNG, JPG, or WebP image.",
+          "Pilih gambar berformat PNG, JPG, atau WebP.",
+          "PNG、JPG、またはWebP画像を選択してください。",
+        ),
+      );
+      return;
+    }
+    if (file.size > 120 * 1024) {
+      setErrorText(
+        tr(
+          lang,
+          "Logo image must be 120 KB or smaller.",
+          "Ukuran gambar logo maksimal 120 KB.",
+          "ロゴ画像は120KB以下にしてください。",
+        ),
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? validateOrganizationLogoDataUrl(reader.result) : null;
+      if (!result) {
+        setErrorText(
+          tr(
+            lang,
+            "Invalid image format or size.",
+            "Format atau ukuran gambar tidak valid.",
+            "画像形式またはサイズが無効です。",
+          ),
+        );
+        return;
+      }
+      setErrorText(null);
+      setLogoDataUrl(result);
+    };
+    reader.readAsDataURL(file);
   }
 
   return (
@@ -972,7 +1111,51 @@ export default function OrganizationSettingsModal({
             <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: "0.45rem" }}>
               {inviteLinks.map((link) => {
                 const revoked = Boolean(link.revoked_at);
-                return (
+                function handleLogoFileSelect(file: File | undefined) {
+    if (!file) return;
+    if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
+      setErrorText(
+        tr(
+          lang,
+          "Please select a PNG, JPG, or WebP image.",
+          "Pilih gambar berformat PNG, JPG, atau WebP.",
+          "PNG、JPG、またはWebP画像を選択してください。",
+        ),
+      );
+      return;
+    }
+    if (file.size > 120 * 1024) {
+      setErrorText(
+        tr(
+          lang,
+          "Logo image must be 120 KB or smaller.",
+          "Ukuran gambar logo maksimal 120 KB.",
+          "ロゴ画像は120KB以下にしてください。",
+        ),
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === "string" ? validateOrganizationLogoDataUrl(reader.result) : null;
+      if (!result) {
+        setErrorText(
+          tr(
+            lang,
+            "Invalid image format or size.",
+            "Format atau ukuran gambar tidak valid.",
+            "画像形式またはサイズが無効です。",
+          ),
+        );
+        return;
+      }
+      setErrorText(null);
+      setLogoDataUrl(result);
+    };
+    reader.readAsDataURL(file);
+  }
+
+  return (
                   <li
                     key={link.id}
                     style={{
@@ -1028,6 +1211,42 @@ export default function OrganizationSettingsModal({
                 {tr(lang, "Legal Company Name", "Nama Resmi Perusahaan", "法人名")}
               </label>
               <input id="org-profile-legal-name" type="text" maxLength={160} value={legalName} onChange={(e) => setLegalName(e.target.value)} style={{ width: "100%", minHeight: "44px" }} />
+            </div>
+            <div>
+              <label htmlFor="org-profile-logo" style={{ display: "block", marginBottom: "0.25rem" }}>
+                {tr(lang, "Company Logo (PDF Report Header)", "Logo Perusahaan (Kop Laporan PDF)", "会社ロゴ (PDFレポート用)")}
+              </label>
+              <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.6rem" }}>
+                <input
+                  id="org-profile-logo"
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => {
+                    handleLogoFileSelect(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+                {logoDataUrl && (
+                  <>
+                    <img
+                      src={logoDataUrl}
+                      alt={legalName || organization.name}
+                      style={{ maxHeight: "40px", maxWidth: "140px", objectFit: "contain", border: "1px solid var(--border)", borderRadius: "4px", padding: "2px", background: "#fff" }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm danger-ghost"
+                      style={{ minHeight: "36px" }}
+                      onClick={() => setLogoDataUrl(null)}
+                    >
+                      {tr(lang, "Remove Logo", "Hapus Logo", "ロゴを削除")}
+                    </button>
+                  </>
+                )}
+              </div>
+              <p className="note" style={{ margin: "0.25rem 0 0", fontSize: "0.75rem" }}>
+                {tr(lang, "PNG, JPG, or WebP up to 120 KB.", "PNG, JPG, atau WebP maksimal 120 KB.", "PNG・JPG・WebP (最大120KB)")}
+              </p>
             </div>
             <div>
               <label htmlFor="org-profile-address" style={{ display: "block", marginBottom: "0.25rem" }}>
