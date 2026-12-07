@@ -29,6 +29,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<ThemeMode>("light");
   const [lang, setLangState] = useState<LangCode>("en");
   const [currency, setCurrencyState] = useState<CurrencyCode>("IDR");
+  const [hydrated, setHydrated] = useState(false);
 
   useEffect(() => {
     try {
@@ -43,10 +44,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       }
     } catch {
       // Abaikan error akses localStorage pada mode privat.
+    } finally {
+      setHydrated(true);
     }
   }, []);
 
   useEffect(() => {
+    if (!hydrated) return;
     document.documentElement.dataset.theme = theme;
     document.documentElement.lang = lang;
     try {
@@ -54,7 +58,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     } catch {
       // Abaikan error akses localStorage.
     }
-  }, [theme, lang, currency]);
+  }, [hydrated, theme, lang, currency]);
 
   return (
     <PreferencesContext.Provider
