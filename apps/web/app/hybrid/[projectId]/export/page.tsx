@@ -11,12 +11,17 @@ import type { ReportEdition } from "@/lib/report-charts";
 import {
   getDefaultProposalMeta,
   loadProposalMeta,
+  loadStoredProposalMeta,
   saveProposalMeta,
   type ReportProposalMeta,
   type ReportScheme,
 } from "@/lib/report-narrative";
 import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
+import { useAuth } from "@/lib/auth-context";
+import { getSupabaseClient } from "@/lib/supabase-client";
+import { getProjectOrganizationId, type SupabaseLikeClient } from "@/lib/supabase-hybrid-sync";
+import { getOrganizationProfile } from "@/lib/supabase-sharing-profile";
 import { slowEngineNoteFor, downloadFile } from "@/lib/format";
 import { downloadHybridExcelReport } from "@/lib/hybrid-api";
 import {
@@ -38,6 +43,7 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
   const { project, result, ready } = useHybridProject(projectId);
   const { lang } = usePreferences();
   const { pushToast } = useToast();
+  const { configured, user } = useAuth();
 
   const [sweepResult, setSweepResult] = useState<HybridSweepResult | null>(null);
   const [sensitivityResult, setSensitivityResult] = useState<HybridSensitivityResponse | null>(null);
@@ -85,9 +91,41 @@ export default function HybridExportPage({ params }: { params: Promise<{ project
   useEffect(() => {
     if (!project) return;
     const defaults = getDefaultProposalMeta(project, lang);
+    const stored = loadStoredProposalMeta(projectId);
     setProposalMeta(loadProposalMeta(projectId, defaults));
     setMetaLoaded(true);
-  }, [project, projectId, lang]);
+
+    const orgId = getProjectOrganizationId(projectId);
+    if (!configured || !user || !orgId) return;
+    const rawClient = getSupabaseClient();
+    if (!rawClient) return;
+    const client = rawClient as unknown as SupabaseLikeClient;
+    let active = true;
+
+    void (async () => {
+      try {
+        const profile = await getOrganizationProfile(client, orgId);
+        if (!active || !profile) return;
+        setProposalMeta((prev) => ({
+          ...prev,
+          preparedBy:
+            stored?.preparedBy?.trim()
+              ? prev.preparedBy
+              : profile.default_prepared_by || profile.legal_name || prev.preparedBy,
+          keyConditions:
+            stored?.keyConditions?.trim()
+              ? prev.keyConditions
+              : profile.default_footer_note || prev.keyConditions,
+        }));
+      } catch {
+        // Abaikan bila profil organisasi belum diisi.
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [configured, lang, project, projectId, user]);
 
   function updateProposalMeta(patch: Partial<ReportProposalMeta>) {
     setProposalMeta((prev) => {
