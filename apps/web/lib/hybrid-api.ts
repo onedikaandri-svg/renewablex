@@ -2,6 +2,7 @@ import { API_URL, ApiError, NetworkError, parseProblems } from "@/lib/api";
 import { getActiveComponents } from "@/lib/active-components";
 import type { LangCode } from "@/lib/preferences";
 import type {
+  AutoSizeObjective,
   AuditFilterMode,
   BoqParseResponse,
   CapexPreviewResponse,
@@ -10,6 +11,7 @@ import type {
   ElectricalPresetsResponse,
   ElectricalValidateResponse,
   HybridAuditHourlyResponse,
+  HybridAutoSizeResponse,
   HybridEmsRuleSet,
   HybridEmsValidationResponse,
   HybridJobStatusResponse,
@@ -793,6 +795,44 @@ export async function runHybridUncertainty(
         : {}),
       ...(options.n_samples !== undefined ? { n_samples: options.n_samples } : {}),
       ...(options.seed !== undefined ? { seed: options.seed } : {}),
+    },
+    signal,
+  );
+}
+
+export async function runHybridAutoSize(
+  cfg: HybridProjectConfig,
+  options: {
+    objective?: AutoSizeObjective;
+    pv_min_kwp?: number | null;
+    pv_max_kwp?: number | null;
+    bess_min_kwh?: number | null;
+    bess_max_kwh?: number | null;
+    grid_steps?: number;
+    min_renewable_fraction_pct?: number;
+    max_unmet_load_pct?: number;
+    max_capex_budget?: number | null;
+  } = {},
+  signal?: AbortSignal,
+): Promise<HybridAutoSizeResponse> {
+  return postJson<HybridAutoSizeResponse>(
+    "/v1/hybrid/autosize",
+    {
+      contract_version: "0.8",
+      base_request: buildCompactBaseRequest(cfg),
+      ...(options.objective !== undefined ? { objective: options.objective } : {}),
+      ...(options.pv_min_kwp != null ? { pv_min_kwp: options.pv_min_kwp } : {}),
+      ...(options.pv_max_kwp != null ? { pv_max_kwp: options.pv_max_kwp } : {}),
+      ...(options.bess_min_kwh != null ? { bess_min_kwh: options.bess_min_kwh } : {}),
+      ...(options.bess_max_kwh != null ? { bess_max_kwh: options.bess_max_kwh } : {}),
+      ...(options.grid_steps !== undefined ? { grid_steps: options.grid_steps } : {}),
+      ...(options.min_renewable_fraction_pct !== undefined
+        ? { min_renewable_fraction_pct: options.min_renewable_fraction_pct }
+        : {}),
+      ...(options.max_unmet_load_pct !== undefined
+        ? { max_unmet_load_pct: options.max_unmet_load_pct }
+        : {}),
+      ...(options.max_capex_budget != null ? { max_capex_budget: options.max_capex_budget } : {}),
     },
     signal,
   );
