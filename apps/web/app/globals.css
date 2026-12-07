@@ -248,6 +248,12 @@ a[href], button, summary, select, label[for], [role="button"], [role="tab"] {
   z-index: 40;
 }
 
+@media (max-width: 720px) {
+  .top {
+    position: static;
+  }
+}
+
 .top .wrap {
   display: flex;
   justify-content: space-between;

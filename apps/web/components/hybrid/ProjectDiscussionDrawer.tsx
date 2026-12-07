@@ -133,11 +133,30 @@ export default function ProjectDiscussionDrawer({
       setComments(cmtRows);
       setLogs(logRows);
     } catch (err) {
-      setErrorText(err instanceof Error ? err.message : String(err));
+      const raw = err instanceof Error ? err.message : String(err);
+      if (raw.toLowerCase().includes("schema cache") || raw.toLowerCase().includes("does not exist")) {
+        setErrorText(
+          tr(
+            lang,
+            "Discussion and activity tables are not active in Supabase yet. Run migration 0006 in SQL Editor.",
+            "Tabel diskusi dan riwayat belum aktif di Supabase. Jalankan migrasi 0006 di SQL Editor.",
+            "コメント・履歴テーブルがSupabaseに未適用です。SQL Editorでマイグレーション0006を実行してください。",
+          ),
+        );
+      } else {
+        setErrorText(
+          tr(
+            lang,
+            `Failed to load discussion data: ${raw}`,
+            `Gagal memuat data diskusi: ${raw}`,
+            `コメント・履歴の読み込みに失敗しました: ${raw}`,
+          ),
+        );
+      }
     } finally {
       setLoading(false);
     }
-  }, [projectId, user]);
+  }, [lang, projectId, user]);
 
   useEffect(() => {
     if (!open) return;
