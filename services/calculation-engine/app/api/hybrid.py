@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 import numpy as np
 
 from app.api.hybrid_schemas import (
+    HybridAutoSizeRequest,
     HybridAuditHourlyRequest,
     HybridCapexPreviewRequest,
     HybridEMSValidateRequest,
@@ -96,6 +97,7 @@ from app.hybrid.lifetime import (
 )
 from app.hybrid.load import LoadProfile, generate_synthetic_load, load_profile_from_csv
 from app.hybrid.sensitivity import run_hybrid_sensitivity
+from app.hybrid.autosize import run_hybrid_autosize
 from app.hybrid.uncertainty import run_hybrid_uncertainty
 from app.hybrid.simulator import SimulationConfig, SimulationResult, run_simulation
 from app.hybrid.sweep import run_hybrid_sweep, validate_sweep_axis, validate_sweep_limits
@@ -1518,6 +1520,43 @@ def sensitivity_hybrid(req: HybridSensitivityRequest) -> dict[str, Any]:
     }
 
 
+@router.post("/autosize")
+def autosize_hybrid(req: HybridAutoSizeRequest) -> dict[str, Any]:
+    """Menjalankan Auto-Sizing & Pareto Optimizer kapasitas PV dan BESS."""
+    try:
+        sim_config, lifetime_cfg, finance_cfg, weather, load_profile = _build_core_inputs(req.base_request)
+        if finance_cfg is None:
+            finance_cfg = resolve_finance_config({}, currency_code=req.base_request.project.currency_code)
+
+        res = run_hybrid_autosize(
+            base_sim_config=sim_config,
+            weather=weather,
+            load_profile=load_profile,
+            base_lifetime_config=lifetime_cfg,
+            base_finance_config=finance_cfg,
+            objective=req.objective,
+            pv_min_kwp=req.pv_min_kwp,
+            pv_max_kwp=req.pv_max_kwp,
+            bess_min_kwh=req.bess_min_kwh,
+            bess_max_kwh=req.bess_max_kwh,
+            grid_steps=req.grid_steps,
+            min_renewable_fraction_pct=req.min_renewable_fraction_pct,
+            max_unmet_load_pct=req.max_unmet_load_pct,
+            max_capex_budget=req.max_capex_budget,
+        )
+    except EngineError as exc:
+        _raise_engine_error(exc)
+    except ResourceError as exc:
+        _raise_resource_error(exc)
+
+    return {
+        "engine_version": ENGINE_VERSION,
+        "contract_version": req.contract_version,
+        "calculated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        **res,
+    }
+
+
 @router.post("/uncertainty")
 def uncertainty_hybrid(req: HybridUncertaintyRequest) -> dict[str, Any]:
     """Menjalankan analisis ketidakpastian cuaca & risiko produksi (P50/P75/P90)."""
@@ -1537,6 +1576,43 @@ def uncertainty_hybrid(req: HybridUncertaintyRequest) -> dict[str, Any]:
             availability_uncertainty_cv=req.availability_uncertainty_cv,
             n_samples=req.n_samples,
             seed=req.seed,
+        )
+    except EngineError as exc:
+        _raise_engine_error(exc)
+    except ResourceError as exc:
+        _raise_resource_error(exc)
+
+    return {
+        "engine_version": ENGINE_VERSION,
+        "contract_version": req.contract_version,
+        "calculated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        **res,
+    }
+
+
+@router.post("/autosize")
+def autosize_hybrid(req: HybridAutoSizeRequest) -> dict[str, Any]:
+    """Menjalankan Auto-Sizing & Pareto Optimizer kapasitas PV dan BESS."""
+    try:
+        sim_config, lifetime_cfg, finance_cfg, weather, load_profile = _build_core_inputs(req.base_request)
+        if finance_cfg is None:
+            finance_cfg = resolve_finance_config({}, currency_code=req.base_request.project.currency_code)
+
+        res = run_hybrid_autosize(
+            base_sim_config=sim_config,
+            weather=weather,
+            load_profile=load_profile,
+            base_lifetime_config=lifetime_cfg,
+            base_finance_config=finance_cfg,
+            objective=req.objective,
+            pv_min_kwp=req.pv_min_kwp,
+            pv_max_kwp=req.pv_max_kwp,
+            bess_min_kwh=req.bess_min_kwh,
+            bess_max_kwh=req.bess_max_kwh,
+            grid_steps=req.grid_steps,
+            min_renewable_fraction_pct=req.min_renewable_fraction_pct,
+            max_unmet_load_pct=req.max_unmet_load_pct,
+            max_capex_budget=req.max_capex_budget,
         )
     except EngineError as exc:
         _raise_engine_error(exc)
