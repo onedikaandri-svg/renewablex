@@ -613,6 +613,16 @@ class HybridSensitivityRequest(HybridStrictModel):
     matrix: HybridSensitivityMatrixInput | None = None
 
 
+class HybridUncertaintyRequest(HybridStrictModel):
+    contract_version: Literal["0.7", "0.8"] = "0.8"
+    base_request: HybridSimulateRequest
+    interannual_irradiance_cv: float = Field(default=0.04, ge=0.0, le=0.25)
+    model_uncertainty_cv: float = Field(default=0.03, ge=0.0, le=0.25)
+    availability_uncertainty_cv: float = Field(default=0.015, ge=0.0, le=0.25)
+    n_samples: int = Field(default=250, ge=20, le=2000)
+    seed: int = Field(default=42, ge=0, le=2_147_483_647)
+
+
 class HybridExcelExportRequest(HybridStrictModel):
     contract_version: Literal["0.6", "0.7"] = "0.6"
     language: Literal["id", "en"] = "id"
