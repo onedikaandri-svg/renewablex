@@ -1688,3 +1688,51 @@ export interface HybridUncertaintyResponse {
   };
   anchor_scenarios: UncertaintyAnchorScenario[];
 }
+
+export type AutoSizeObjective =
+  | "max_npv"
+  | "min_lcoe"
+  | "min_npc"
+  | "max_irr"
+  | "max_renewable_fraction";
+
+export interface AutoSizeCandidateRow {
+  combination_id: string;
+  pv_kwp: number;
+  bess_kwh: number;
+  gross_capex: number;
+  total_npc: number;
+  npv: number;
+  lcoe: number;
+  irr: number | null;
+  simple_payback_years: number | null;
+  viability_status: "viable" | "marginal" | "unviable";
+  renewable_fraction_pct: number;
+  unmet_load_pct: number;
+  pv_generation_kwh: number;
+  feasible: boolean;
+  infeasible_reasons: string[];
+  is_pareto: boolean;
+}
+
+export interface HybridAutoSizeResponse {
+  engine_version: string;
+  contract_version: string;
+  calculated_at: string;
+  status: "optimal_found" | "no_feasible_solution";
+  objective: AutoSizeObjective;
+  constraints: {
+    min_renewable_fraction_pct: number;
+    max_unmet_load_pct: number;
+    max_capex_budget: number | null;
+  };
+  search_grid: {
+    pv_candidates_kwp: number[];
+    bess_candidates_kwh: number[];
+    total_evaluated: number;
+    feasible_count: number;
+  };
+  recommended: AutoSizeCandidateRow | null;
+  pareto_frontier: AutoSizeCandidateRow[];
+  all_candidates: AutoSizeCandidateRow[];
+}

@@ -1,6 +1,7 @@
 "use client";
 
 import { use, useRef, useState } from "react";
+import AutoSizeTab from "@/components/hybrid/AutoSizeTab";
 import HybridShell from "@/components/hybrid/HybridShell";
 import ScenarioCompareTab from "@/components/hybrid/ScenarioCompareTab";
 import SensitivityTab from "@/components/hybrid/SensitivityTab";
@@ -9,12 +10,12 @@ import UncertaintyTab from "@/components/hybrid/UncertaintyTab";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
 
-type CompareTabKey = "sweep" | "scenarios" | "sensitivity" | "uncertainty";
-const COMPARE_TABS: CompareTabKey[] = ["sweep", "scenarios", "sensitivity", "uncertainty"];
+type CompareTabKey = "sweep" | "autosize" | "scenarios" | "sensitivity" | "uncertainty";
+const COMPARE_TABS: CompareTabKey[] = ["sweep", "autosize", "scenarios", "sensitivity", "uncertainty"];
 
 export default function HybridComparePage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
-  const { project, result, setResult, ready, updateProject } = useHybridProject(projectId);
+  const { project, result, setResult, ready, updateProject, isReadOnly } = useHybridProject(projectId);
   const { lang } = usePreferences();
   const [activeTab, setActiveTab] = useState<CompareTabKey>("sweep");
   const [scenarioRefresh, setScenarioRefresh] = useState(0);
@@ -89,6 +90,20 @@ export default function HybridComparePage({ params }: { params: Promise<{ projec
           {tr(lang, "Component Sizing Sweep", "Cari Ukuran Optimal (Sweep)", "設備容量スイープ")}
         </button>
         <button
+          ref={(el) => { tabRefs.current.autosize = el; }}
+          type="button"
+          role="tab"
+          id="tab-autosize"
+          tabIndex={activeTab === "autosize" ? 0 : -1}
+          aria-selected={activeTab === "autosize"}
+          aria-controls="panel-autosize"
+          className="tab-btn"
+          onClick={() => setActiveTab("autosize")}
+          onKeyDown={(e) => handleTabKeyDown(e, "autosize")}
+        >
+          {tr(lang, "Auto-Sizing & Pareto", "Auto-Sizing & Pareto", "自動最適容量・パレート")}
+        </button>
+        <button
           ref={(el) => { tabRefs.current.scenarios = el; }}
           type="button"
           role="tab"
@@ -140,6 +155,12 @@ export default function HybridComparePage({ params }: { params: Promise<{ projec
             setResult={setResult}
             onScenarioSaved={() => setScenarioRefresh((n) => n + 1)}
           />
+        </div>
+      )}
+
+      {activeTab === "autosize" && (
+        <div id="panel-autosize" role="tabpanel" aria-labelledby="tab-autosize">
+          <AutoSizeTab project={project} updateProject={updateProject} isReadOnly={isReadOnly} />
         </div>
       )}
 
