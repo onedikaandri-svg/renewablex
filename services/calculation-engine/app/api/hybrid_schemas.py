@@ -623,6 +623,26 @@ class HybridUncertaintyRequest(HybridStrictModel):
     seed: int = Field(default=42, ge=0, le=2_147_483_647)
 
 
+class HybridAutoSizeRequest(HybridStrictModel):
+    contract_version: Literal["0.7", "0.8"] = "0.8"
+    base_request: HybridSimulateRequest
+    objective: Literal[
+        "max_npv",
+        "min_lcoe",
+        "min_npc",
+        "max_irr",
+        "max_renewable_fraction",
+    ] = "max_npv"
+    pv_min_kwp: float | None = Field(default=None, gt=0.0)
+    pv_max_kwp: float | None = Field(default=None, gt=0.0)
+    bess_min_kwh: float | None = Field(default=None, ge=0.0)
+    bess_max_kwh: float | None = Field(default=None, ge=0.0)
+    grid_steps: int = Field(default=5, ge=3, le=8)
+    min_renewable_fraction_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    max_unmet_load_pct: float = Field(default=100.0, ge=0.0, le=100.0)
+    max_capex_budget: float | None = Field(default=None, gt=0.0)
+
+
 class HybridExcelExportRequest(HybridStrictModel):
     contract_version: Literal["0.6", "0.7"] = "0.6"
     language: Literal["id", "en"] = "id"
