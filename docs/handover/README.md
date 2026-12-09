@@ -90,7 +90,7 @@ These come from earlier contracts and `docs/HANDOVER-engine.md`. Do not reverse 
 ## Open items
 
 1. **Final EMS schema from the owner.** The custom EMS interpreter runs on the draft rule format (`ems_version: "0.1"`). Confirm any long-term extensions with the owner (`docs/PRODUCT_SPEC.md` section 7, item 1).
-2. **Production API security and job resilience.** Calculation engine endpoints (`/v1/hybrid/*`) still rely only on CORS and body size limits without user authentication or rate limiting, and async simulation/sweep jobs use in-memory stores (`_jobs_store`, `_sweep_jobs_store`) in a single process.
+2. **Persistent job queue.** API auth (`ENGINE_API_SECRET` via Next.js `/api/engine/*` proxy), per-IP rate limiting (`20/min` heavy, `120/min` standard), and baseline security headers are active, while async simulation/sweep jobs still use in-memory stores (`_jobs_store`, `_sweep_jobs_store`) in a single process.
 3. **End-to-end browser tests and code modularization.** CI runs unit/API tests (`pytest`, `vitest`), typecheck, and build, but lacks Playwright E2E tests and several core modules (`HybridDashboard.tsx`, `ComponentInspector.tsx`, `SldDetailCanvas.tsx`, `hybrid.py`) have grown large and need modular splitting.
 4. **Owner inputs still pending** (`docs/PRODUCT_SPEC.md` section 7): approved weather source and target region, real datasheet parameters, default economic assumptions and tariffs, logo and final product name.
 
