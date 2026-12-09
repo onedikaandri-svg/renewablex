@@ -1,7 +1,23 @@
 import { FIELDS } from "@/lib/form";
 import { isApiIssue, translateDetailText, translateIssue, type ApiIssue } from "@/lib/errors-id";
 
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
+export const API_URL = (
+  process.env.NEXT_PUBLIC_API_URL ??
+  (typeof window !== "undefined" ? "/api/engine" : "http://127.0.0.1:8000")
+).replace(/\/$/, "");
+
+export function engineHttpErrorMessage(res: Response): string {
+  if (res.status === 429) {
+    const retryAfter = res.headers?.get?.("retry-after");
+    return retryAfter
+      ? `Terlalu banyak permintaan ke mesin hitung. Coba lagi dalam ${retryAfter} detik.`
+      : "Terlalu banyak permintaan ke mesin hitung. Mohon tunggu sebentar lalu coba lagi.";
+  }
+  if (res.status === 401) {
+    return "Otorisasi ke mesin hitung ditolak (HTTP 401). Periksa konfigurasi secret proxy.";
+  }
+  return `Mesin hitung mengembalikan error (HTTP ${res.status}).`;
+}
 
 export type IrrStatus = "ok" | "no_sign_change" | "ambiguous" | "not_found";
 
@@ -122,7 +138,7 @@ export async function runPreliminary(body: unknown): Promise<PVResponse> {
     throw new NetworkError(`Tidak bisa terhubung ke mesin hitung di ${API_URL}.`);
   }
   if (res.status === 422) throw new ApiError(parseProblems((await res.json()).detail));
-  if (!res.ok) throw new NetworkError(`Mesin hitung mengembalikan error (HTTP ${res.status}).`);
+  if (!res.ok) throw new NetworkError(engineHttpErrorMessage(res));
   return res.json();
 }
 
@@ -140,6 +156,6 @@ export async function runSensitivity(base: unknown, signal?: AbortSignal): Promi
     throw new NetworkError(`Tidak bisa terhubung ke mesin hitung di ${API_URL}.`);
   }
   if (res.status === 422) throw new ApiError(parseProblems((await res.json()).detail, 2));
-  if (!res.ok) throw new NetworkError(`Mesin hitung mengembalikan error (HTTP ${res.status}).`);
+  if (!res.ok) throw new NetworkError(engineHttpErrorMessage(res));
   return res.json();
 }

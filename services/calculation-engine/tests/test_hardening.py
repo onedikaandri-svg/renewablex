@@ -103,3 +103,70 @@ def test_rejected_requests_are_logged_with_their_status(captured):
 @pytest.mark.parametrize("path", ["/docs", "/openapi.json"])
 def test_interactive_docs_stay_open(path):
     assert client.get(path).status_code == 200
+
+
+def test_security_headers_are_added():
+    res = client.get("/health")
+    assert res.status_code == 200
+    assert res.headers.get("x-content-type-options") == "nosniff"
+    assert res.headers.get("x-frame-options") == "DENY"
+
+
+def test_engine_secret_enforced_when_configured(monkeypatch):
+    monkeypatch.setenv("ENGINE_API_SECRET", "test-secret-xyz")
+    res_health = client.get("/health")
+    assert res_health.status_code == 200
+
+    res_missing = client.post(URL, json=SAMPLE, headers=ORIGIN)
+    assert res_missing.status_code == 401
+    assert res_missing.json()["detail"][0]["code"] == "unauthorized_engine_request"
+    assert res_missing.headers.get("access-control-allow-origin") == ORIGIN["Origin"]
+
+    res_wrong = client.post(URL, json=SAMPLE, headers={"X-Engine-Secret": "wrong"})
+    assert res_wrong.status_code == 401
+
+    res_ok = client.post(URL, json=SAMPLE, headers={"X-Engine-Secret": "test-secret-xyz"})
+    assert res_ok.status_code == 200
+
+
+def test_rate_limiter_enforces_heavy_and_standard_tiers():
+    from fastapi import FastAPI
+    from app.middleware import RateLimiter, is_heavy_rate_limit_path
+
+    assert is_heavy_rate_limit_path("/v1/hybrid/simulate") is True
+    assert is_heavy_rate_limit_path("/v1/hybrid/autosize") is True
+    assert is_heavy_rate_limit_path("/v1/hybrid/uncertainty") is True
+    assert is_heavy_rate_limit_path("/v1/hybrid/sweep/jobs") is True
+    assert is_heavy_rate_limit_path("/v1/pv/sensitivity") is True
+    assert is_heavy_rate_limit_path("/v1/hybrid/presets") is False
+    assert is_heavy_rate_limit_path("/v1/pv/preliminary") is False
+
+    mini = FastAPI()
+    mini.add_middleware(RateLimiter, heavy_per_min=2, standard_per_min=3, enabled=True)
+
+    @mini.get("/health")
+    def _h():
+        return {"ok": True}
+
+    @mini.post("/v1/hybrid/autosize")
+    def _heavy():
+        return {"ok": True}
+
+    @mini.get("/v1/hybrid/presets")
+    def _std():
+        return {"ok": True}
+
+    c = TestClient(mini)
+    assert c.post("/v1/hybrid/autosize").status_code == 200
+    assert c.post("/v1/hybrid/autosize").status_code == 200
+    blocked = c.post("/v1/hybrid/autosize")
+    assert blocked.status_code == 429
+    assert blocked.json()["detail"][0]["code"] == "rate_limit_exceeded"
+    assert int(blocked.headers["retry-after"]) >= 1
+
+    # Standard tier uses its own bucket and /health is exempt.
+    assert c.get("/v1/hybrid/presets").status_code == 200
+    assert c.get("/v1/hybrid/presets").status_code == 200
+    assert c.get("/v1/hybrid/presets").status_code == 200
+    assert c.get("/v1/hybrid/presets").status_code == 429
+    assert c.get("/health").status_code == 200

@@ -1,4 +1,4 @@
-import { API_URL, ApiError, NetworkError, parseProblems } from "@/lib/api";
+import { API_URL, ApiError, engineHttpErrorMessage, NetworkError, parseProblems } from "@/lib/api";
 import { getActiveComponents } from "@/lib/active-components";
 import type { LangCode } from "@/lib/preferences";
 import type {
@@ -51,7 +51,7 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): P
     throw new ApiError(parseProblems(data.detail));
   }
   if (!res.ok) {
-    throw new NetworkError(`Mesin hitung mengembalikan error (HTTP ${res.status}).`);
+    throw new NetworkError(engineHttpErrorMessage(res));
   }
   return res.json();
 }
