@@ -91,7 +91,7 @@ These come from earlier contracts and `docs/HANDOVER-engine.md`. Do not reverse 
 
 1. **Final EMS schema from the owner.** The custom EMS interpreter runs on the draft rule format (`ems_version: "0.1"`). Confirm any long-term extensions with the owner (`docs/PRODUCT_SPEC.md` section 7, item 1).
 2. **Persistent job queue.** API auth (`ENGINE_API_SECRET` via Next.js `/api/engine/*` proxy), per-IP rate limiting (`20/min` heavy, `120/min` standard), and baseline security headers are active, while async simulation/sweep jobs still use in-memory stores (`_jobs_store`, `_sweep_jobs_store`) in a single process.
-3. **End-to-end browser tests and code modularization.** CI runs unit/API tests (`pytest`, `vitest`), typecheck, and build, but lacks Playwright E2E tests and several core modules (`HybridDashboard.tsx`, `ComponentInspector.tsx`, `SldDetailCanvas.tsx`, `hybrid.py`) have grown large and need modular splitting.
+3. **Further code modularization.** `hybrid.py` and `HybridDashboard.tsx` have been split into focused modules; remaining large UI files (`ComponentInspector.tsx`, `SldDetailCanvas.tsx`) can be split incrementally when touched. Playwright browser E2E smoke tests (`apps/web/e2e/smoke.spec.ts`) now run in CI.
 4. **Owner inputs still pending** (`docs/PRODUCT_SPEC.md` section 7): approved weather source and target region, real datasheet parameters, default economic assumptions and tariffs, logo and final product name.
 
 ## Older handover notes
