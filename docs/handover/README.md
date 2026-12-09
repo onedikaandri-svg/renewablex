@@ -2,7 +2,7 @@
 
 Read this before starting new work. It records where the project stands, where things live, and what is still open. Update it when a major feature or stage finishes or a decision changes.
 
-Last updated: 2026-12-07, after Stage 10 through Stage 14.
+Last updated: 2026-12-09, after Stage 10 through Stage 14 (including PR #132 and duplicate `/autosize` route fix).
 
 ## Current state
 
@@ -54,7 +54,7 @@ Stages follow `docs/PRODUCT_SPEC.md` section 5. Each major stage has a contract 
 | 11 (Organization Workspace) | Kepemilikan proyek tingkat perusahaan/organisasi (`organizations`, `organization_members`), Workspace Switcher (`Personal` vs Organisasi), modal kelola anggota (`owner`, `admin`, `engineer`, `viewer`), dan mode baca-saja `viewer` | [stage-11-organizations-contract.md](../stage-11-organizations-contract.md), `0005_organizations.sql`, `supabase-organizations.ts`, `WorkspaceSwitcher.tsx`, `OrganizationSettingsModal.tsx` | Merged (PR #121) |
 | 12 (Collaboration, Review/ACC, Audit, & Org Branding) | Optimistic locking (`revision`), penguncian edit saat `in_review`/`approved`, alur Review/ACC, komentar kontekstual per langkah, audit trail append-only, tautan undangan (`/join`), tautan berbagi klien (`/share`), notifikasi in-app, portofolio & template organisasi, serta profil & logo kop PDF organisasi | [stage-12-collaboration-contract.md](../stage-12-collaboration-contract.md), `0006_collaboration_review_audit.sql`, `supabase-collaboration.ts`, `supabase-comments-audit.ts`, `supabase-sharing-profile.ts`, `org-portfolio.ts`, `ProjectReviewBar.tsx`, `ProjectDiscussionDrawer.tsx`, `ClientShareModal.tsx` | Merged (PR #122+) |
 | 13 (Weather Uncertainty & Risk P50/P75/P90) | Analisis ketidakpastian cuaca & risiko produksi probabilistik deterministik (RSS 7-titik jangkar + Monte Carlo ber-`seed`), endpoint `POST /v1/hybrid/uncertainty`, tabel persentil exceedance (`P50`, `P75`, `P90`, `P99`), serta histogram 10-bin di Langkah 9 Compare | `uncertainty.py`, `hybrid_schemas.py`, `hybrid.py`, `test_uncertainty.py`, `UncertaintyTab.tsx`, `compare/page.tsx`, `uncertainty-ui.test.ts` | Merged |
-| 14 (Auto-Sizing & Pareto Optimizer) | Pencarian otomatis kapasitas PV + BESS di sekitar beban puncak dengan objektif (`max_npv`, `min_lcoe`, `min_npc`, `max_irr`, `max_renewable_fraction`) dan batasan teknis/anggaran, endpoint `POST /v1/hybrid/autosize`, kurva Pareto SVG, serta tombol terapkan ke proyek | `autosize.py`, `hybrid_schemas.py`, `hybrid.py`, `test_autosize.py`, `AutoSizeTab.tsx`, `compare/page.tsx`, `autosize-ui.test.ts` | Merged |
+| 14 (Auto-Sizing & Pareto Optimizer) | Pencarian otomatis kapasitas PV + BESS di sekitar beban puncak dengan objektif (`max_npv`, `min_lcoe`, `min_npc`, `max_irr`, `max_renewable_fraction`) dan batasan teknis/anggaran, endpoint `POST /v1/hybrid/autosize`, kurva Pareto SVG, serta tombol terapkan ke proyek | `autosize.py`, `hybrid_schemas.py`, `hybrid.py`, `test_autosize.py`, `AutoSizeTab.tsx`, `compare/page.tsx`, `autosize-ui.test.ts` | Merged (PR #131, #132) |
 
 ## Where things live
 
@@ -63,14 +63,14 @@ Stages follow `docs/PRODUCT_SPEC.md` section 5. Each major stage has a contract 
 - `app/main.py`: FastAPI app, CORS (`ALLOWED_ORIGINS`), validation error handler.
 - `app/api/`: endpoints. `pv.py` and `sensitivity.py` for quick screening, `hybrid.py` for everything under `/v1/hybrid`, `hybrid_schemas.py` for request models.
 - `app/services/`: quick PV screening formulas (`energy.py`, `finance.py`, `calculate.py`).
-- `app/hybrid/`: hybrid engine. `time_grid.py`, `weather.py`, `load.py`, `components.py`, `pv_detailed.py`, `bess.py`, `biomass.py`, `diesel.py`, `dispatch.py`, `ems.py`, `electrical_catalog.py`, `electrical_network.py`, `simulator.py`, `lifetime.py`, `finance.py`, `project_finance.py`, `sensitivity.py`, `sweep.py`, `excel_export.py`, `cli.py`.
+- `app/hybrid/`: hybrid engine. `time_grid.py`, `weather.py`, `load.py`, `components.py`, `pv_detailed.py`, `bess.py`, `biomass.py`, `diesel.py`, `dispatch.py`, `ems.py`, `electrical_catalog.py`, `electrical_network.py`, `capex_boq.py`, `energy_audit.py`, `effective_system.py`, `simulator.py`, `lifetime.py`, `finance.py`, `project_finance.py`, `sensitivity.py`, `sweep.py`, `uncertainty.py`, `autosize.py`, `excel_export.py`, `cli.py`.
 - `app/providers/`: weather and resource adapters (manual, PVGIS, NASA POWER).
 - `tests/`: unit, property, golden-case, and API tests. Golden fixtures are in `tests/hybrid/fixtures/`.
 - `scripts/benchmark_hybrid.py`: repeatable performance benchmark.
 
 **Web** (`apps/web/`): see [apps/web/README.md](../../apps/web/README.md).
 
-**Database** (`supabase/migrations/`): schema for the quick PV mode. Hybrid entities from `docs/PRODUCT_SPEC.md` section 3 are not in the database yet.
+**Database** (`supabase/migrations/`): `0001` and `0002` for quick PV screening; `0003` and `0004` for Stage 10 hybrid project persistence, simulation run history, artifact storage, and invite claims; `0005` for Stage 11 organization workspaces and roles; `0006` for Stage 12 collaboration, review/ACC locking, contextual comments, append-only audit trail, client share links, and organization branding.
 
 ## Decisions already made
 
@@ -90,8 +90,9 @@ These come from earlier contracts and `docs/HANDOVER-engine.md`. Do not reverse 
 ## Open items
 
 1. **Final EMS schema from the owner.** The custom EMS interpreter runs on the draft rule format (`ems_version: "0.1"`). Confirm any long-term extensions with the owner (`docs/PRODUCT_SPEC.md` section 7, item 1).
-2. **Hybrid persistence.** Hybrid projects live in browser `localStorage`. Storing them in Supabase needs a database and API contract approved by the owner.
-3. **Owner inputs still pending** (`docs/PRODUCT_SPEC.md` section 7): approved weather source and target region, real datasheet parameters, default economic assumptions and tariffs, logo and final product name.
+2. **Production API security and job resilience.** Calculation engine endpoints (`/v1/hybrid/*`) still rely only on CORS and body size limits without user authentication or rate limiting, and async simulation/sweep jobs use in-memory stores (`_jobs_store`, `_sweep_jobs_store`) in a single process.
+3. **End-to-end browser tests and code modularization.** CI runs unit/API tests (`pytest`, `vitest`), typecheck, and build, but lacks Playwright E2E tests and several core modules (`HybridDashboard.tsx`, `ComponentInspector.tsx`, `SldDetailCanvas.tsx`, `hybrid.py`) have grown large and need modular splitting.
+4. **Owner inputs still pending** (`docs/PRODUCT_SPEC.md` section 7): approved weather source and target region, real datasheet parameters, default economic assumptions and tariffs, logo and final product name.
 
 ## Older handover notes
 

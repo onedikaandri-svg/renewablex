@@ -237,3 +237,35 @@ def test_autosize_api_endpoint():
     assert body["status"] == "optimal_found"
     assert body["search_grid"]["total_evaluated"] == 9
     assert len(body["pareto_frontier"]) >= 1
+
+
+def _iter_routes(routes):
+    for route in routes:
+        nested = getattr(getattr(route, "original_router", None), "routes", None)
+        if nested is not None:
+            yield from _iter_routes(nested)
+            continue
+        sub_routes = getattr(route, "routes", None)
+        if sub_routes is not None:
+            yield from _iter_routes(sub_routes)
+            continue
+        yield route
+
+
+def test_no_duplicate_http_routes_registered():
+    seen: set[tuple[str, str]] = set()
+    duplicates: list[tuple[str, str]] = []
+    for route in _iter_routes(app.routes):
+        methods = getattr(route, "methods", None)
+        path = getattr(route, "path", None)
+        if not methods or not path:
+            continue
+        for method in sorted(methods):
+            if method in {"HEAD", "OPTIONS"}:
+                continue
+            key = (method, path)
+            if key in seen:
+                duplicates.append(key)
+            seen.add(key)
+    assert duplicates == [], f"Ditemukan route FastAPI duplikat: {duplicates}"
+

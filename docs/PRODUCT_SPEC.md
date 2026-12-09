@@ -121,8 +121,8 @@ Angka toleransi adalah target pengujian, bukan klaim akurasi. Catat hasil aktual
 - Engine bisa dijalankan dari baris perintah (CLI) dan tes tanpa web.
 - Simulasi panjang dan sapuan berjalan sebagai job asinkron dengan status (antri, berjalan, selesai, gagal) dan progres. Instance gratis di Render bisa tidur, jadi UI menampilkan pesan cold start yang jujur.
 - Hasil menyimpan versi engine, versi kontrak, dan parameter konfigurasi agar bisa direproduksi.
-- Entitas inti yang direncanakan untuk persistensi hybrid di Supabase: `project`, `system_config` (komponen plus topologi), `ems_config`, `load_profile`, `weather_dataset`, `simulation_run`, `results_summary`, `results_timeseries`, `scenario_set`, dengan Row Level Security aktif.
-- **Persistensi hybrid di Supabase masih tertunda:** saat ini proyek hybrid masih disimpan di `localStorage` browser; migrasi ke Supabase wajib mengikuti kontrak skema API/DB sesuai aturan cabang dan kontrak di `AGENTS.md`.
+- Entitas inti persistensi hybrid di Supabase telah diimplementasikan melalui migrasi `0003` sampai `0006` (`hybrid_projects`, `hybrid_project_members`, `hybrid_simulation_runs`, `hybrid_analysis_artifacts`, `organizations`, `organization_members`, `project_comments`, `project_activity_logs`, `organization_invite_links`, `project_share_links`, serta bucket Storage `hybrid-artifacts`) dengan Row Level Security (RLS) dan trigger penguncian review/ACC aktif.
+- Mode lokal (`localStorage`) tetap dipertahankan sebagai cadangan untuk sesi lokal/tamu sebelum sinkronisasi ke workspace cloud. Perubahan skema database/API tetap mengikuti aturan kontrak dan PR terpisah di `AGENTS.md`.
 
 ---
 
@@ -182,7 +182,9 @@ Tahap berikut menjadi acuan urutan pengerjaan dan pelacakan status di `docs/hand
 7. **Tahap 7: Sapuan, perbandingan, sensitivitas, ekspor.** Sapuan asinkron, perbandingan skenario, sensitivitas tornado, ekspor `.xlsx`/CSV/PDF. *(Selesai)*
 8. **Tahap 8: Pemolesan, aksesibilitas, dokumen, Diesel, dan ekstensi domain Indonesia.** Performa, aksesibilitas WCAG AA, user guide EN/ID (8A), komponen Diesel (8B), serta SLD Detail multi-tegangan, Preset Beban Indonesia, Tarif PLN WBP/LWBP, Zero-Export, Degradasi 25 Tahun, dan Emisi Regional ESDM. *(Selesai)*
 9. **Tahap 9: Project Finance & redesign Ekonomi.** Mesin Project Finance v0.8 dan UI Ekonomi 5 sub-tab serta dasbor Project Finance. *(Selesai)*
-10. **Tahap Lanjutan (Berikutnya):** Persistensi hybrid di Supabase (dengan RLS dan storage deret waktu), komponen tambahan (Wind, Hidro, CHP), serta pemolesan lanjutan sesuai prioritas pemilik.
+10. **Tahap 10 sampai 12: Persistensi Cloud, Organisasi, & Kolaborasi.** Supabase Auth, persistensi proyek hybrid dan riwayat run (`0003`-`0004`), workspace organisasi multi-peran (`0005`), serta optimistic locking, review/ACC, komentar, audit trail append-only, tautan berbagi klien, dan branding PDF organisasi (`0006`). *(Selesai)*
+11. **Tahap 13 dan 14: Ketidakpastian Cuaca & Auto-Sizing Pareto.** Analisis risiko P50/P75/P90/P99 (`POST /v1/hybrid/uncertainty`) serta optimasi kapasitas PV + BESS dengan kurva Pareto (`POST /v1/hybrid/autosize`). *(Selesai)*
+12. **Tahap Lanjutan (Berikutnya):** Pengamanan API produksi (autentikasi dan rate limiting), antrean job persisten, pengujian E2E browser, komponen tambahan (Wind, Hidro, CHP), simulasi sub-hourly, dan katalog datasheet nyata sesuai prioritas pemilik.
 
 ---
 
