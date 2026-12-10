@@ -5431,3 +5431,25 @@ main.wrap:has(.wm-push-shell) {
     height: auto;
   }
 }
+
+
+.wm-collab-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 28px;
+  padding: 0 0.6rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.wm-collab-toggle:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
