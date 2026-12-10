@@ -7,6 +7,7 @@ import HybridShell from "@/components/hybrid/HybridShell";
 import { useToast } from "@/components/Toast";
 import { getActiveComponents } from "@/lib/active-components";
 import { ApiError } from "@/lib/api";
+import { reportSimulationError } from "@/lib/error-telemetry-client";
 import { translateDetailText } from "@/lib/errors-id";
 import {
   getEffectiveCapexWarnings,
@@ -264,16 +265,48 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
                   "Simulasi gagal di mesin hitung.",
                   "計算エンジンでのシミュレーションに失敗しました。",
                 );
+            void reportSimulationError({
+              projectId: runConfig.id,
+              projectName: runConfig.project.project_name,
+              endpoint: "/v1/hybrid/jobs",
+              httpStatus: 200,
+              errorCode: job.error?.code ?? "job_failed",
+              errorMessage: job.error?.msg ?? msg,
+              contextJson: {
+                topologyMode: runConfig.simulation.topology_mode ?? "simple",
+                financeMode: runConfig.finance.finance_mode,
+                multiYearMode: runConfig.simulation.multi_year_mode,
+              },
+            });
             setErrors([msg]);
             return;
           }
         }
       }
     } catch (err) {
+      const endpoint =
+        runConfig.simulation.multi_year_mode === "scaled_year_1"
+          ? "/v1/hybrid/simulate"
+          : "/v1/hybrid/jobs";
+      const contextJson = {
+        topologyMode: runConfig.simulation.topology_mode ?? "simple",
+        financeMode: runConfig.finance.finance_mode,
+        multiYearMode: runConfig.simulation.multi_year_mode,
+      };
       if (err instanceof ApiError) {
-        setErrors([...err.problems.general, ...Object.values(err.problems.fields)]);
+        const errorList = [...err.problems.general, ...Object.values(err.problems.fields)];
+        void reportSimulationError({
+          projectId: runConfig.id,
+          projectName: runConfig.project.project_name,
+          endpoint,
+          httpStatus: 422,
+          errorCode: "api_validation_error",
+          errorMessage: errorList.join("; ") || err.message,
+          contextJson,
+        });
+        setErrors(errorList);
       } else {
-        setErrors([
+        const fallbackMsg =
           err instanceof Error
             ? err.message
             : tr(
@@ -281,8 +314,17 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
                 "An error occurred while running the simulation.",
                 "Ada kendala saat menjalankan simulasi.",
                 "シミュレーションの実行中にエラーが発生しました。",
-              ),
-        ]);
+              );
+        void reportSimulationError({
+          projectId: runConfig.id,
+          projectName: runConfig.project.project_name,
+          endpoint,
+          httpStatus: null,
+          errorCode: err instanceof Error ? err.name || "simulation_error" : "unknown_error",
+          errorMessage: fallbackMsg,
+          contextJson,
+        });
+        setErrors([fallbackMsg]);
       }
     } finally {
       if (!cancelledRef.current) setRunning(false);
