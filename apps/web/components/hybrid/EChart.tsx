@@ -53,33 +53,33 @@ export interface ChartThemeColors {
 export function getChartThemeColors(theme: "light" | "dark"): ChartThemeColors {
   if (theme === "dark") {
     return {
-      text: "#F5F3EF",
-      muted: "#A8A29E",
-      border: "#3A3531",
-      surface: "#24211E",
-      pv: "#A78BFA",
+      text: "#F8FAFC",
+      muted: "#94A3B8",
+      border: "#273549",
+      surface: "#111827",
+      pv: "#2DD4BF",
       bess: "#38BDF8",
       biomass: "#FBBF24",
       diesel: "#94A3B8",
-      load: "#E2E8F0",
+      load: "#F8FAFC",
       grid: "#4ADE80",
       unmet: "#F87171",
-      accent: "#F5F3EF",
+      accent: "#2DD4BF",
     };
   }
   return {
-    text: "#1C1917",
-    muted: "#57534E",
-    border: "#E8E5DE",
+    text: "#0F172A",
+    muted: "#475569",
+    border: "#E2E8F0",
     surface: "#FFFFFF",
-    pv: "#533AFD",
+    pv: "#0F766E",
     bess: "#0369A1",
     biomass: "#9A4307",
     diesel: "#475569",
-    load: "#1C1917",
+    load: "#0F172A",
     grid: "#166534",
     unmet: "#B42318",
-    accent: "#1C1917",
+    accent: "#0F766E",
   };
 }
 
