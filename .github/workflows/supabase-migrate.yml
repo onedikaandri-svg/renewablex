@@ -41,5 +41,5 @@ jobs:
             exit 1
           fi
           supabase link --project-ref "$PROJECT_REF"
-          supabase migration repair --remote --status applied 0001 0002 0003 0004 0005 0006 -p "$SUPABASE_DB_PASSWORD"
+          supabase migration repair --remote --yes --status applied 0001 0002 0003 0004 0005 0006 -p "$SUPABASE_DB_PASSWORD"
           supabase db push --remote --include-all --yes -p "$SUPABASE_DB_PASSWORD"
