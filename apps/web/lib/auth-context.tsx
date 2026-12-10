@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -78,6 +79,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [syncing, setSyncing] = useState(false);
   const [migrating, setMigrating] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const langRef = useRef(lang);
+  const suspensionCheckInFlightRef = useRef<Map<string, Promise<boolean>>>(new Map());
+
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
 
   const setActiveWorkspaceId = useCallback((workspaceId: string) => {
     const next = workspaceId && workspaceId.trim().length > 0 ? workspaceId.trim() : PERSONAL_WORKSPACE_ID;
@@ -161,6 +168,75 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [refreshPendingCount],
   );
 
+  const signOut = useCallback(async () => {
+    const rawClient = getSupabaseClient();
+    if (!rawClient) return;
+    const client = rawClient as unknown as SupabaseLikeClient;
+    try {
+      await client.auth.signOut();
+    } finally {
+      clearProjectRoles();
+      clearOrganizationRoles();
+      clearProjectCollabMeta();
+      setOrganizations([]);
+      setActiveWorkspaceId(PERSONAL_WORKSPACE_ID);
+      setUser(null);
+      setLastSyncedAt(null);
+    }
+  }, [setActiveWorkspaceId]);
+
+  const checkSuspendedAndSignOut = useCallback(
+    (userId: string): Promise<boolean> => {
+      const existingCheck = suspensionCheckInFlightRef.current.get(userId);
+      if (existingCheck) {
+        return existingCheck;
+      }
+
+      const checkPromise = (async () => {
+        const rawClient = getSupabaseClient();
+        if (!rawClient) return false;
+        try {
+          const { data, error } = await rawClient
+            .from("user_account_status")
+            .select("is_suspended, reason")
+            .eq("user_id", userId)
+            .maybeSingle();
+          if (error || !data || data.is_suspended !== true) {
+            return false;
+          }
+          const currentLang = langRef.current;
+          const reason = typeof data.reason === "string" ? data.reason.trim() : "";
+          pushToast(
+            reason
+              ? tr(
+                  currentLang,
+                  `Account suspended: ${reason}`,
+                  `Akun Anda ditangguhkan: ${reason}`,
+                  `アカウントが停止されています: ${reason}`,
+                )
+              : tr(
+                  currentLang,
+                  "Your account has been suspended by a platform administrator.",
+                  "Akun Anda ditangguhkan oleh administrator platform.",
+                  "このアカウントはプラットフォーム管理者によって停止されています。",
+                ),
+            "error",
+          );
+          await signOut();
+          return true;
+        } catch {
+          return false;
+        } finally {
+          suspensionCheckInFlightRef.current.delete(userId);
+        }
+      })();
+
+      suspensionCheckInFlightRef.current.set(userId, checkPromise);
+      return checkPromise;
+    },
+    [pushToast, signOut],
+  );
+
   useEffect(() => {
     if (!configured) {
       setAuthReady(true);
@@ -179,10 +255,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const { data } = await client.auth.getUser();
         if (!active) return;
         const currentUser = data?.user ?? null;
-        setUser(currentUser);
-        setAuthReady(true);
         if (currentUser) {
+          const isSuspended = await checkSuspendedAndSignOut(currentUser.id);
+          if (!active) return;
+          if (isSuspended) {
+            setUser(null);
+            setAuthReady(true);
+            return;
+          }
+          setUser(currentUser);
+          setAuthReady(true);
           await runCloudSync(client);
+        } else {
+          setUser(null);
+          setAuthReady(true);
         }
       } catch {
         if (active) setAuthReady(true);
@@ -191,18 +277,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     const { data: listener } = client.auth.onAuthStateChange((_event, session) => {
       const nextUser = session?.user ?? null;
-      setUser(nextUser);
-      setAuthReady(true);
-      if (nextUser) {
-        void runCloudSync(client);
+      if (!nextUser) {
+        setUser(null);
+        setAuthReady(true);
+        return;
       }
+      void (async () => {
+        const isSuspended = await checkSuspendedAndSignOut(nextUser.id);
+        if (!active) return;
+        if (isSuspended) {
+          setUser(null);
+          setAuthReady(true);
+          return;
+        }
+        setUser(nextUser);
+        setAuthReady(true);
+        await runCloudSync(client);
+      })();
     });
 
     return () => {
       active = false;
       listener.subscription.unsubscribe();
     };
-  }, [configured, runCloudSync]);
+  }, [checkSuspendedAndSignOut, configured, runCloudSync]);
 
   const signIn = useCallback(
     async (email: string, password: string): Promise<AuthActionResult> => {
@@ -222,6 +320,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) {
           return { ok: false, error: translateAuthError(error.message, lang) };
         }
+        if (data.user) {
+          const isSuspended = await checkSuspendedAndSignOut(data.user.id);
+          if (isSuspended) {
+            return {
+              ok: false,
+              error: tr(
+                lang,
+                "Your account has been suspended by a platform administrator. Contact support for assistance.",
+                "Akun Anda sedang ditangguhkan oleh administrator platform. Hubungi dukungan jika memerlukan bantuan.",
+                "このアカウントはプラットフォーム管理者によって停止されています。サポートまでお問い合わせください。",
+              ),
+            };
+          }
+        }
         setUser(data.user);
         await runCloudSync(client);
         return { ok: true };
@@ -230,7 +342,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return { ok: false, error: translateAuthError(raw, lang) };
       }
     },
-    [lang, runCloudSync],
+    [checkSuspendedAndSignOut, lang, runCloudSync],
   );
 
   const signUp = useCallback(
@@ -296,23 +408,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     [lang],
   );
-
-  const signOut = useCallback(async () => {
-    const rawClient = getSupabaseClient();
-    if (!rawClient) return;
-    const client = rawClient as unknown as SupabaseLikeClient;
-    try {
-      await client.auth.signOut();
-    } finally {
-      clearProjectRoles();
-      clearOrganizationRoles();
-      clearProjectCollabMeta();
-      setOrganizations([]);
-      setActiveWorkspaceId(PERSONAL_WORKSPACE_ID);
-      setUser(null);
-      setLastSyncedAt(null);
-    }
-  }, [setActiveWorkspaceId]);
 
   const syncNow = useCallback(async (): Promise<boolean> => {
     const rawClient = getSupabaseClient();

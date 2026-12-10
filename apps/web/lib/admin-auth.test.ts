@@ -21,6 +21,8 @@ interface MockAdminOptions {
   } | null;
   roleSelectError?: { message: string } | null;
   roleUpsertError?: { message: string } | null;
+  accountStatusRow?: { is_suspended: boolean } | null;
+  accountStatusError?: { message: string } | null;
 }
 
 function createMockAdminClient(options: MockAdminOptions = {}) {
@@ -51,6 +53,18 @@ function createMockAdminClient(options: MockAdminOptions = {}) {
     if (table === "platform_audit_logs") {
       return {
         insert: auditInsertMock,
+      };
+    }
+    if (table === "user_account_status") {
+      return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: vi.fn(async () => ({
+              data: options.accountStatusRow ?? null,
+              error: options.accountStatusError ?? null,
+            })),
+          }),
+        }),
       };
     }
     throw new Error(`Unexpected table: ${table}`);
@@ -280,6 +294,44 @@ describe("admin-auth", () => {
         isRootOwner: false,
       },
       adminClient: client,
+    });
+  });
+
+  it("requirePlatformRole returns 403 account_suspended when user_account_status.is_suspended is true", async () => {
+    const { client } = createMockAdminClient({
+      authUser: {
+        id: "user-suspended-1",
+        email: "suspended@example.com",
+        email_confirmed_at: "2026-01-01T00:00:00Z",
+      },
+      existingRoleRow: {
+        user_id: "user-suspended-1",
+        email: "suspended@example.com",
+        role: "platform_admin",
+      },
+      accountStatusRow: {
+        is_suspended: true,
+      },
+    });
+
+    const req = new Request("https://example.com/api/admin/overview", {
+      headers: { Authorization: "Bearer valid-token" },
+    });
+
+    const result = await requirePlatformRole(
+      req,
+      ["platform_owner", "platform_admin"],
+      {
+        adminClient: client,
+        ownerEmails: ["owner@example.com"],
+      },
+    );
+
+    expect(result).toEqual({
+      ok: false,
+      status: 403,
+      code: "account_suspended",
+      message: "Akun Anda sedang ditangguhkan.",
     });
   });
 });

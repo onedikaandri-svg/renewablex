@@ -132,6 +132,8 @@ describe("buildAdminUserRows", () => {
       ],
       projectCount: 2,
       simulationCount: 3,
+      isSuspended: false,
+      suspendedReason: null,
     });
 
     const bob = result.items.find((row) => row.id === "u2");
@@ -145,7 +147,35 @@ describe("buildAdminUserRows", () => {
       organizations: [{ id: "org1", name: "Solar Nusantara", role: "admin" }],
       projectCount: 0,
       simulationCount: 1,
+      isSuspended: false,
+      suspendedReason: null,
     });
+  });
+
+  it("merges accountStatuses into isSuspended and suspendedReason", () => {
+    const result = buildAdminUserRows({
+      ...sampleInput,
+      accountStatuses: [
+        {
+          user_id: "u2",
+          is_suspended: true,
+          reason: "Pelanggaran ketentuan layanan",
+        },
+        {
+          user_id: "u3",
+          is_suspended: false,
+          reason: "Alasan lama",
+        },
+      ],
+    });
+
+    const bob = result.items.find((row) => row.id === "u2");
+    expect(bob?.isSuspended).toBe(true);
+    expect(bob?.suspendedReason).toBe("Pelanggaran ketentuan layanan");
+
+    const charlie = result.items.find((row) => row.id === "u3");
+    expect(charlie?.isSuspended).toBe(false);
+    expect(charlie?.suspendedReason).toBeNull();
   });
 
   it("filters by email query case-insensitively with whitespace trimmed", () => {
