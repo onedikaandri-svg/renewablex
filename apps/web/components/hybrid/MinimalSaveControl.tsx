@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { formatSavedTimeHHMM } from "@/lib/project-persistence";
+import { IconRotateCcw } from "@/components/Icons";
+import WarmStatusIcon from "@/components/hybrid/WarmStatusIcon";
 import { tr, usePreferences } from "@/lib/preferences";
+import { formatSavedTimeHHMM } from "@/lib/project-persistence";
 
 export interface MinimalSaveControlProps {
   isDirty: boolean;
@@ -53,6 +55,19 @@ export default function MinimalSaveControl({
   }, [isDirty, onSave]);
 
   const savedHHMM = formatSavedTimeHHMM(lastSavedAt);
+  const statusTooltip = isDirty
+    ? tr(lang, "Unsaved changes", "Belum disimpan", "未保存の変更")
+    : justSaved
+      ? tr(lang, "Saved", "Tersimpan", "保存済み")
+      : savedHHMM
+        ? tr(lang, `Saved ${savedHHMM}`, `Tersimpan ${savedHHMM}`, `保存 ${savedHHMM}`)
+        : tr(lang, "Saved", "Tersimpan", "保存済み");
+
+  const saveLabel = isDirty
+    ? tr(lang, "Save changes (Ctrl+S)", "Simpan perubahan (Ctrl+S)", "変更を保存 (Ctrl+S)")
+    : tr(lang, "All changes saved", "Semua perubahan tersimpan", "すべて保存済み");
+
+  const discardLabel = tr(lang, "Discard changes", "Batalkan perubahan", "変更を破棄");
 
   return (
     <div
@@ -65,149 +80,49 @@ export default function MinimalSaveControl({
       }
       style={{
         display: "inline-flex",
-        flexWrap: "wrap",
         alignItems: "center",
-        gap: "0.5rem",
-        minHeight: "30px",
+        gap: "0.375rem",
       }}
     >
-      <div
-        role="status"
-        aria-live="polite"
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: "0.35rem",
-          fontSize: "0.8125rem",
-          lineHeight: 1.2,
-        }}
-      >
-        {isDirty ? (
-          <>
-            <span
-              aria-hidden="true"
-              style={{
-                width: "7px",
-                height: "7px",
-                borderRadius: "50%",
-                background: "var(--warntext)",
-                display: "inline-block",
-                flexShrink: 0,
-              }}
-            />
-            <span style={{ color: "var(--warntext)", fontWeight: 500 }}>
-              {tr(lang, "Unsaved", "Belum disimpan", "未保存")}
-            </span>
-          </>
-        ) : justSaved ? (
-          <>
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="var(--success)"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
-            <span style={{ color: "var(--success)", fontWeight: 600 }}>
-              {tr(lang, "Saved", "Tersimpan", "保存済み")}
-            </span>
-          </>
-        ) : (
-          <>
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="var(--success)"
-              strokeWidth="2.2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
-            <span className="tabular-nums" style={{ color: "var(--muted)" }}>
-              {savedHHMM
-                ? tr(lang, `Saved ${savedHHMM}`, `Tersimpan ${savedHHMM}`, `保存 ${savedHHMM}`)
-                : tr(lang, "Saved", "Tersimpan", "保存済み")}
-            </span>
-          </>
-        )}
-      </div>
+      <WarmStatusIcon variant={isDirty ? "unsaved" : "valid"} label={statusTooltip} />
 
       {isDirty && (
         <button
           type="button"
+          className="wm-icon-action"
+          aria-label={discardLabel}
+          title={discardLabel}
           onClick={onDiscard}
-          style={{
-            height: "30px",
-            padding: "0 0.375rem",
-            border: "none",
-            background: "transparent",
-            color: "var(--muted)",
-            fontSize: "0.8125rem",
-            fontWeight: 500,
-            textDecoration: "underline",
-            textUnderlineOffset: "2px",
-            cursor: "pointer",
-            borderRadius: "var(--radius-sm)",
-          }}
         >
-          {tr(lang, "Cancel", "Batal", "キャンセル")}
+          <IconRotateCcw size={14} />
         </button>
       )}
 
       <button
         type="button"
+        className="wm-icon-action is-save"
+        data-dirty={isDirty ? "true" : "false"}
         disabled={!isDirty}
         aria-disabled={!isDirty}
+        aria-label={saveLabel}
+        title={saveLabel}
         onClick={handleSave}
-        title={isDirty ? tr(lang, "Save parameters (Ctrl+S)", "Simpan parameter (Ctrl+S)", "保存 (Ctrl+S)") : undefined}
-        style={
-          isDirty
-            ? {
-                height: "30px",
-                minHeight: "30px",
-                padding: "0 0.75rem",
-                borderRadius: "var(--radius-sm)",
-                border: "1px solid var(--btn)",
-                background: "var(--btn)",
-                color: "var(--btntext)",
-                fontSize: "0.8125rem",
-                fontWeight: 600,
-                lineHeight: 1,
-                cursor: "pointer",
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }
-            : {
-                height: "30px",
-                minHeight: "30px",
-                padding: "0 0.625rem",
-                borderRadius: "var(--radius-sm)",
-                border: "1px solid var(--border)",
-                background: "transparent",
-                color: "var(--muted)",
-                fontSize: "0.8125rem",
-                fontWeight: 500,
-                lineHeight: 1,
-                cursor: "default",
-                opacity: 0.72,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-              }
-        }
       >
-        {tr(lang, "Save", "Simpan", "保存")}
+        <svg
+          width="15"
+          height="15"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+          <polyline points="17 21 17 13 7 13 7 21" />
+          <polyline points="7 3 7 8 15 8" />
+        </svg>
       </button>
     </div>
   );
