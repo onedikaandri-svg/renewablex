@@ -53,6 +53,14 @@ export function translateAuthError(rawMessage: string, lang: LangCode): string {
       "パスワードは6文字以上にしてください。",
     );
   }
+  if (lower.includes("banned")) {
+    return tr(
+      lang,
+      "Your account has been suspended by a platform administrator. Contact support for assistance.",
+      "Akun Anda sedang ditangguhkan oleh administrator platform. Hubungi dukungan jika memerlukan bantuan.",
+      "このアカウントはプラットフォーム管理者によって停止されています。サポートまでお問い合わせください。",
+    );
+  }
   return rawMessage;
 }
 

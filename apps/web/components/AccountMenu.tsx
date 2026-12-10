@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import FeedbackModal from "@/components/FeedbackModal";
 import {
   IconChevronDown,
+  IconClipboard,
   IconLock,
   IconLogOut,
   IconRefreshCw,
@@ -42,6 +44,7 @@ export default function AccountMenu() {
   } = useAuth();
 
   const [open, setOpen] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const [notifications, setNotifications] = useState<UserNotificationRow[]>([]);
   const [adminRole, setAdminRole] = useState<PlatformRole | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -269,6 +272,26 @@ export default function AccountMenu() {
             type="button"
             className="account-dropdown-item"
             role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              setFeedbackOpen(true);
+            }}
+          >
+            <IconClipboard size={15} />
+            <span>
+              {tr(
+                lang,
+                "Send Feedback / Report Issue",
+                "Kirim Masukan / Laporkan Masalah",
+                "フィードバック・不具合報告",
+              )}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="account-dropdown-item"
+            role="menuitem"
             onClick={() => void handleSignOut()}
           >
             <IconLogOut size={15} />
@@ -313,6 +336,8 @@ export default function AccountMenu() {
           )}
         </div>
       )}
+
+      <FeedbackModal open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
     </div>
   );
 }
