@@ -41,4 +41,4 @@ jobs:
             exit 1
           fi
           supabase link --project-ref "$PROJECT_REF"
-          supabase db push --include-all -p "$SUPABASE_DB_PASSWORD"
+          supabase db push --linked --include-all -p "$SUPABASE_DB_PASSWORD"
