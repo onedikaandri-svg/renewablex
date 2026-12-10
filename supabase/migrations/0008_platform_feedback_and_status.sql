@@ -54,7 +54,7 @@ create trigger trg_user_feedback_updated_at
     execute function public.hybrid_set_updated_at();
 
 revoke all on public.user_feedback from public, anon, authenticated;
-grant select, insert on public.user_feedback to authenticated;
+grant select on public.user_feedback to authenticated;
 
 alter table public.user_feedback enable row level security;
 
@@ -66,11 +66,6 @@ create policy "user_feedback_select_own" on public.user_feedback
     );
 
 drop policy if exists "user_feedback_insert_own" on public.user_feedback;
-create policy "user_feedback_insert_own" on public.user_feedback
-    for insert to authenticated
-    with check (
-        user_id = (select auth.uid())
-    );
 
 -- 3. User account status table -----------------------------------------------
 

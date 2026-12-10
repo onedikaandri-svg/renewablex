@@ -188,6 +188,14 @@ export async function updateAdminFeedback(
     .maybeSingle();
 
   if (selectError) {
+    if (selectError.code === "22P02") {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_feedback_id",
+        message: "ID umpan balik tidak valid.",
+      };
+    }
     throw new Error(
       selectError.message || "Gagal memeriksa data umpan balik.",
     );

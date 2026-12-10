@@ -7,7 +7,7 @@ export type SuspendUserResult =
 
 export type UnsuspendUserResult =
   | { ok: true; userId: string; isSuspended: false }
-  | { ok: false; status: 404; code: string; message: string };
+  | { ok: false; status: 403 | 404; code: string; message: string };
 
 async function writeAccountAuditLog(
   adminClient: SupabaseClient,
@@ -104,6 +104,14 @@ export async function suspendUserAccount(
     };
   }
 
+  const { error: banError } = await adminClient.auth.admin.updateUserById(
+    normalizedTargetId,
+    { ban_duration: "876000h" },
+  );
+  if (banError) {
+    throw new Error(`Gagal memblokir akses auth pengguna: ${banError.message}`);
+  }
+
   const { error: upsertError } = await adminClient
     .from("user_account_status")
     .upsert(
@@ -119,22 +127,6 @@ export async function suspendUserAccount(
 
   if (upsertError) {
     throw new Error(`Gagal menyimpan status penangguhan akun: ${upsertError.message}`);
-  }
-
-  const { error: banError } = await adminClient.auth.admin.updateUserById(
-    normalizedTargetId,
-    { ban_duration: "876000h" },
-  );
-  if (banError) {
-    throw new Error(`Gagal memblokir akses auth pengguna: ${banError.message}`);
-  }
-
-  const { error: signOutError } = await adminClient.auth.admin.signOut(
-    normalizedTargetId,
-    "global",
-  );
-  if (signOutError) {
-    throw new Error(`Gagal mencabut sesi aktif pengguna: ${signOutError.message}`);
   }
 
   await writeAccountAuditLog(adminClient, {
@@ -176,6 +168,34 @@ export async function unsuspendUserAccount(
 
   const targetEmail = (userData.user.email ?? "").trim().toLowerCase();
 
+  const { data: targetRoleRow, error: roleError } = await adminClient
+    .from("platform_roles")
+    .select("role")
+    .eq("user_id", normalizedTargetId)
+    .maybeSingle();
+
+  if (roleError) {
+    throw new Error(`Gagal memeriksa peran pengguna target: ${roleError.message}`);
+  }
+
+  const targetRole = typeof targetRoleRow?.role === "string" ? targetRoleRow.role : null;
+  if (targetRole === "platform_owner" && actor.role !== "platform_owner") {
+    return {
+      ok: false,
+      status: 403,
+      code: "forbidden_suspend_owner",
+      message: "Hanya pemilik platform yang dapat memulihkan akun pemilik platform lain.",
+    };
+  }
+
+  const { error: unbanError } = await adminClient.auth.admin.updateUserById(
+    normalizedTargetId,
+    { ban_duration: "none" },
+  );
+  if (unbanError) {
+    throw new Error(`Gagal memulihkan akses auth pengguna: ${unbanError.message}`);
+  }
+
   const { error: upsertError } = await adminClient
     .from("user_account_status")
     .upsert(
@@ -191,14 +211,6 @@ export async function unsuspendUserAccount(
 
   if (upsertError) {
     throw new Error(`Gagal memulihkan status akun: ${upsertError.message}`);
-  }
-
-  const { error: unbanError } = await adminClient.auth.admin.updateUserById(
-    normalizedTargetId,
-    { ban_duration: "none" },
-  );
-  if (unbanError) {
-    throw new Error(`Gagal memulihkan akses auth pengguna: ${unbanError.message}`);
   }
 
   await writeAccountAuditLog(adminClient, {

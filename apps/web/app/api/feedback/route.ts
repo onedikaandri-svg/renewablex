@@ -71,6 +71,29 @@ async function authenticateFeedbackUser(request: Request): Promise<FeedbackAuthR
     };
   }
 
+  try {
+    const { data: statusRow, error: statusError } = await adminClient
+      .from("user_account_status")
+      .select("is_suspended")
+      .eq("user_id", data.user.id)
+      .maybeSingle();
+
+    if (!statusError && statusRow?.is_suspended === true) {
+      return {
+        ok: false,
+        response: Response.json(
+          {
+            code: "account_suspended",
+            message: "Akun Anda sedang ditangguhkan.",
+          },
+          { status: 403 },
+        ),
+      };
+    }
+  } catch {
+    // Ignore missing table or mock client without user_account_status stub.
+  }
+
   return {
     ok: true,
     adminClient,
@@ -91,12 +114,9 @@ export async function GET(request: Request): Promise<Response> {
     const items = await listOwnFeedback(auth.adminClient, auth.user.id);
     return Response.json({ items }, { status: 200 });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Gagal memuat riwayat umpan balik.";
+    console.error("[api/feedback] GET error:", error);
     return Response.json(
-      { code: "feedback_list_error", message },
+      { code: "feedback_list_error", message: "Gagal memuat riwayat umpan balik." },
       { status: 500 },
     );
   }
@@ -134,12 +154,9 @@ export async function POST(request: Request): Promise<Response> {
     );
     return Response.json({ item }, { status: 201 });
   } catch (error) {
-    const message =
-      error instanceof Error
-        ? error.message
-        : "Gagal mengirim umpan balik.";
+    console.error("[api/feedback] POST error:", error);
     return Response.json(
-      { code: "feedback_submit_error", message },
+      { code: "feedback_submit_error", message: "Gagal mengirim umpan balik." },
       { status: 500 },
     );
   }

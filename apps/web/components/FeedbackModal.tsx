@@ -37,6 +37,7 @@ export default function FeedbackModal({ open, onClose }: FeedbackModalProps) {
   const [errorText, setErrorText] = useState<string | null>(null);
 
   useEffect(() => {
+    setErrorText(null);
     if (!open) return;
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
@@ -321,8 +322,9 @@ export default function FeedbackModal({ open, onClose }: FeedbackModalProps) {
               style={{
                 padding: "0.6rem 0.75rem",
                 borderRadius: "4px",
-                border: "1px solid var(--danger, #b91c1c)",
-                color: "var(--danger, #b91c1c)",
+                background: "var(--errbg)",
+                border: "1px solid var(--errtext)",
+                color: "var(--errtext)",
                 fontSize: "0.875rem",
               }}
             >

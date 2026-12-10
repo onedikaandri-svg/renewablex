@@ -7,6 +7,7 @@ interface MockAccountClientOptions {
   targetUser?: { id: string; email?: string | null } | null;
   getUserError?: { message: string } | null;
   targetRole?: string | null;
+  updateUserError?: { message: string } | null;
 }
 
 function createMockAccountClient(options: MockAccountClientOptions = {}) {
@@ -16,10 +17,7 @@ function createMockAccountClient(options: MockAccountClientOptions = {}) {
   }));
   const updateUserByIdMock = vi.fn(async () => ({
     data: { user: options.targetUser ?? null },
-    error: null,
-  }));
-  const signOutMock = vi.fn(async () => ({
-    error: null,
+    error: options.updateUserError ?? null,
   }));
   const statusUpsertMock = vi.fn(async () => ({
     data: null,
@@ -62,7 +60,6 @@ function createMockAccountClient(options: MockAccountClientOptions = {}) {
       admin: {
         getUserById: getUserByIdMock,
         updateUserById: updateUserByIdMock,
-        signOut: signOutMock,
       },
     },
     from: fromMock,
@@ -72,7 +69,6 @@ function createMockAccountClient(options: MockAccountClientOptions = {}) {
     client,
     getUserByIdMock,
     updateUserByIdMock,
-    signOutMock,
     statusUpsertMock,
     auditInsertMock,
   };
@@ -185,6 +181,27 @@ describe("admin-account-service", () => {
     expect(statusUpsertMock).not.toHaveBeenCalled();
   });
 
+  it("rejects platform_admin unsuspending platform_owner with 403 forbidden_suspend_owner", async () => {
+    const { client, updateUserByIdMock, statusUpsertMock } = createMockAccountClient({
+      targetUser: { id: "user-owner-2", email: "co-owner@example.com" },
+      targetRole: "platform_owner",
+    });
+
+    const res = await unsuspendUserAccount(
+      client,
+      adminActor,
+      "user-owner-2",
+    );
+
+    expect(res).toMatchObject({
+      ok: false,
+      status: 403,
+      code: "forbidden_suspend_owner",
+    });
+    expect(updateUserByIdMock).not.toHaveBeenCalled();
+    expect(statusUpsertMock).not.toHaveBeenCalled();
+  });
+
   it("returns 404 when target user is not found on suspend or unsuspend", async () => {
     const { client } = createMockAccountClient({
       targetUser: null,
@@ -213,12 +230,11 @@ describe("admin-account-service", () => {
     });
   });
 
-  it("suspendUserAccount updates user_account_status, bans auth user, signs out globally, and writes user_suspended audit log", async () => {
+  it("suspendUserAccount bans auth user before updating user_account_status and writes user_suspended audit log", async () => {
     const {
       client,
       statusUpsertMock,
       updateUserByIdMock,
-      signOutMock,
       auditInsertMock,
     } = createMockAccountClient({
       targetUser: { id: "user-target-1", email: "Target@Example.com" },
@@ -240,6 +256,9 @@ describe("admin-account-service", () => {
       reason: "Pelanggaran berat ketentuan platform",
     });
 
+    expect(updateUserByIdMock).toHaveBeenCalledWith("user-target-1", {
+      ban_duration: "876000h",
+    });
     expect(statusUpsertMock).toHaveBeenCalledTimes(1);
     expect(statusUpsertMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -250,11 +269,9 @@ describe("admin-account-service", () => {
       }),
       { onConflict: "user_id" },
     );
-
-    expect(updateUserByIdMock).toHaveBeenCalledWith("user-target-1", {
-      ban_duration: "876000h",
-    });
-    expect(signOutMock).toHaveBeenCalledWith("user-target-1", "global");
+    expect(updateUserByIdMock.mock.invocationCallOrder[0]).toBeLessThan(
+      statusUpsertMock.mock.invocationCallOrder[0],
+    );
 
     expect(auditInsertMock).toHaveBeenCalledTimes(1);
     expect(auditInsertMock).toHaveBeenCalledWith(
@@ -269,7 +286,30 @@ describe("admin-account-service", () => {
     );
   });
 
-  it("unsuspendUserAccount sets is_suspended = false, clears ban_duration to none, and writes user_unsuspended audit log", async () => {
+  it("suspendUserAccount and unsuspendUserAccount do not upsert user_account_status when Auth updateUserById fails", async () => {
+    const { client, statusUpsertMock } = createMockAccountClient({
+      targetUser: { id: "user-target-1", email: "target@example.com" },
+      updateUserError: { message: "Auth service unavailable" },
+    });
+
+    await expect(
+      suspendUserAccount(
+        client,
+        ownerActor,
+        "user-target-1",
+        "Pelanggaran ketentuan platform",
+        ["owner@example.com"],
+      ),
+    ).rejects.toThrow("Gagal memblokir akses auth pengguna");
+
+    await expect(
+      unsuspendUserAccount(client, ownerActor, "user-target-1"),
+    ).rejects.toThrow("Gagal memulihkan akses auth pengguna");
+
+    expect(statusUpsertMock).not.toHaveBeenCalled();
+  });
+
+  it("unsuspendUserAccount clears ban_duration to none before setting is_suspended = false and writes user_unsuspended audit log", async () => {
     const {
       client,
       statusUpsertMock,
@@ -291,6 +331,9 @@ describe("admin-account-service", () => {
       isSuspended: false,
     });
 
+    expect(updateUserByIdMock).toHaveBeenCalledWith("user-target-1", {
+      ban_duration: "none",
+    });
     expect(statusUpsertMock).toHaveBeenCalledTimes(1);
     expect(statusUpsertMock).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -300,10 +343,9 @@ describe("admin-account-service", () => {
       }),
       { onConflict: "user_id" },
     );
-
-    expect(updateUserByIdMock).toHaveBeenCalledWith("user-target-1", {
-      ban_duration: "none",
-    });
+    expect(updateUserByIdMock.mock.invocationCallOrder[0]).toBeLessThan(
+      statusUpsertMock.mock.invocationCallOrder[0],
+    );
 
     expect(auditInsertMock).toHaveBeenCalledTimes(1);
     expect(auditInsertMock).toHaveBeenCalledWith(

@@ -49,6 +49,26 @@ export async function GET(request: Request): Promise<Response> {
     );
   }
 
+  try {
+    const { data: statusRow, error: statusError } = await adminClient
+      .from("user_account_status")
+      .select("is_suspended")
+      .eq("user_id", data.user.id)
+      .maybeSingle();
+
+    if (!statusError && statusRow?.is_suspended === true) {
+      return Response.json(
+        {
+          code: "account_suspended",
+          message: "Akun Anda sedang ditangguhkan.",
+        },
+        { status: 403 },
+      );
+    }
+  } catch {
+    // Ignore missing table or mock client without user_account_status stub.
+  }
+
   const actor = await resolvePlatformActor(adminClient, data.user, parseOwnerEmails());
 
   return Response.json(
