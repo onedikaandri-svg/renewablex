@@ -35,6 +35,10 @@ jobs:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
         run: |
-          PROJECT_REF=$(printf '%s' "$RAW_PROJECT_ID" | tr -d '[:space:]' | sed -E 's#^https?://##; s#\.supabase\.co.*$##; s#/.*$##')
+          PROJECT_REF=$(printf '%s' "$RAW_PROJECT_ID" | tr -d '[:space:]' | sed -E 's#^https?://supabase\.com/dashboard/project/##; s#^https?://##; s#\.supabase\.co.*$##; s#/.*$##')
+          if ! printf '%s' "$PROJECT_REF" | grep -Eq '^[a-z]{20}$'; then
+            echo "Invalid SUPABASE_PROJECT_ID format. Expected 20 lowercase letters (e.g. abcdefghijklmnopqrst) or full Supabase project URL."
+            exit 1
+          fi
           supabase link --project-ref "$PROJECT_REF"
           supabase db push --include-all -p "$SUPABASE_DB_PASSWORD"
