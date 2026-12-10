@@ -123,14 +123,14 @@ export default function AdminUsersTab({ accessToken }: AdminUsersTabProps) {
       )}
 
       <div style={{ overflowX: "auto", width: "100%" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
+        <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
           <thead>
             <tr style={{ borderBottom: "1px solid var(--border)", textAlign: "left" }}>
               <th style={{ padding: "0.6rem 0.75rem" }}>Email</th>
               <th style={{ padding: "0.6rem 0.75rem" }}>Peran Platform</th>
               <th style={{ padding: "0.6rem 0.75rem" }}>Organisasi</th>
-              <th style={{ padding: "0.6rem 0.75rem", textAlign: "right" }}>Proyek</th>
-              <th style={{ padding: "0.6rem 0.75rem", textAlign: "right" }}>Simulasi</th>
+              <th className="admin-num" style={{ padding: "0.6rem 0.75rem", textAlign: "right" }}>Proyek</th>
+              <th className="admin-num" style={{ padding: "0.6rem 0.75rem", textAlign: "right" }}>Simulasi</th>
               <th style={{ padding: "0.6rem 0.75rem" }}>Login Terakhir</th>
               <th style={{ padding: "0.6rem 0.75rem" }}>Terdaftar</th>
             </tr>
@@ -179,10 +179,10 @@ export default function AdminUsersTab({ accessToken }: AdminUsersTabProps) {
                       </div>
                     )}
                   </td>
-                  <td className="tabular-nums" style={{ padding: "0.65rem 0.75rem", textAlign: "right" }}>
+                  <td className="admin-num tabular-nums" style={{ padding: "0.65rem 0.75rem", textAlign: "right" }}>
                     {numberFormatter.format(row.projectCount)}
                   </td>
-                  <td className="tabular-nums" style={{ padding: "0.65rem 0.75rem", textAlign: "right" }}>
+                  <td className="admin-num tabular-nums" style={{ padding: "0.65rem 0.75rem", textAlign: "right" }}>
                     {numberFormatter.format(row.simulationCount)}
                   </td>
                   <td style={{ padding: "0.65rem 0.75rem", whiteSpace: "nowrap" }}>

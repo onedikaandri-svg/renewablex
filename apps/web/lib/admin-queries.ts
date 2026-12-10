@@ -115,7 +115,7 @@ export function computeOverviewMetrics(params: {
 export function buildAdminUserRows(params: {
   authUsers: AuthUserSummary[];
   organizations: { id: string; name: string }[];
-  organizationMembers: { organization_id: string; user_id: string; role: string }[];
+  organizationMembers: { organization_id: string; user_id: string | null; role: string }[];
   projects: { id: string; owner_id: string }[];
   simulations: { id: string; owner_id: string }[];
   platformRoles: { user_id: string; role: string }[];
@@ -134,6 +134,7 @@ export function buildAdminUserRows(params: {
 
   const orgsByUserId = new Map<string, { id: string; name: string; role: string }[]>();
   for (const member of params.organizationMembers) {
+    if (!member.user_id) continue;
     const orgName = orgNameById.get(member.organization_id);
     if (!orgName) continue;
     const list = orgsByUserId.get(member.user_id) ?? [];
@@ -168,17 +169,7 @@ export function buildAdminUserRows(params: {
     }
   }
 
-  const filtered = normalizedQuery
-    ? params.authUsers.filter((user) =>
-        (user.email ?? "").toLowerCase().includes(normalizedQuery),
-      )
-    : params.authUsers;
-
-  const total = filtered.length;
-  const start = (page - 1) * pageSize;
-  const paged = filtered.slice(start, start + pageSize);
-
-  const items: AdminUserRow[] = paged.map((user) => ({
+  const allRows: AdminUserRow[] = params.authUsers.map((user) => ({
     id: user.id,
     email: user.email ?? "",
     createdAt: user.created_at,
@@ -189,6 +180,18 @@ export function buildAdminUserRows(params: {
     projectCount: projectCountByUserId.get(user.id) ?? 0,
     simulationCount: simulationCountByUserId.get(user.id) ?? 0,
   }));
+
+  const filtered = normalizedQuery
+    ? allRows.filter(
+        (row) =>
+          row.email.toLowerCase().includes(normalizedQuery) ||
+          row.organizations.some((org) => org.name.toLowerCase().includes(normalizedQuery)),
+      )
+    : allRows;
+
+  const total = filtered.length;
+  const start = (page - 1) * pageSize;
+  const items = filtered.slice(start, start + pageSize);
 
   return {
     items,
@@ -206,7 +209,7 @@ export function buildAdminOrganizationRows(params: {
     created_by: string | null;
     created_at: string;
   }[];
-  organizationMembers: { organization_id: string; user_id: string }[];
+  organizationMembers: { organization_id: string; user_id: string | null }[];
   projects: { id: string; organization_id: string | null }[];
   authUsers: { id: string; email?: string | null }[];
   query?: string;
@@ -219,6 +222,7 @@ export function buildAdminOrganizationRows(params: {
 
   const memberCountByOrgId = new Map<string, number>();
   for (const member of params.organizationMembers) {
+    if (!member.user_id) continue;
     memberCountByOrgId.set(
       member.organization_id,
       (memberCountByOrgId.get(member.organization_id) ?? 0) + 1,
@@ -241,19 +245,7 @@ export function buildAdminOrganizationRows(params: {
     }
   }
 
-  const filtered = normalizedQuery
-    ? params.organizations.filter(
-        (org) =>
-          org.name.toLowerCase().includes(normalizedQuery) ||
-          org.slug.toLowerCase().includes(normalizedQuery),
-      )
-    : params.organizations;
-
-  const total = filtered.length;
-  const start = (page - 1) * pageSize;
-  const paged = filtered.slice(start, start + pageSize);
-
-  const items: AdminOrganizationRow[] = paged.map((org) => ({
+  const allRows: AdminOrganizationRow[] = params.organizations.map((org) => ({
     id: org.id,
     name: org.name,
     slug: org.slug,
@@ -262,6 +254,19 @@ export function buildAdminOrganizationRows(params: {
     projectCount: projectCountByOrgId.get(org.id) ?? 0,
     createdAt: org.created_at,
   }));
+
+  const filtered = normalizedQuery
+    ? allRows.filter(
+        (row) =>
+          row.name.toLowerCase().includes(normalizedQuery) ||
+          row.slug.toLowerCase().includes(normalizedQuery) ||
+          (row.creatorEmail ?? "").toLowerCase().includes(normalizedQuery),
+      )
+    : allRows;
+
+  const total = filtered.length;
+  const start = (page - 1) * pageSize;
+  const items = filtered.slice(start, start + pageSize);
 
   return {
     items,

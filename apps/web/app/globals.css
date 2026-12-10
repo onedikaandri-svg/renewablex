@@ -1094,6 +1094,16 @@ td {
   border-bottom: 1px solid var(--border);
 }
 
+table.admin-table th,
+table.admin-table td {
+  text-align: left;
+}
+
+table.admin-table th.admin-num,
+table.admin-table td.admin-num {
+  text-align: right;
+}
+
 tfoot td, tfoot th {
   background: var(--surface-subtle);
   font-weight: 600;
@@ -2765,6 +2775,7 @@ table.sens-main {
   font-size: 0.8125rem;
   font-weight: 500;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
 }
 
@@ -3863,6 +3874,7 @@ svg.sld-canvas-svg:not(.ui-icon) {
   font-size: 0.875rem;
   font-weight: 500;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   min-height: 2.5rem;
 }

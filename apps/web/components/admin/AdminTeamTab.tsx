@@ -194,14 +194,14 @@ export default function AdminTeamTab({
       )}
 
       <div style={{ overflowX: "auto", width: "100%" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
+        <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
           <thead>
             <tr style={{ borderBottom: "1px solid var(--border)", textAlign: "left" }}>
               <th style={{ padding: "0.6rem 0.75rem" }}>Email</th>
               <th style={{ padding: "0.6rem 0.75rem" }}>Peran</th>
               <th style={{ padding: "0.6rem 0.75rem" }}>Diberikan Oleh</th>
               <th style={{ padding: "0.6rem 0.75rem" }}>Diperbarui</th>
-              <th style={{ padding: "0.6rem 0.75rem", textAlign: "right" }}>Aksi</th>
+              <th className="admin-num" style={{ padding: "0.6rem 0.75rem", textAlign: "right" }}>Aksi</th>
             </tr>
           </thead>
           <tbody>
@@ -240,7 +240,7 @@ export default function AdminTeamTab({
                     <td style={{ padding: "0.65rem 0.75rem", whiteSpace: "nowrap" }}>
                       {formatAdminDateTime(item.updatedAt)}
                     </td>
-                    <td style={{ padding: "0.65rem 0.75rem", textAlign: "right", whiteSpace: "nowrap" }}>
+                    <td className="admin-num" style={{ padding: "0.65rem 0.75rem", textAlign: "right", whiteSpace: "nowrap" }}>
                       {item.isRootOwner ? (
                         <span className="note" style={{ fontSize: "0.75rem" }}>
                           Dilindungi konfigurasi

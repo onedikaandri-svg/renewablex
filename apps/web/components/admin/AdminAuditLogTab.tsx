@@ -95,7 +95,7 @@ export default function AdminAuditLogTab({ accessToken }: AdminAuditLogTabProps)
       )}
 
       <div style={{ overflowX: "auto", width: "100%" }}>
-        <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
+        <table className="admin-table" style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}>
           <thead>
             <tr style={{ borderBottom: "1px solid var(--border)", textAlign: "left" }}>
               <th style={{ padding: "0.6rem 0.75rem" }}>Waktu</th>

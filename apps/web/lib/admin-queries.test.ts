@@ -158,6 +158,35 @@ describe("buildAdminUserRows", () => {
     expect(result.items.map((row) => row.id).sort()).toEqual(["u1", "u3"]);
   });
 
+  it("filters by joined organization name case-insensitively", () => {
+    const byGrid = buildAdminUserRows({
+      ...sampleInput,
+      query: "  grid timur ",
+    });
+    expect(byGrid.total).toBe(1);
+    expect(byGrid.items.map((row) => row.id)).toEqual(["u1"]);
+
+    const bySolar = buildAdminUserRows({
+      ...sampleInput,
+      query: "SOLAR",
+    });
+    expect(bySolar.total).toBe(2);
+    expect(bySolar.items.map((row) => row.id).sort()).toEqual(["u1", "u2"]);
+  });
+
+  it("ignores organization_members rows with null user_id (pending invites)", () => {
+    const result = buildAdminUserRows({
+      ...sampleInput,
+      organizationMembers: [
+        ...sampleInput.organizationMembers,
+        { organization_id: "org2", user_id: null, role: "member" },
+      ],
+    });
+    expect(result.total).toBe(3);
+    const charlie = result.items.find((row) => row.id === "u3");
+    expect(charlie?.organizations).toEqual([]);
+  });
+
   it("returns empty items and accurate total when page is out of range", () => {
     const result = buildAdminUserRows({
       ...sampleInput,
@@ -233,7 +262,7 @@ describe("buildAdminOrganizationRows", () => {
     });
   });
 
-  it("filters organizations by name or slug case-insensitively", () => {
+  it("filters organizations by name, slug, or creatorEmail case-insensitively", () => {
     const byName = buildAdminOrganizationRows({
       ...sampleOrgs,
       query: "  nusantara ",
@@ -247,6 +276,28 @@ describe("buildAdminOrganizationRows", () => {
     });
     expect(bySlug.total).toBe(1);
     expect(bySlug.items[0]?.id).toBe("org2");
+
+    const byCreator = buildAdminOrganizationRows({
+      ...sampleOrgs,
+      query: "  FOUNDER@SOLAR.ID ",
+    });
+    expect(byCreator.total).toBe(1);
+    expect(byCreator.items[0]?.id).toBe("org1");
+  });
+
+  it("ignores organization_members rows with null user_id when computing memberCount", () => {
+    const result = buildAdminOrganizationRows({
+      ...sampleOrgs,
+      organizationMembers: [
+        ...sampleOrgs.organizationMembers,
+        { organization_id: "org1", user_id: null },
+        { organization_id: "org2", user_id: null },
+      ],
+    });
+    const org1 = result.items.find((o) => o.id === "org1");
+    const org2 = result.items.find((o) => o.id === "org2");
+    expect(org1?.memberCount).toBe(2);
+    expect(org2?.memberCount).toBe(1);
   });
 });
 
