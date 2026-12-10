@@ -71,6 +71,24 @@ export async function GET(request: Request): Promise<Response> {
 
   const actor = await resolvePlatformActor(adminClient, data.user, parseOwnerEmails());
 
+  if (!actor) {
+    const { error: probeError } = await adminClient
+      .from("platform_roles")
+      .select("role")
+      .eq("user_id", data.user.id)
+      .maybeSingle();
+
+    if (probeError) {
+      return Response.json(
+        {
+          code: "admin_role_lookup_failed",
+          message: `Gagal memeriksa peran platform (${probeError.code ?? "DB_ERROR"}: ${probeError.message}). Periksa konfigurasi kunci server Supabase.`,
+        },
+        { status: 500 },
+      );
+    }
+  }
+
   return Response.json(
     {
       role: actor?.role ?? null,
