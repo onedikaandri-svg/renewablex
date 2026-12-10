@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { IconLock, IconRefreshCw } from "@/components/Icons";
 import AdminAuditLogTab from "@/components/admin/AdminAuditLogTab";
+import AdminFeedbackTab from "@/components/admin/AdminFeedbackTab";
 import AdminOrganizationsTab from "@/components/admin/AdminOrganizationsTab";
 import AdminOverviewTab from "@/components/admin/AdminOverviewTab";
 import AdminTeamTab from "@/components/admin/AdminTeamTab";
@@ -217,8 +218,15 @@ export default function AdminDashboardClient() {
 
       <div role="tabpanel">
         {activeTab === "overview" && <AdminOverviewTab accessToken={accessToken} />}
-        {activeTab === "users" && <AdminUsersTab accessToken={accessToken} />}
+        {activeTab === "users" && (
+          <AdminUsersTab
+            accessToken={accessToken}
+            currentUserId={user.id}
+            currentUserRole={me.role}
+          />
+        )}
         {activeTab === "organizations" && <AdminOrganizationsTab accessToken={accessToken} />}
+        {activeTab === "feedback" && <AdminFeedbackTab accessToken={accessToken} />}
         {activeTab === "team" && me.role === "platform_owner" && (
           <AdminTeamTab accessToken={accessToken} currentUserEmail={me.email || user.email || ""} />
         )}

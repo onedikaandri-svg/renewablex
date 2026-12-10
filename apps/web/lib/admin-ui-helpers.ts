@@ -1,11 +1,13 @@
 import type { PlatformRole } from "@/lib/admin-client";
+import type { FeedbackCategory, FeedbackStatus } from "@/lib/feedback-service";
 
-export type AdminTabKey = "overview" | "users" | "organizations" | "team" | "audit";
+export type AdminTabKey = "overview" | "users" | "organizations" | "feedback" | "team" | "audit";
 
 export const ADMIN_TAB_LABELS: Record<AdminTabKey, string> = {
   overview: "Ringkasan",
   users: "Pengguna",
   organizations: "Organisasi",
+  feedback: "Feedback",
   team: "Tim Admin",
   audit: "Audit Log",
 };
@@ -24,12 +26,40 @@ export function getPlatformRoleLabel(role: PlatformRole | null | undefined): str
 export function getVisibleAdminTabs(role: PlatformRole | null | undefined): AdminTabKey[] {
   if (!role) return [];
   if (role === "platform_support") {
-    return ["overview", "users", "organizations"];
+    return ["overview", "users", "organizations", "feedback"];
   }
   if (role === "platform_admin") {
-    return ["overview", "users", "organizations", "audit"];
+    return ["overview", "users", "organizations", "feedback", "audit"];
   }
-  return ["overview", "users", "organizations", "team", "audit"];
+  return ["overview", "users", "organizations", "feedback", "team", "audit"];
+}
+
+const FEEDBACK_CATEGORY_LABELS: Record<FeedbackCategory, string> = {
+  bug: "Laporan Bug",
+  feature: "Usulan Fitur",
+  question: "Pertanyaan",
+  other: "Lainnya",
+};
+
+const FEEDBACK_STATUS_LABELS: Record<FeedbackStatus, string> = {
+  new: "Baru",
+  in_review: "Ditinjau",
+  resolved: "Selesai",
+  dismissed: "Ditutup",
+};
+
+export function getFeedbackCategoryLabel(
+  category: FeedbackCategory | string | null | undefined,
+): string {
+  if (!category) return "Lainnya";
+  return FEEDBACK_CATEGORY_LABELS[category as FeedbackCategory] ?? "Lainnya";
+}
+
+export function getFeedbackStatusLabel(
+  status: FeedbackStatus | string | null | undefined,
+): string {
+  if (!status) return "Baru";
+  return FEEDBACK_STATUS_LABELS[status as FeedbackStatus] ?? "Baru";
 }
 
 export function formatAdminDateTime(iso: string | null | undefined): string {
