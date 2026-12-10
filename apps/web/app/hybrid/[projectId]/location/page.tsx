@@ -1,17 +1,22 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { use, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { use, useEffect, useMemo, useRef, useState } from "react";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
-import HybridShell from "@/components/hybrid/HybridShell";
-import MinimalSaveControl from "@/components/hybrid/MinimalSaveControl";
-import { IconClipboard, IconClose, IconCopy, IconMapPin, IconSearch } from "@/components/Icons";
+import ParameterProvenanceIcon from "@/components/hybrid/ParameterProvenanceIcon";
+import ProjectReviewBar from "@/components/hybrid/ProjectReviewBar";
+import UnsavedChangesDialog from "@/components/hybrid/UnsavedChangesDialog";
+import WarmParameterDrawer from "@/components/hybrid/WarmParameterDrawer";
+import WarmStatusIcon from "@/components/hybrid/WarmStatusIcon";
+import { IconChevronDown, IconClose, IconCopy, IconMapPin, IconSearch, IconSliders } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { getActiveComponents } from "@/lib/active-components";
 import { ApiError } from "@/lib/api";
-import { slowEngineNoteFor, formatNumber } from "@/lib/format";
+import { formatNumber, slowEngineNoteFor } from "@/lib/format";
 import { fetchHybridPresets, previewHybridWeather } from "@/lib/hybrid-api";
-import type { HybridPresetsResponse } from "@/lib/hybrid-types";
+import { registerHybridNavGuard } from "@/lib/hybrid-steps";
+import type { HybridPresetsResponse, HybridProjectConfig } from "@/lib/hybrid-types";
 import {
   formatCoordinatePair,
   parseCoordinateInput,
@@ -19,9 +24,12 @@ import {
   suggestIndonesiaTimezone,
   type GeocodeSuggestion,
 } from "@/lib/location-utils";
-import { parseWeatherFileContent } from "@/lib/weather-file-utils";
 import { tr, usePreferences } from "@/lib/preferences";
+import { getProjectCollabMeta, isProjectLockedStatus } from "@/lib/supabase-collaboration";
+import { getProjectRole } from "@/lib/supabase-hybrid-sync";
+import { stripRealDataTag } from "@/lib/system-design-helpers";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
+import { parseWeatherFileContent } from "@/lib/weather-file-utils";
 
 const LocationMapPicker = dynamic(() => import("@/components/hybrid/LocationMapPicker"), {
   ssr: false,
@@ -33,22 +41,21 @@ const LocationMapPicker = dynamic(() => import("@/components/hybrid/LocationMapP
 });
 
 const FALLBACK_LOCATIONS = [
-  { id: "jakarta", name: "Jakarta (Jawa Barat) [REAL DATA]", latitude: -6.20, longitude: 106.80, elevation_m: 12, timezone: "Asia/Jakarta" },
-  { id: "cikarang", name: "Cikarang Kawasan Industri [REAL DATA]", latitude: -6.28, longitude: 107.15, elevation_m: 25, timezone: "Asia/Jakarta" },
-  { id: "surabaya", name: "Surabaya (Jawa Timur) [REAL DATA]", latitude: -7.25, longitude: 112.75, elevation_m: 5, timezone: "Asia/Jakarta" },
-  { id: "medan", name: "Medan (Sumatera Utara) [REAL DATA]", latitude: 3.59, longitude: 98.67, elevation_m: 25, timezone: "Asia/Jakarta" },
-  { id: "makassar", name: "Makassar (Sulawesi Selatan) [REAL DATA]", latitude: -5.14, longitude: 119.43, elevation_m: 8, timezone: "Asia/Makassar" },
-  { id: "kupang", name: "Kupang (NTT) [REAL DATA]", latitude: -10.17, longitude: 123.61, elevation_m: 45, timezone: "Asia/Makassar" },
+  { id: "jakarta", name: "Jakarta (Jawa Barat)", latitude: -6.20, longitude: 106.80, elevation_m: 12, timezone: "Asia/Jakarta" },
+  { id: "cikarang", name: "Cikarang Kawasan Industri", latitude: -6.28, longitude: 107.15, elevation_m: 25, timezone: "Asia/Jakarta" },
+  { id: "surabaya", name: "Surabaya (Jawa Timur)", latitude: -7.25, longitude: 112.75, elevation_m: 5, timezone: "Asia/Jakarta" },
+  { id: "medan", name: "Medan (Sumatera Utara)", latitude: 3.59, longitude: 98.67, elevation_m: 25, timezone: "Asia/Jakarta" },
+  { id: "makassar", name: "Makassar (Sulawesi Selatan)", latitude: -5.14, longitude: 119.43, elevation_m: 8, timezone: "Asia/Makassar" },
+  { id: "kupang", name: "Kupang (NTT)", latitude: -10.17, longitude: 123.61, elevation_m: 45, timezone: "Asia/Makassar" },
 ];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
 
 export default function HybridLocationPage({ params }: { params: Promise<{ projectId: string }> }) {
   const { projectId } = use(params);
+  const router = useRouter();
   const {
     project,
-    savedProject,
-    result,
     ready,
     lastSavedAt,
     isTabDirty,
@@ -65,29 +72,103 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
   const [slow, setSlow] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
 
-  // State pencarian kota/kabupaten Nominatim
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [infoOpen, setInfoOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const [visualMode, setVisualMode] = useState<"split" | "map" | "chart">("split");
+  const [pendingHref, setPendingHref] = useState<string | null>(null);
+
+  const [accLocOpen, setAccLocOpen] = useState(true);
+  const [accPresetOpen, setAccPresetOpen] = useState(false);
+  const [accManualOpen, setAccManualOpen] = useState(false);
+
   const [searchQuery, setSearchQuery] = useState("");
   const [searchResults, setSearchResults] = useState<GeocodeSuggestion[]>([]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
 
-  // State tempel koordinat 1-baris
   const [pasteInput, setPasteInput] = useState("");
   const [pasteError, setPasteError] = useState("");
   const [uploadError, setUploadError] = useState("");
+
+  const [draftMeta, setDraftMeta] = useState<{
+    project_name: string;
+    latitude: number;
+    longitude: number;
+    elevation_m: number | null;
+    timezone: string;
+    weather_source: HybridProjectConfig["simulation"]["weather_source"];
+    weather_data: HybridProjectConfig["simulation"]["weather_data"];
+    weather_filename: HybridProjectConfig["simulation"]["weather_filename"];
+  } | null>(null);
+
+  const paramTriggerRef = useRef<HTMLButtonElement>(null);
+  const infoWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     fetchHybridPresets().then(setPresets).catch(() => {});
   }, []);
 
   useEffect(() => {
-    if (!loading) { setSlow(false); return; }
+    if (!loading) {
+      setSlow(false);
+      return;
+    }
     const t = setTimeout(() => setSlow(true), 3000);
     return () => clearTimeout(t);
   }, [loading]);
 
-  // Debounce >= 550 ms untuk pencarian lokasi Nominatim
+  const locationDirty = isTabDirty("location");
+  const isViewer = project ? getProjectRole(project.id) === "viewer" : false;
+  const collabMeta = project ? getProjectCollabMeta(project.id) : null;
+  const isLocked = collabMeta ? isProjectLockedStatus(collabMeta.status) : false;
+  const isReadOnly = isViewer || isLocked;
+
+  useEffect(() => {
+    return registerHybridNavGuard((href: string) => {
+      if (!locationDirty || isReadOnly) return false;
+      setPendingHref(href);
+      return true;
+    });
+  }, [locationDirty, isReadOnly]);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (locationDirty && !isReadOnly) saveDraft();
+      }
+      if (e.key === "Escape" && infoOpen) setInfoOpen(false);
+    }
+    function onMouseDown(e: MouseEvent) {
+      if (infoOpen && infoWrapRef.current && !infoWrapRef.current.contains(e.target as Node)) {
+        setInfoOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("mousedown", onMouseDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("mousedown", onMouseDown);
+    };
+  }, [locationDirty, isReadOnly, saveDraft, infoOpen]);
+
+  useEffect(() => {
+    if (project && drawerOpen) {
+      setDraftMeta({
+        project_name: project.project.project_name,
+        latitude: project.project.latitude,
+        longitude: project.project.longitude,
+        elevation_m: project.project.elevation_m,
+        timezone: project.project.timezone,
+        weather_source: project.simulation.weather_source,
+        weather_data: project.simulation.weather_data,
+        weather_filename: project.simulation.weather_filename,
+      });
+    }
+  }, [drawerOpen, project]);
+
   useEffect(() => {
     const trimmed = searchQuery.trim();
     if (trimmed.length < 2) {
@@ -118,7 +199,7 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
         setSearchError(
           err instanceof Error
             ? err.message
-            : "Tidak dapat menghubungi layanan geocoding OpenStreetMap Nominatim. Gunakan preset kota atau ketik koordinat manual."
+            : "Tidak dapat menghubungi layanan geocoding OpenStreetMap Nominatim. Gunakan preset kota atau koordinat manual.",
         );
       }
     }, 550);
@@ -135,12 +216,12 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
     if (!weatherPreview) return {};
     return {
       tooltip: { trigger: "axis" },
-      legend: { top: 0, textStyle: { color: colors.text } },
-      grid: { left: 48, right: 48, top: 40, bottom: 28 },
-      xAxis: { type: "category", data: MONTHS, axisLabel: { color: colors.muted } },
+      legend: { top: 0, textStyle: { color: colors.text, fontSize: 12 } },
+      grid: { left: 48, right: 48, top: 44, bottom: 28 },
+      xAxis: { type: "category", data: MONTHS, axisLabel: { color: colors.muted, fontSize: 12 } },
       yAxis: [
-        { type: "value", name: "kWh/m2", nameTextStyle: { color: colors.muted }, axisLabel: { color: colors.muted }, splitLine: { lineStyle: { color: colors.border } } },
-        { type: "value", name: "C", nameTextStyle: { color: colors.muted }, axisLabel: { color: colors.muted }, splitLine: { show: false } },
+        { type: "value", name: "kWh/m2", nameTextStyle: { color: colors.muted }, axisLabel: { color: colors.muted, fontSize: 12 }, splitLine: { lineStyle: { color: colors.border } } },
+        { type: "value", name: "C", nameTextStyle: { color: colors.muted }, axisLabel: { color: colors.muted, fontSize: 12 }, splitLine: { show: false } },
       ],
       series: [
         { name: "GHI (kWh/m2)", type: "bar", color: colors.pv, data: weatherPreview.monthly.map((m) => m.ghi_kwh_m2) },
@@ -157,12 +238,23 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
     return <MissingProjectState />;
   }
 
+  const currentProject = project;
   const locations = presets?.location_presets ?? FALLBACK_LOCATIONS;
-  const formattedActiveCoords = formatCoordinatePair(project.project.latitude, project.project.longitude, 4);
-  const active = getActiveComponents(project);
-  const locationDirty = isTabDirty("location");
+  const active = getActiveComponents(currentProject);
+  const formattedActiveCoords = formatCoordinatePair(currentProject.project.latitude, currentProject.project.longitude, 4);
 
-  function applyCoordinates(nextLat: number, nextLon: number, sourceLabel?: string) {
+  const dm = draftMeta ?? {
+    project_name: currentProject.project.project_name,
+    latitude: currentProject.project.latitude,
+    longitude: currentProject.project.longitude,
+    elevation_m: currentProject.project.elevation_m,
+    timezone: currentProject.project.timezone,
+    weather_source: currentProject.simulation.weather_source,
+    weather_data: currentProject.simulation.weather_data,
+    weather_filename: currentProject.simulation.weather_filename,
+  };
+
+  function applyCoordinatesToProject(nextLat: number, nextLon: number, sourceLabel?: string) {
     const suggestedTz = suggestIndonesiaTimezone(nextLat, nextLon);
     updateProject((p) => ({
       ...p,
@@ -180,14 +272,25 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
     }
   }
 
+  function applyCoordinatesToDraft(nextLat: number, nextLon: number, sourceLabel?: string) {
+    const suggestedTz = suggestIndonesiaTimezone(nextLat, nextLon);
+    setDraftMeta({
+      ...dm,
+      latitude: nextLat,
+      longitude: nextLon,
+      timezone: suggestedTz ?? dm.timezone,
+    });
+    if (sourceLabel) {
+      pushToast(`Koordinat disiapkan dari ${sourceLabel}: ${formatCoordinatePair(nextLat, nextLon, 4)}.`, "info");
+    }
+  }
+
   async function handleCopyCoordinates() {
-    if (!project) return;
-    const text = formatCoordinatePair(project.project.latitude, project.project.longitude, 4);
     try {
-      await navigator.clipboard.writeText(text);
-      pushToast(`Koordinat ${text} disalin ke papan klip.`, "success");
+      await navigator.clipboard.writeText(formattedActiveCoords);
+      pushToast(`Koordinat ${formattedActiveCoords} disalin ke papan klip.`, "success");
     } catch {
-      pushToast(`Salin manual koordinat: ${text}`, "info");
+      pushToast(`Salin manual koordinat: ${formattedActiveCoords}`, "info");
     }
   }
 
@@ -199,43 +302,32 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
     }
     setPasteError("");
     setPasteInput(`${parsed.data.latitude}, ${parsed.data.longitude}`);
-    applyCoordinates(parsed.data.latitude, parsed.data.longitude, "koordinat tempel");
+    applyCoordinatesToDraft(parsed.data.latitude, parsed.data.longitude, "koordinat tempel");
   }
 
   async function handleWeatherFileUpload(file: File | undefined) {
-    if (!file || !project) return;
+    if (!file) return;
     setUploadError("");
     setErrorMsg("");
     try {
       const text = await file.text();
       const parsed = parseWeatherFileContent(text, file.name);
-      const nextLat = parsed.locationMeta?.latitude ?? project.project.latitude;
-      const nextLon = parsed.locationMeta?.longitude ?? project.project.longitude;
-      const nextElev = parsed.locationMeta?.elevation_m ?? project.project.elevation_m;
+      const nextLat = parsed.locationMeta?.latitude ?? dm.latitude;
+      const nextLon = parsed.locationMeta?.longitude ?? dm.longitude;
+      const nextElev = parsed.locationMeta?.elevation_m ?? dm.elevation_m;
       const suggestedTz = suggestIndonesiaTimezone(nextLat, nextLon);
 
-      updateProject((p) => ({
-        ...p,
-        project: {
-          ...p.project,
-          latitude: nextLat,
-          longitude: nextLon,
-          elevation_m: nextElev,
-          timezone: suggestedTz ?? p.project.timezone,
-        },
-        simulation: {
-          ...p.simulation,
-          weather_source: "custom_json",
-          weather_data: parsed.weatherData,
-          weather_filename: file.name,
-        },
-        weatherPreview: null,
-      }));
-      const metaInfo =
-        parsed.locationMeta?.latitude !== undefined && parsed.locationMeta?.longitude !== undefined
-          ? ` (koordinat ${formatCoordinatePair(nextLat, nextLon, 4)})`
-          : "";
-      pushToast(`Berkas cuaca "${file.name}" (8.760 jam)${metaInfo} berhasil dimuat.`, "success");
+      setDraftMeta({
+        ...dm,
+        latitude: nextLat,
+        longitude: nextLon,
+        elevation_m: nextElev,
+        timezone: suggestedTz ?? dm.timezone,
+        weather_source: "custom_json",
+        weather_data: parsed.weatherData,
+        weather_filename: file.name,
+      });
+      pushToast(`Berkas cuaca "${file.name}" (8.760 jam) siap. Klik Terapkan Perubahan untuk validasi.`, "info");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Gagal membaca berkas cuaca kustom.";
       setUploadError(msg);
@@ -243,10 +335,9 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
     }
   }
 
-  async function handleFetchWeather() {
-    if (!project) return;
-    const isCustom = project.simulation.weather_source === "custom_json";
-    if (isCustom && !project.simulation.weather_data) {
+  async function fetchWeatherFor(targetCfg: HybridProjectConfig) {
+    const isCustom = targetCfg.simulation.weather_source === "custom_json";
+    if (isCustom && !targetCfg.simulation.weather_data) {
       const msg = "Silakan unggah berkas cuaca kustom (CSV, JSON, atau EPW 8.760 jam) terlebih dahulu.";
       setErrorMsg(msg);
       pushToast(msg, "error");
@@ -255,7 +346,7 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
     setLoading(true);
     setErrorMsg("");
     try {
-      const preview = await previewHybridWeather(project);
+      const preview = await previewHybridWeather(targetCfg);
       updateProject((p) => ({
         ...p,
         project: {
@@ -266,18 +357,8 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
       }));
       pushToast(
         isCustom
-          ? tr(
-              lang,
-              "8,760-hour custom weather data validated by the engine.",
-              "Mantap! Data cuaca kustom 8.760 jam sudah lolos validasi mesin.",
-              "8,760時間のカスタム気象データがエンジンで検証されました。",
-            )
-          : tr(
-              lang,
-              "PVGIS v5.3 TMY weather data fetched.",
-              "Mantap! Data cuaca PVGIS v5.3 TMY berhasil ditarik.",
-              "PVGIS v5.3 TMY 気象データを取得しました。",
-            ),
+          ? tr(lang, "8,760-hour custom weather data validated by the engine.", "Data cuaca kustom 8.760 jam lolos validasi mesin.", "8,760時間のカスタム気象データがエンジンで検証されました。")
+          : tr(lang, "PVGIS v5.3 TMY weather data fetched.", "Data cuaca PVGIS v5.3 TMY berhasil ditarik.", "PVGIS v5.3 TMY 気象データを取得しました。"),
         "success",
       );
     } catch (err) {
@@ -295,96 +376,85 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
     }
   }
 
+  async function handleApplyDrawer() {
+    if (isReadOnly) return;
+    const nextProject: HybridProjectConfig = {
+      ...currentProject,
+      project: {
+        ...currentProject.project,
+        project_name: dm.project_name,
+        latitude: dm.latitude,
+        longitude: dm.longitude,
+        elevation_m: dm.elevation_m,
+        timezone: dm.timezone,
+      },
+      simulation: {
+        ...currentProject.simulation,
+        weather_source: dm.weather_source,
+        weather_data: dm.weather_data,
+        weather_filename: dm.weather_filename,
+      },
+      weatherPreview: null,
+    };
+    updateProject(() => nextProject);
+    await fetchWeatherFor(nextProject);
+  }
+
+  const validLabel = weatherPreview
+    ? tr(lang, "Weather data ready", "Data cuaca tersedia", "気象データ準備完了")
+    : tr(lang, "Weather not fetched yet", "Data cuaca belum ditarik", "気象データ未取得");
+  const saveStatusLabel = locationDirty
+    ? tr(lang, "Unsaved changes", "Perubahan belum disimpan", "未保存の変更")
+    : tr(lang, "Saved", "Tersimpan", "保存済み");
+
   return (
-    <HybridShell
-      project={project}
-      activeStep="location"
-      title={tr(
-        lang,
-        "Location & Solar Resource",
-        "Lokasi & Sumber Daya Cuaca",
-        "プロジェクト地点・日射気象リソース",
-      )}
-      subtitle={tr(
-        lang,
-        "Search a city or industrial estate, pick a point on the interactive map, and fetch hourly TMY weather data from PVGIS v5.3.",
-        "Cari kota atau kawasan industri, klik titiknya di peta interaktif, lalu tarik data cuaca 8.760 jam dari PVGIS v5.3.",
-        "都市・工業団地を検索するか地図上で地点を選択し、PVGIS v5.3 から時間別TMY気象データを取得します。",
-      )}
-      result={result}
-      savedProject={savedProject}
-      isDirty={locationDirty}
-      saveControl={
-        <MinimalSaveControl
-          isDirty={locationDirty}
-          lastSavedAt={lastSavedAt}
-          onSave={saveDraft}
-          onDiscard={() => discardTab("location")}
-          tabLabel={tr(lang, "Location & Weather", "Lokasi & Cuaca", "地点・気象")}
-        />
-      }
-      onSaveAndContinue={saveDraft}
-      onDiscardAndContinue={() => discardTab("location")}
-    >
-      {!active.pv && (
-        <div className="warn" role="note" style={{ marginBottom: "1rem" }}>
-          <p style={{ margin: 0 }}>
-            {tr(
-              lang,
-              "Solar PV is currently disabled. Solar irradiation data on this page is optional and will not block Biomass, Diesel, or Grid simulation.",
-              "Solar PV saat ini non-aktif. Data iradiasi surya di halaman ini bersifat opsional dan tidak akan menghambat simulasi Biomass, Diesel, atau Grid.",
-              "現在Solar PVは無効です。このページの日射気象データは任意であり、Biomass・Diesel・Gridのシミュレーションを妨げません。",
-            )}
-          </p>
-        </div>
-      )}
-      <div className="location-steps-stack">
-        {/* Kartu 1: Tentukan Titik */}
-        <section className="card" aria-labelledby="h-loc">
-          <div className="card-header">
-            <div className="card-step-title">
-              <span className="step-badge" aria-hidden="true">1</span>
-              <h2 id="h-loc">
-                {tr(lang, "Set Project Location", "Tentukan Titik", "プロジェクト地点を指定")}
-              </h2>
-            </div>
-            <span className="chip tabular-nums">{formattedActiveCoords}</span>
-          </div>
+    <>
+      <WarmParameterDrawer
+        open={drawerOpen}
+        triggerRef={paramTriggerRef}
+        applyDisabled={loading || isReadOnly}
+        onClose={() => setDrawerOpen(false)}
+        onApply={() => void handleApplyDrawer()}
+      >
+        {/* Lapis 2: Lokasi & Sumber Cuaca (terbuka default) */}
+        <div className="wm-drawer-section">
+          <button
+            type="button"
+            className="wm-drawer-acc-btn"
+            aria-expanded={accLocOpen}
+            onClick={() => setAccLocOpen((prev) => !prev)}
+          >
+            <span>{tr(lang, "Location & Weather Source", "Lokasi & Sumber Cuaca", "地点・気象データソース")}</span>
+            <IconChevronDown size={14} />
+          </button>
 
-          <div className="fld" style={{ marginTop: 0, marginBottom: "1.25rem" }}>
-            <label htmlFor="loc-name">{tr(lang, "Project Name", "Nama Proyek", "プロジェクト名")}</label>
-            <input
-              id="loc-name"
-              type="text"
-              value={project.project.project_name}
-              onChange={(e) => updateProject((p) => ({ ...p, project: { ...p.project, project_name: e.target.value } }))}
-            />
-          </div>
-
-          <div className="location-step1-grid">
-            <div className="location-search-pane">
-              <div className="fld search-box-wrap" style={{ marginTop: 0 }}>
-                <div className="label-row">
-                  <label htmlFor="loc-search">
-                    {tr(
-                      lang,
-                      "Search City / Regency / Industrial Estate",
-                      "Cari Kota / Kabupaten / Kawasan Industri",
-                      "都市・県・工業団地を検索",
-                    )}
-                  </label>
-                  <span className="unit">OpenStreetMap</span>
+          {accLocOpen && (
+            <div className="wm-drawer-acc-content">
+              <div className="wm-field">
+                <div className="wm-field-label-row">
+                  <label htmlFor="wm-loc-name">{tr(lang, "Project Name", "Nama Proyek", "プロジェクト名")}</label>
+                  <ParameterProvenanceIcon source="user" />
                 </div>
-                <div className="search-input-row">
+                <input
+                  id="wm-loc-name"
+                  type="text"
+                  className="wm-input"
+                  value={dm.project_name}
+                  onChange={(e) => setDraftMeta({ ...dm, project_name: e.target.value })}
+                />
+              </div>
+
+              <div className="wm-field">
+                <div className="wm-field-label-row">
+                  <label htmlFor="wm-loc-search">{tr(lang, "Search City / Industrial Estate", "Cari Kota / Kawasan", "都市・工業団地検索")}</label>
+                  <ParameterProvenanceIcon source="external" note="OpenStreetMap Nominatim" />
+                </div>
+                <div style={{ display: "flex", gap: "0.35rem" }}>
                   <input
-                    id="loc-search"
+                    id="wm-loc-search"
                     type="search"
-                    placeholder={tr(
-                      lang,
-                      "Type e.g. Cikarang, Gresik, Morowali, Balikpapan...",
-                      "Ketik mis. Cikarang, Gresik, Morowali, Balikpapan...",
-                      "例: Cikarang, Surabaya, Tokyo, Osaka...",
-                    )}
+                    className="wm-input"
+                    placeholder="Cikarang, Gresik, Morowali..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     autoComplete="off"
@@ -392,9 +462,8 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
                   {searchQuery && (
                     <button
                       type="button"
-                      className="btn ghost btn-sm btn-icon"
-                      aria-label={tr(lang, "Clear location search", "Bersihkan pencarian lokasi", "検索キーワードをクリア")}
-                      title={tr(lang, "Clear location search", "Bersihkan pencarian lokasi", "検索キーワードをクリア")}
+                      className="wm-icon-circle-btn"
+                      aria-label={tr(lang, "Clear search", "Bersihkan pencarian", "検索クリア")}
                       onClick={() => {
                         setSearchQuery("");
                         setSearchResults([]);
@@ -402,49 +471,28 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
                         setHasSearched(false);
                       }}
                     >
-                      <IconClose size={15} />
+                      <IconClose size={14} />
                     </button>
                   )}
                 </div>
-
                 {searchLoading && (
-                  <p className="note" role="status" style={{ marginTop: "0.375rem" }}>
-                    <IconSearch size={13} />{" "}
-                    {tr(
-                      lang,
-                      `Searching "${searchQuery.trim()}" on OpenStreetMap Nominatim...`,
-                      `Lagi mencari "${searchQuery.trim()}" di OpenStreetMap Nominatim...`,
-                      `OpenStreetMap Nominatim で「${searchQuery.trim()}」を検索中...`,
-                    )}
+                  <p className="note" style={{ fontSize: "0.75rem" }}>
+                    <IconSearch size={12} /> Mencari &ldquo;{searchQuery.trim()}&rdquo;&hellip;
                   </p>
                 )}
-
-                {!searchLoading && searchError && (
-                  <p className="err" role="alert">
-                    {searchError}
-                  </p>
-                )}
-
+                {!searchLoading && searchError && <p className="err" role="alert">{searchError}</p>}
                 {!searchLoading && !searchError && hasSearched && searchResults.length === 0 && (
-                  <p className="note" role="status" style={{ marginTop: "0.375rem" }}>
-                    {tr(
-                      lang,
-                      `No location found for "${searchQuery.trim()}". Try another city name or click directly on the map.`,
-                      `Lokasi "${searchQuery.trim()}" belum ketemu. Coba kata kunci kota lain atau klik langsung di peta ya.`,
-                      `「${searchQuery.trim()}」に一致する地点が見つかりませんでした。別の都市名を試すか地図上をクリックしてください。`,
-                    )}
-                  </p>
+                  <p className="note" style={{ fontSize: "0.75rem" }}>Lokasi belum ditemukan. Coba kata kunci lain atau klik peta.</p>
                 )}
-
                 {!searchLoading && searchResults.length > 0 && (
-                  <ul className="search-results-list" role="listbox" aria-label={tr(lang, "OpenStreetMap location results", "Hasil pencarian lokasi OpenStreetMap", "OpenStreetMap 検索結果")}>
+                  <ul className="search-results-list" role="listbox" aria-label="Hasil pencarian lokasi" style={{ maxHeight: "12rem" }}>
                     {searchResults.map((item) => (
                       <li key={item.id} className="search-result-item" role="option" aria-selected="false">
                         <button
                           type="button"
                           className="search-result-btn"
                           onClick={() => {
-                            applyCoordinates(item.latitude, item.longitude, item.shortName);
+                            applyCoordinatesToDraft(item.latitude, item.longitude, item.shortName);
                             setSearchQuery(item.shortName);
                             setSearchResults([]);
                             setHasSearched(false);
@@ -452,9 +500,7 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
                         >
                           <span className="search-result-top">
                             <span className="search-result-title">{item.shortName}</span>
-                            <span className="search-result-coords">
-                              {item.categoryLabel} &middot; {formatCoordinatePair(item.latitude, item.longitude, 4)}
-                            </span>
+                            <span className="search-result-coords">{formatCoordinatePair(item.latitude, item.longitude, 3)}</span>
                           </span>
                           <span className="search-result-sub">{item.displayName}</span>
                         </button>
@@ -462,489 +508,530 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
                     ))}
                   </ul>
                 )}
-
-                <p className="osm-attribution">
-                  {tr(lang, "Geocoding by", "Geocoding oleh", "ジオコーディング提供:")}{" "}
-                  <a href="https://nominatim.openstreetmap.org/" target="_blank" rel="noopener noreferrer">
-                    OpenStreetMap Nominatim
-                  </a>{" "}
-                  (&copy; OpenStreetMap contributors, ODbL).
-                </p>
               </div>
 
-              <details className="location-alt-inputs">
-                <summary>
-                  <span>
-                    {tr(
-                      lang,
-                      "Other input methods",
-                      "Cara input lain",
-                      "その他の入力方法",
-                    )}
-                  </span>
-                  <span className="unit">
-                    {tr(lang, "Preset, Link, Manual, TZ", "Preset, Link, Manual, Zona", "プリセット・URL・手動・TZ")}
-                  </span>
-                </summary>
-                <div className="location-alt-body">
-                  <div className="fld">
-                    <label htmlFor="loc-preset">
-                      {tr(
-                        lang,
-                        "Indonesian City Presets [REAL DATA]",
-                        "Pintasan Preset Kota Indonesia [REAL DATA]",
-                        "インドネシア主要都市プリセット [REAL DATA]",
-                      )}
-                    </label>
-                    <select
-                      id="loc-preset"
-                      defaultValue=""
-                      onChange={(e) => {
-                        const hit = locations.find((l) => l.id === e.target.value);
-                        if (!hit) return;
-                        updateProject((p) => ({
-                          ...p,
-                          project: {
-                            ...p.project,
-                            latitude: hit.latitude,
-                            longitude: hit.longitude,
-                            elevation_m: hit.elevation_m,
-                            timezone: hit.timezone,
-                          },
-                          weatherPreview: null,
-                        }));
-                        pushToast(
-                          tr(
-                            lang,
-                            `Preset ${hit.name} applied.`,
-                            `Sip, preset ${hit.name} sudah dipasang.`,
-                            `プリセット「${hit.name}」を適用しました。`,
-                          ),
-                          "info",
-                        );
-                      }}
-                    >
-                      <option value="">
-                        {tr(
-                          lang,
-                          "Select a city preset (available offline)...",
-                          "Pilih kota preset (bisa dipakai saat offline)...",
-                          "都市プリセットを選択（オフライン利用可）...",
-                        )}
-                      </option>
-                      {locations.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.name} ({l.latitude}, {l.longitude})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="fld">
-                    <div className="label-row">
-                      <label htmlFor="loc-paste">
-                        {tr(
-                          lang,
-                          "Quick Paste Coordinates / Google Maps URL",
-                          "Tempel Koordinat Cepat / Link Google Maps",
-                          "座標または Google マップURLの貼り付け",
-                        )}
-                      </label>
-                      <span className="unit">Lat, Lon</span>
-                    </div>
-                    <div className="coord-paste-row">
-                      <input
-                        id="loc-paste"
-                        type="text"
-                        placeholder={tr(
-                          lang,
-                          "e.g. -6.2834, 107.1521 or Google Maps URL",
-                          "Contoh: -6.2834, 107.1521 atau link Google Maps",
-                          "例: -6.2834, 107.1521 または GoogleマップURL",
-                        )}
-                        value={pasteInput}
-                        aria-invalid={pasteError ? "true" : "false"}
-                        onChange={(e) => {
-                          setPasteInput(e.target.value);
-                          if (pasteError) setPasteError("");
-                        }}
-                        onPaste={(e) => {
-                          const pasted = e.clipboardData.getData("text");
-                          if (!pasted) return;
-                          const check = parseCoordinateInput(pasted);
-                          if (check.ok) {
-                            e.preventDefault();
-                            setPasteInput(`${check.data.latitude}, ${check.data.longitude}`);
-                            setPasteError("");
-                            applyCoordinates(check.data.latitude, check.data.longitude, "pasted coordinates");
-                          }
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            handleApplyPasteInput(pasteInput);
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn ghost btn-sm"
-                        onClick={() => handleApplyPasteInput(pasteInput)}
-                      >
-                        <IconClipboard size={15} /> {tr(lang, "Apply", "Terapkan", "適用")}
-                      </button>
-                    </div>
-                    {pasteError && (
-                      <p className="err" role="alert">
-                        {pasteError}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="grid-2">
-                    <div className="fld">
-                      <label htmlFor="loc-lat">{tr(lang, "Latitude", "Lintang (Latitude)", "緯度 (Latitude)")}</label>
-                      <input
-                        id="loc-lat"
-                        type="number"
-                        step="0.0001"
-                        min="-90"
-                        max="90"
-                        value={project.project.latitude}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v >= -90 && v <= 90) {
-                            const suggestedTz = suggestIndonesiaTimezone(v, project.project.longitude);
-                            updateProject((p) => ({
-                              ...p,
-                              project: {
-                                ...p.project,
-                                latitude: v,
-                                timezone: suggestedTz ?? p.project.timezone,
-                              },
-                              weatherPreview: null,
-                            }));
-                          }
-                        }}
-                      />
-                    </div>
-                    <div className="fld">
-                      <label htmlFor="loc-lon">{tr(lang, "Longitude", "Bujur (Longitude)", "経度 (Longitude)")}</label>
-                      <input
-                        id="loc-lon"
-                        type="number"
-                        step="0.0001"
-                        min="-180"
-                        max="180"
-                        value={project.project.longitude}
-                        onChange={(e) => {
-                          const v = Number(e.target.value);
-                          if (Number.isFinite(v) && v >= -180 && v <= 180) {
-                            const suggestedTz = suggestIndonesiaTimezone(project.project.latitude, v);
-                            updateProject((p) => ({
-                              ...p,
-                              project: {
-                                ...p.project,
-                                longitude: v,
-                                timezone: suggestedTz ?? p.project.timezone,
-                              },
-                              weatherPreview: null,
-                            }));
-                          }
-                        }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="fld">
-                    <label htmlFor="loc-tz">{tr(lang, "Local Timezone", "Zona Waktu Lokal", "ローカルタイムゾーン")}</label>
-                    <select
-                      id="loc-tz"
-                      value={project.project.timezone}
-                      onChange={(e) => updateProject((p) => ({ ...p, project: { ...p.project, timezone: e.target.value }, weatherPreview: null }))}
-                    >
-                      <option value="Asia/Jakarta">WIB (Asia/Jakarta, UTC+7)</option>
-                      <option value="Asia/Makassar">WITA (Asia/Makassar, UTC+8)</option>
-                      <option value="Asia/Jayapura">WIT (Asia/Jayapura, UTC+9)</option>
-                      <option value="UTC">UTC</option>
-                    </select>
-                  </div>
+              <div className="wm-field">
+                <div className="wm-field-label-row">
+                  <span>{tr(lang, "Weather Source", "Sumber Cuaca", "気象ソース")}</span>
+                  <ParameterProvenanceIcon
+                    source={dm.weather_source === "pvgis_tmy" ? "external" : "user"}
+                    note={dm.weather_source === "pvgis_tmy" ? "PVGIS v5.3 TMY" : "Berkas kustom 8.760 jam"}
+                  />
                 </div>
-              </details>
-            </div>
-
-            <div className="location-map-pane">
-              <LocationMapPicker
-                latitude={project.project.latitude}
-                longitude={project.project.longitude}
-                onChange={(nextLat, nextLon) => {
-                  applyCoordinates(nextLat, nextLon);
-                }}
-              />
-              <p className="note" style={{ fontSize: "0.8125rem", margin: 0 }}>
-                {tr(
-                  lang,
-                  "Click on the map or drag the purple pin to pick your exact project site.",
-                  "Klik di peta atau geser pin ungu buat pilih titik lokasi proyekmu.",
-                  "地図上をクリックするか紫のピンをドラッグして地点を指定してください。",
-                )}
-              </p>
-              <div className="coord-badge-bar" aria-label={tr(lang, "Active project coordinates", "Koordinat aktif proyek", "現在のプロジェクト座標")}>
-                <span className="coord-badge-value">
-                  <IconMapPin size={16} />
-                  <span>{tr(lang, "Active coordinates", "Koordinat aktif", "現在座標")}: {formattedActiveCoords}</span>
-                </span>
-                <button
-                  type="button"
-                  className="btn ghost btn-sm"
-                  onClick={() => void handleCopyCoordinates()}
-                  aria-label={tr(lang, `Copy coordinates ${formattedActiveCoords}`, `Salin koordinat ${formattedActiveCoords}`, `座標 ${formattedActiveCoords} をコピー`)}
-                  title={tr(lang, "Copy coordinates to clipboard", "Salin koordinat ke papan klip", "座標をクリップボードにコピー")}
-                >
-                  <IconCopy size={14} /> {tr(lang, "Copy Coordinates", "Salin Koordinat", "座標をコピー")}
-                </button>
+                <div className="wm-seg-pill" role="group" aria-label={tr(lang, "Weather source", "Sumber cuaca", "気象ソース")} style={{ display: "grid", gridTemplateColumns: "1fr 1fr" }}>
+                  <button
+                    type="button"
+                    className="wm-seg-btn"
+                    aria-pressed={dm.weather_source === "pvgis_tmy"}
+                    onClick={() => setDraftMeta({ ...dm, weather_source: "pvgis_tmy" })}
+                  >
+                    PVGIS TMY
+                  </button>
+                  <button
+                    type="button"
+                    className="wm-seg-btn"
+                    aria-pressed={dm.weather_source === "custom_json"}
+                    onClick={() => setDraftMeta({ ...dm, weather_source: "custom_json" })}
+                  >
+                    {tr(lang, "Custom File", "Berkas Kustom", "カスタム")}
+                  </button>
+                </div>
               </div>
-            </div>
-          </div>
-        </section>
 
-        {/* Kartu 2: Sumber Cuaca */}
-        <section className="card" aria-labelledby="h-weather-src">
-          <div className="card-header">
-            <div className="card-step-title">
-              <span className="step-badge" aria-hidden="true">2</span>
-              <h2 id="h-weather-src">
-                {tr(lang, "Weather Source", "Sumber Cuaca", "気象データソース")}
-              </h2>
-            </div>
-            <span className="unit">{tr(lang, "8,760-hour TMY", "Deret 8.760 jam", "8,760時間データ")}</span>
-          </div>
-
-          <div className="weather-source-options" role="radiogroup" aria-labelledby="h-weather-src">
-            <label
-              className={`weather-source-option${project.simulation.weather_source === "pvgis_tmy" ? " is-selected" : ""}`}
-              htmlFor="src-pvgis"
-            >
-              <input
-                id="src-pvgis"
-                type="radio"
-                name="weather_source"
-                value="pvgis_tmy"
-                className="weather-source-radio"
-                checked={project.simulation.weather_source === "pvgis_tmy"}
-                onChange={() => {
-                  setUploadError("");
-                  setErrorMsg("");
-                  updateProject((p) => ({
-                    ...p,
-                    simulation: { ...p.simulation, weather_source: "pvgis_tmy" },
-                    weatherPreview: null,
-                  }));
-                }}
-              />
-              <span>
-                <span className="weather-source-title">
-                  {tr(lang, "PVGIS v5.3 TMY", "PVGIS v5.3 TMY", "PVGIS v5.3 TMY")}
-                </span>
-                <span className="weather-source-desc">
-                  {tr(
-                    lang,
-                    "Automatic hourly weather data from your selected coordinates.",
-                    "Otomatis dari koordinat proyek yang dipilih.",
-                    "選択した座標から時間別気象データを自動取得します。",
+              {dm.weather_source === "custom_json" && (
+                <div className="wm-field">
+                  <div className="wm-field-label-row">
+                    <label htmlFor="wm-loc-weather-file">CSV / JSON / EPW (8.760 Jam)</label>
+                    <ParameterProvenanceIcon source="user" />
+                  </div>
+                  <input
+                    id="wm-loc-weather-file"
+                    type="file"
+                    accept=".csv,.json,.epw,text/csv,application/json,text/plain"
+                    className="wm-input"
+                    onChange={(e) => void handleWeatherFileUpload(e.target.files?.[0])}
+                  />
+                  {dm.weather_filename && (
+                    <p className="note" style={{ fontSize: "0.75rem" }}>
+                      Berkas: <strong>{dm.weather_filename}</strong>
+                    </p>
                   )}
-                </span>
-              </span>
-            </label>
-
-            <label
-              className={`weather-source-option${project.simulation.weather_source === "custom_json" ? " is-selected" : ""}`}
-              htmlFor="src-custom"
-            >
-              <input
-                id="src-custom"
-                type="radio"
-                name="weather_source"
-                value="custom_json"
-                className="weather-source-radio"
-                checked={project.simulation.weather_source === "custom_json"}
-                onChange={() => {
-                  setUploadError("");
-                  setErrorMsg("");
-                  updateProject((p) => ({
-                    ...p,
-                    simulation: { ...p.simulation, weather_source: "custom_json" },
-                    weatherPreview: null,
-                  }));
-                }}
-              />
-              <span>
-                <span className="weather-source-title">
-                  {tr(lang, "Upload Custom Weather File", "Unggah Berkas Cuaca Kustom", "カスタム気象ファイルをアップロード")}
-                </span>
-                <span className="weather-source-desc">
-                  {tr(
-                    lang,
-                    "Use your own CSV, JSON, or EnergyPlus EPW (8,760 hours).",
-                    "Gunakan berkas CSV, JSON, atau EnergyPlus EPW (8.760 jam).",
-                    "お手持ちの CSV / JSON / EnergyPlus EPW（8,760時間）を使用します。",
-                  )}
-                </span>
-              </span>
-            </label>
-          </div>
-
-          {project.simulation.weather_source === "custom_json" && (
-            <div className="fld" style={{ marginTop: "1rem" }}>
-              <label htmlFor="loc-weather-file">
-                {tr(
-                  lang,
-                  "Choose Custom Weather File (CSV / JSON / EPW 8,760h)",
-                  "Pilih File Cuaca Kustom (CSV / JSON / EPW 8.760 Jam)",
-                  "カスタム気象ファイルを選択 (CSV / JSON / EPW 8,760時間)",
-                )}
-              </label>
-              <input
-                id="loc-weather-file"
-                type="file"
-                accept=".csv,.json,.epw,text/csv,application/json,text/plain"
-                onChange={(e) => void handleWeatherFileUpload(e.target.files?.[0])}
-              />
-              <p className="note" style={{ marginTop: "0.375rem" }}>
-                {tr(
-                  lang,
-                  <>Supports CSV (columns <code>ghi</code>, <code>dni</code>, <code>dhi</code>, <code>temp</code>, <code>wind</code>), JSON (8,760-hour array), or EnergyPlus EPW.</>,
-                  <>Mendukung CSV (kolom <code>ghi</code>, <code>dni</code>, <code>dhi</code>, <code>temp</code>, <code>wind</code>), JSON (array 8.760 jam), atau EnergyPlus EPW.</>,
-                  <>CSV（<code>ghi</code>, <code>dni</code>, <code>dhi</code>, <code>temp</code>, <code>wind</code> 列）、JSON（8,760時間配列）、または EnergyPlus EPW に対応します。</>,
-                )}
-              </p>
-              {project.simulation.weather_filename && project.simulation.weather_data && (
-                <p className="note" style={{ color: "var(--success)", fontWeight: 600 }}>
-                  {tr(
-                    lang,
-                    `Loaded file: ${project.simulation.weather_filename} (8,760 hours validated)`,
-                    `File siap: ${project.simulation.weather_filename} (8.760 jam tervalidasi)`,
-                    `読込済ファイル: ${project.simulation.weather_filename}（8,760時間検証済）`,
-                  )}
-                </p>
-              )}
-              {uploadError && (
-                <p className="err" role="alert">
-                  {uploadError}
-                </p>
+                  {uploadError && <p className="err" role="alert">{uploadError}</p>}
+                </div>
               )}
             </div>
           )}
+        </div>
 
-          <div className="weather-action-row">
-            <button type="button" className="btn primary" disabled={loading} onClick={() => void handleFetchWeather()}>
-              {loading
-                ? tr(lang, "Fetching Weather Data...", "Lagi Mengambil Data Cuaca...", "気象データを取得中...")
-                : project.simulation.weather_source === "custom_json"
-                  ? tr(lang, "Preview & Validate Custom Weather", "Cek & Validasi Cuaca Kustom", "カスタム気象データを検証")
-                  : tr(lang, "Fetch PVGIS Weather Data", "Tarik Data Cuaca PVGIS", "PVGIS気象データを取得")}
+        {/* Lapis 3: Preset Kota & Tempel Koordinat */}
+        <div className="wm-drawer-section">
+          <button
+            type="button"
+            className="wm-drawer-acc-btn"
+            aria-expanded={accPresetOpen}
+            onClick={() => setAccPresetOpen((prev) => !prev)}
+          >
+            <span>Preset Kota &amp; Tempel</span>
+            <span className="wm-accordion-summary">{formatCoordinatePair(dm.latitude, dm.longitude, 2)}</span>
+          </button>
+          {accPresetOpen && (
+            <div className="wm-drawer-acc-content">
+              <div className="wm-field">
+                <div className="wm-field-label-row">
+                  <label htmlFor="wm-loc-preset">Preset Kota Indonesia</label>
+                  <ParameterProvenanceIcon source="default" note="Koordinat referensi kota Indonesia" />
+                </div>
+                <select
+                  id="wm-loc-preset"
+                  className="wm-select"
+                  defaultValue=""
+                  onChange={(e) => {
+                    const hit = locations.find((l) => l.id === e.target.value);
+                    if (!hit) return;
+                    setDraftMeta({
+                      ...dm,
+                      latitude: hit.latitude,
+                      longitude: hit.longitude,
+                      elevation_m: hit.elevation_m,
+                      timezone: hit.timezone,
+                    });
+                  }}
+                >
+                  <option value="">Pilih kota preset...</option>
+                  {locations.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {stripRealDataTag(l.name)} ({l.latitude}, {l.longitude})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="wm-field">
+                <div className="wm-field-label-row">
+                  <label htmlFor="wm-loc-paste">Tempel Koordinat / Google Maps</label>
+                  <ParameterProvenanceIcon source="user" />
+                </div>
+                <div style={{ display: "flex", gap: "0.35rem" }}>
+                  <input
+                    id="wm-loc-paste"
+                    type="text"
+                    className="wm-input"
+                    placeholder="-6.2834, 107.1521"
+                    value={pasteInput}
+                    onChange={(e) => {
+                      setPasteInput(e.target.value);
+                      if (pasteError) setPasteError("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        handleApplyPasteInput(pasteInput);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="wm-param-toggle"
+                    onClick={() => handleApplyPasteInput(pasteInput)}
+                  >
+                    OK
+                  </button>
+                </div>
+                {pasteError && <p className="err" role="alert">{pasteError}</p>}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Lapis 3: Koordinat Manual & Zona Waktu */}
+        <div className="wm-drawer-section">
+          <button
+            type="button"
+            className="wm-drawer-acc-btn"
+            aria-expanded={accManualOpen}
+            onClick={() => setAccManualOpen((prev) => !prev)}
+          >
+            <span>Koordinat Manual &amp; Zona</span>
+            <span className="wm-accordion-summary">{dm.timezone}</span>
+          </button>
+          {accManualOpen && (
+            <div className="wm-drawer-acc-content">
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
+                <div className="wm-field">
+                  <div className="wm-field-label-row">
+                    <label htmlFor="wm-loc-lat">Lintang</label>
+                    <ParameterProvenanceIcon source="user" />
+                  </div>
+                  <input
+                    id="wm-loc-lat"
+                    type="number"
+                    className="wm-input"
+                    step="0.0001"
+                    min={-90}
+                    max={90}
+                    value={dm.latitude}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v >= -90 && v <= 90) {
+                        const tz = suggestIndonesiaTimezone(v, dm.longitude);
+                        setDraftMeta({ ...dm, latitude: v, timezone: tz ?? dm.timezone });
+                      }
+                    }}
+                  />
+                </div>
+                <div className="wm-field">
+                  <div className="wm-field-label-row">
+                    <label htmlFor="wm-loc-lon">Bujur</label>
+                    <ParameterProvenanceIcon source="user" />
+                  </div>
+                  <input
+                    id="wm-loc-lon"
+                    type="number"
+                    className="wm-input"
+                    step="0.0001"
+                    min={-180}
+                    max={180}
+                    value={dm.longitude}
+                    onChange={(e) => {
+                      const v = Number(e.target.value);
+                      if (Number.isFinite(v) && v >= -180 && v <= 180) {
+                        const tz = suggestIndonesiaTimezone(dm.latitude, v);
+                        setDraftMeta({ ...dm, longitude: v, timezone: tz ?? dm.timezone });
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+
+              <div className="wm-field">
+                <div className="wm-field-label-row">
+                  <label htmlFor="wm-loc-tz">Zona Waktu Lokal</label>
+                  <ParameterProvenanceIcon source="default" />
+                </div>
+                <select
+                  id="wm-loc-tz"
+                  className="wm-select"
+                  value={dm.timezone}
+                  onChange={(e) => setDraftMeta({ ...dm, timezone: e.target.value })}
+                >
+                  <option value="Asia/Jakarta">WIB (Asia/Jakarta, UTC+7)</option>
+                  <option value="Asia/Makassar">WITA (Asia/Makassar, UTC+8)</option>
+                  <option value="Asia/Jayapura">WIT (Asia/Jayapura, UTC+9)</option>
+                  <option value="UTC">UTC</option>
+                </select>
+              </div>
+            </div>
+          )}
+        </div>
+      </WarmParameterDrawer>
+
+      <div className={`wm-workspace${drawerOpen ? " is-shifted" : ""}`}>
+        {/* Compact Single-Row Page Header */}
+        <header className="wm-page-head no-print">
+          <div className="wm-page-head-left">
+            <h1 className="wm-page-title">{tr(lang, "Location & Weather", "Lokasi & Cuaca", "地点・気象")}</h1>
+            <button
+              ref={paramTriggerRef}
+              type="button"
+              className="wm-param-toggle"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((prev) => !prev)}
+            >
+              <IconSliders size={14} />
+              <span>{tr(lang, "Parameters", "Parameter", "パラメータ")}</span>
+            </button>
+            <span className="wm-hint-muted">
+              {tr(lang, "Click to set site & weather", "Klik untuk atur lokasi", "クリックして地点設定")}
+            </span>
+            <div className="wm-info-wrap" ref={infoWrapRef}>
+              <button
+                type="button"
+                className="wm-icon-circle-btn"
+                aria-label={tr(lang, "Project info and collaboration", "Info proyek dan kolaborasi", "案件情報と共有")}
+                aria-expanded={infoOpen}
+                onClick={() => setInfoOpen((prev) => !prev)}
+              >
+                i
+              </button>
+              {infoOpen && (
+                <div className="wm-info-popover" role="dialog" aria-label={tr(lang, "Project metadata", "Metadata proyek", "案件メタデータ")}>
+                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
+                    <strong style={{ fontSize: "0.875rem" }}>{stripRealDataTag(currentProject.project.project_name)}</strong>
+                    <span className="chip">{currentProject.project.currency_code}</span>
+                  </div>
+                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+                    <span className="note tabular-nums" style={{ fontSize: "0.75rem" }}>{formattedActiveCoords}</span>
+                    <button type="button" className="btn ghost btn-sm" onClick={() => void handleCopyCoordinates()}>
+                      <IconCopy size={13} /> {tr(lang, "Copy", "Salin", "コピー")}
+                    </button>
+                  </div>
+                  {lastSavedAt && (
+                    <p className="note" style={{ fontSize: "0.75rem" }}>
+                      Terakhir disimpan: {new Date(lastSavedAt).toLocaleString("id-ID")}
+                    </p>
+                  )}
+                  <ProjectReviewBar project={currentProject} activeStep="location" />
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="wm-page-head-right">
+            <WarmStatusIcon variant={weatherPreview ? "valid" : "neutral"} label={validLabel} />
+            <WarmStatusIcon variant={locationDirty ? "unsaved" : "valid"} label={saveStatusLabel} />
+            <button
+              type="button"
+              className="wm-btn-primary"
+              disabled={!locationDirty || isReadOnly}
+              aria-disabled={!locationDirty || isReadOnly}
+              onClick={saveDraft}
+            >
+              {tr(lang, "Save", "Simpan", "保存")}
             </button>
           </div>
-        </section>
+        </header>
 
-        {/* Kartu 3: Hasil */}
-        <section className="card" aria-labelledby="h-weather-out">
-          <div className="card-header">
-            <div className="card-step-title">
-              <span className="step-badge" aria-hidden="true">3</span>
-              <h2 id="h-weather-out">
-                {tr(lang, "Weather Preview Results", "Hasil", "気象プレビュー結果")}
-              </h2>
-            </div>
-            {weatherPreview && (
-              <span className="chip">
-                {weatherPreview.weather_source.dataset ?? "PVGIS-ERA5"} &middot; {weatherPreview.weather_source.period ?? "2005-2023"}
-              </span>
-            )}
+        {!active.pv && (
+          <div className="warn" role="note" style={{ borderRadius: "16px", marginBottom: "1rem" }}>
+            <p style={{ margin: 0 }}>
+              {tr(
+                lang,
+                "Solar PV is currently disabled. Solar irradiation data on this page is optional.",
+                "Solar PV saat ini non-aktif. Data iradiasi surya di halaman ini bersifat opsional.",
+                "現在Solar PVは無効です。日射気象データは任意です。",
+              )}
+            </p>
           </div>
+        )}
 
-          {loading && (
-            <div className="state" role="status">
-              <p>{tr(lang, "Contacting calculation engine and PVGIS v5.3 TMY...", "Lagi menghubungi mesin hitung dan PVGIS v5.3 TMY...", "計算エンジンおよび PVGIS v5.3 TMY に接続中...")}</p>
-              {slow && <p className="note" style={{ marginTop: "0.75rem" }}>{slowEngineNoteFor(lang)}</p>}
-            </div>
-          )}
-
-          {!loading && errorMsg && (
-            <div className="state bad" role="alert">
-              <h3>{tr(lang, "Failed to fetch weather data", "Gagal mengambil data cuaca", "気象データの取得に失敗しました")}</h3>
-              <p>{errorMsg}</p>
-            </div>
-          )}
-
-          {!loading && !errorMsg && !weatherPreview && (
-            <div className="state">
-              <h3>
-                {tr(
-                  lang,
-                  "No weather preview for this location yet",
-                  "Belum ada pratinjau cuaca buat titik ini",
-                  "この地点の気象プレビューがまだありません",
-                )}
-              </h3>
-              <p>
-                {project.simulation.weather_source === "custom_json"
-                  ? tr(
-                      lang,
-                      `Press "Preview & Validate Custom Weather" in Card 2 (Weather Source) to inspect your uploaded weather data at ${formattedActiveCoords}.`,
-                      `Tekan tombol "Cek & Validasi Cuaca Kustom" di Kartu 2 (Sumber Cuaca) buat melihat ringkasan data cuaca di koordinat ${formattedActiveCoords}.`,
-                      `カード2（気象データソース）の「カスタム気象データを検証」を押すと、座標 ${formattedActiveCoords} の気象データ概要を表示します。`,
-                    )
-                  : tr(
-                      lang,
-                      `Press "Fetch PVGIS Weather Data" in Card 2 (Weather Source) to inspect annual solar irradiance and temperature at ${formattedActiveCoords}.`,
-                      `Tekan tombol "Tarik Data Cuaca PVGIS" di Kartu 2 (Sumber Cuaca) buat lihat radiasi surya dan suhu tahunan di koordinat ${formattedActiveCoords}.`,
-                      `カード2（気象データソース）の「PVGIS気象データを取得」を押すと、座標 ${formattedActiveCoords} の年間日射量と気温を表示します。`,
-                    )}
-              </p>
-            </div>
-          )}
-
-          {!loading && weatherPreview && (
+        {/* Unified KPI Card */}
+        <section className="wm-kpi-card" aria-label={tr(lang, "Location and weather summary", "Ringkasan lokasi dan cuaca", "地点・気象サマリー")}>
+          {weatherPreview ? (
             <>
-              <div className="kpis">
-                <div className="kpi">
-                  <span>GHI Tahunan</span>
-                  <b className="accent">{formatNumber(weatherPreview.annual_summary.total_ghi_kwh_m2, lang, 0)} kWh/m2</b>
-                  <span>{weatherPreview.weather_source.dataset ?? "PVGIS-ERA5"}</span>
-                </div>
-                <div className="kpi">
-                  <span>DNI Tahunan</span>
-                  <b>{formatNumber(weatherPreview.annual_summary.total_dni_kwh_m2, lang, 0)} kWh/m2</b>
-                  <span>DHI: {formatNumber(weatherPreview.annual_summary.total_dhi_kwh_m2, lang, 0)} kWh/m2</span>
-                </div>
-                <div className="kpi">
-                  <span>Suhu Udara Rata-rata</span>
-                  <b>{formatNumber(weatherPreview.annual_summary.avg_temp_c, lang, 1)} C</b>
-                  <span>Min {weatherPreview.annual_summary.min_temp_c} C / Maks {weatherPreview.annual_summary.max_temp_c} C</span>
-                </div>
-                <div className="kpi">
-                  <span>Elevasi &amp; Angin</span>
-                  <b>{weatherPreview.weather_source.elevation_m ?? "-"} m</b>
-                  <span>Angin rata-rata {weatherPreview.annual_summary.avg_wind_m_s} m/s</span>
-                </div>
+              <div className="wm-kpi-cell">
+                <span className="wm-kpi-label">GHI Tahunan</span>
+                <strong className="wm-kpi-value">{formatNumber(weatherPreview.annual_summary.total_ghi_kwh_m2, lang, 0)} kWh/m2</strong>
+                <span className="wm-kpi-sub">{weatherPreview.weather_source.dataset ?? "PVGIS-ERA5"}</span>
               </div>
-
-              <div className="sec chart-card">
-                <div className="chart-head">
-                  <h3>Radiasi Surya &amp; Suhu Bulanan (TMY)</h3>
-                  <span className="chip">{weatherPreview.weather_source.period ?? "2005-2023"}</span>
-                </div>
-                <EChart
-                  option={weatherOption}
-                  height={320}
-                  ariaLabel="Grafik irradiansi GHI, DNI, dan suhu udara rata-rata bulanan dari PVGIS TMY."
-                />
+              <div className="wm-kpi-cell">
+                <span className="wm-kpi-label">DNI Tahunan</span>
+                <strong className="wm-kpi-value">{formatNumber(weatherPreview.annual_summary.total_dni_kwh_m2, lang, 0)} kWh/m2</strong>
+                <span className="wm-kpi-sub">DHI: {formatNumber(weatherPreview.annual_summary.total_dhi_kwh_m2, lang, 0)} kWh/m2</span>
+              </div>
+              <div className="wm-kpi-cell">
+                <span className="wm-kpi-label">Suhu Udara Rata-rata</span>
+                <strong className="wm-kpi-value">{formatNumber(weatherPreview.annual_summary.avg_temp_c, lang, 1)} C</strong>
+                <span className="wm-kpi-sub">Min {weatherPreview.annual_summary.min_temp_c} C / Maks {weatherPreview.annual_summary.max_temp_c} C</span>
+              </div>
+              <div className="wm-kpi-cell">
+                <span className="wm-kpi-label">Elevasi &amp; Angin</span>
+                <strong className="wm-kpi-value">{weatherPreview.weather_source.elevation_m ?? "-"} m</strong>
+                <span className="wm-kpi-sub">Angin rata-rata {weatherPreview.annual_summary.avg_wind_m_s} m/s</span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="wm-kpi-cell">
+                <span className="wm-kpi-label">Koordinat Aktif</span>
+                <strong className="wm-kpi-value" style={{ fontSize: "1.125rem" }}>{formattedActiveCoords}</strong>
+                <span className="wm-kpi-sub">{currentProject.project.timezone}</span>
+              </div>
+              <div className="wm-kpi-cell">
+                <span className="wm-kpi-label">Sumber Cuaca</span>
+                <strong className="wm-kpi-value" style={{ fontSize: "1.125rem" }}>
+                  {currentProject.simulation.weather_source === "pvgis_tmy" ? "PVGIS v5.3 TMY" : "Berkas Kustom"}
+                </strong>
+                <span className="wm-kpi-sub">Deret 8.760 jam</span>
+              </div>
+              <div className="wm-kpi-cell">
+                <span className="wm-kpi-label">Elevasi</span>
+                <strong className="wm-kpi-value">{currentProject.project.elevation_m ?? "-"} m</strong>
+                <span className="wm-kpi-sub">Diatas permukaan laut</span>
+              </div>
+              <div className="wm-kpi-cell">
+                <span className="wm-kpi-label">Status Cuaca</span>
+                <strong className="wm-kpi-value" style={{ fontSize: "1.125rem" }}>Belum ditarik</strong>
+                <span className="wm-kpi-sub">Klik Parameter atau Tarik Data</span>
               </div>
             </>
           )}
         </section>
+
+        {loading && (
+          <div className="state" role="status" style={{ borderRadius: "16px", marginBottom: "1rem" }}>
+            <p>{tr(lang, "Contacting calculation engine and PVGIS v5.3 TMY...", "Menghubungi mesin hitung dan PVGIS v5.3 TMY...", "計算エンジンおよび PVGIS v5.3 TMY に接続中...")}</p>
+            {slow && <p className="note" style={{ marginTop: "0.5rem" }}>{slowEngineNoteFor(lang)}</p>}
+          </div>
+        )}
+
+        {!loading && errorMsg && (
+          <div className="state bad" role="alert" style={{ borderRadius: "16px", marginBottom: "1rem" }}>
+            <h3>{tr(lang, "Failed to fetch weather data", "Gagal mengambil data cuaca", "気象データの取得に失敗しました")}</h3>
+            <p>{errorMsg}</p>
+          </div>
+        )}
+
+        {/* Primary Visualization Card (Peta + Grafik Bulanan) */}
+        <section className="wm-chart-card" aria-labelledby="wm-loc-viz-title">
+          <div className="wm-chart-head">
+            <h2 id="wm-loc-viz-title" className="wm-chart-title">
+              {tr(lang, "Site Map & Monthly Irradiance", "Peta Lokasi & Radiasi Bulanan", "地点マップ・月別日射量")}
+            </h2>
+            <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
+              <div className="wm-seg-pill" role="group" aria-label={tr(lang, "Visual view", "Mode tampilan", "表示切替")}>
+                <button type="button" className="wm-seg-btn" aria-pressed={visualMode === "split"} onClick={() => setVisualMode("split")}>
+                  {tr(lang, "Split", "Peta & Grafik", "両方")}
+                </button>
+                <button type="button" className="wm-seg-btn" aria-pressed={visualMode === "map"} onClick={() => setVisualMode("map")}>
+                  {tr(lang, "Map", "Peta", "地図")}
+                </button>
+                <button type="button" className="wm-seg-btn" aria-pressed={visualMode === "chart"} onClick={() => setVisualMode("chart")}>
+                  {tr(lang, "Chart", "Grafik", "グラフ")}
+                </button>
+              </div>
+              {!weatherPreview && (
+                <button
+                  type="button"
+                  className="wm-btn-primary"
+                  disabled={loading}
+                  onClick={() => void fetchWeatherFor(currentProject)}
+                >
+                  {tr(lang, "Fetch Weather", "Tarik Data Cuaca", "気象データ取得")}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: "grid",
+              gap: "1rem",
+              gridTemplateColumns: visualMode === "split" ? "repeat(auto-fit, minmax(300px, 1fr))" : "1fr",
+              alignItems: "start",
+            }}
+          >
+            {visualMode !== "chart" && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
+                <LocationMapPicker
+                  latitude={currentProject.project.latitude}
+                  longitude={currentProject.project.longitude}
+                  onChange={(nextLat, nextLon) => applyCoordinatesToProject(nextLat, nextLon)}
+                />
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", flexWrap: "wrap" }}>
+                  <span className="note tabular-nums" style={{ fontSize: "0.75rem", display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                    <IconMapPin size={13} /> {formattedActiveCoords}
+                  </span>
+                  <button type="button" className="btn ghost btn-sm" onClick={() => void handleCopyCoordinates()}>
+                    <IconCopy size={13} /> {tr(lang, "Copy Coordinates", "Salin Koordinat", "座標コピー")}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {visualMode !== "map" && (
+              <div>
+                {weatherPreview ? (
+                  <EChart
+                    option={weatherOption}
+                    height={310}
+                    ariaLabel="Grafik irradiansi GHI, DNI, dan suhu udara rata-rata bulanan dari PVGIS TMY."
+                  />
+                ) : (
+                  <div className="state" style={{ minHeight: "310px", display: "grid", placeItems: "center", textAlign: "center", borderRadius: "12px" }}>
+                    <div>
+                      <p style={{ marginBottom: "0.75rem" }}>
+                        {tr(
+                          lang,
+                          "Fetch PVGIS TMY or upload a custom weather file to view monthly solar irradiance and temperature.",
+                          "Tarik data cuaca PVGIS TMY atau unggah berkas kustom untuk melihat grafik radiasi dan suhu bulanan.",
+                          "PVGIS TMY を取得するかカスタム気象ファイルをアップロードして月別グラフを表示します。",
+                        )}
+                      </p>
+                      <button
+                        type="button"
+                        className="wm-btn-primary"
+                        disabled={loading}
+                        onClick={() => void fetchWeatherFor(currentProject)}
+                      >
+                        {tr(lang, "Fetch PVGIS Weather Data", "Tarik Data Cuaca PVGIS", "PVGIS気象データを取得")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Secondary Details (Collapsed Accordion by Default) */}
+        <section className="wm-accordion">
+          <button
+            type="button"
+            className="wm-accordion-trigger"
+            aria-expanded={detailsOpen}
+            aria-controls="wm-loc-details-panel"
+            onClick={() => setDetailsOpen((prev) => !prev)}
+          >
+            <span className="wm-accordion-left">
+              <IconChevronDown size={15} />
+              <span>{tr(lang, "Monthly Irradiance & Temperature Table", "Tabel Detail Radiasi & Suhu Bulanan", "月別日射量・気温データ表")}</span>
+            </span>
+            <span className="wm-accordion-summary">
+              {weatherPreview ? `12 bln · ${weatherPreview.weather_source.period ?? "TMY"}` : currentProject.project.timezone}
+            </span>
+          </button>
+
+          {detailsOpen && (
+            <div id="wm-loc-details-panel" className="wm-accordion-body">
+              {weatherPreview ? (
+                <div style={{ overflowX: "auto", marginTop: "1rem" }}>
+                  <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8125rem" }}>
+                    <thead>
+                      <tr style={{ borderBottom: "1px solid var(--border)", color: "var(--muted)", textAlign: "left" }}>
+                        <th style={{ padding: "0.45rem 0.5rem" }}>Bulan</th>
+                        <th style={{ padding: "0.45rem 0.5rem", textAlign: "right" }}>GHI (kWh/m2)</th>
+                        <th style={{ padding: "0.45rem 0.5rem", textAlign: "right" }}>DNI (kWh/m2)</th>
+                        <th style={{ padding: "0.45rem 0.5rem", textAlign: "right" }}>Suhu Rata-rata (C)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="tabular-nums">
+                      {weatherPreview.monthly.map((m, idx) => (
+                        <tr key={idx} style={{ borderBottom: "1px solid var(--border)" }}>
+                          <td style={{ padding: "0.45rem 0.5rem", fontWeight: 500 }}>{MONTHS[idx]}</td>
+                          <td style={{ padding: "0.45rem 0.5rem", textAlign: "right" }}>{formatNumber(m.ghi_kwh_m2, lang, 1)}</td>
+                          <td style={{ padding: "0.45rem 0.5rem", textAlign: "right" }}>{formatNumber(m.dni_kwh_m2, lang, 1)}</td>
+                          <td style={{ padding: "0.45rem 0.5rem", textAlign: "right" }}>{formatNumber(m.avg_temp_c, lang, 1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <p className="note" style={{ marginTop: "1rem" }}>
+                  Belum ada data bulanan. Klik &ldquo;Tarik Data Cuaca&rdquo; terlebih dahulu.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
       </div>
-    </HybridShell>
+
+      <UnsavedChangesDialog
+        open={pendingHref !== null}
+        onSaveAndContinue={() => {
+          const target = pendingHref;
+          saveDraft();
+          setPendingHref(null);
+          if (target) router.push(target);
+        }}
+        onDiscardAndContinue={() => {
+          const target = pendingHref;
+          discardTab("location");
+          setPendingHref(null);
+          if (target) router.push(target);
+        }}
+        onStay={() => setPendingHref(null)}
+      />
+    </>
   );
 }
