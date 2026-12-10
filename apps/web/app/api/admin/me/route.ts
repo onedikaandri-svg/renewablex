@@ -15,6 +15,23 @@ function extractBearerToken(request: Request): string | null {
   return token.length > 0 ? token : null;
 }
 
+function describeServerKeyRole(): string {
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY ?? "").trim();
+  if (!key) return "empty";
+  if (key.startsWith("sb_publishable_")) return "sb_publishable";
+  if (key.startsWith("sb_secret_")) return "sb_secret";
+  const parts = key.split(".");
+  if (parts.length === 3) {
+    try {
+      const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as { role?: unknown };
+      if (typeof payload.role === "string") return `jwt:${payload.role}`;
+    } catch {
+      return "jwt:invalid";
+    }
+  }
+  return "unknown_format";
+}
+
 export async function GET(request: Request): Promise<Response> {
   const adminClient = createSupabaseAdminClient();
   if (!adminClient) {
@@ -79,10 +96,11 @@ export async function GET(request: Request): Promise<Response> {
       .maybeSingle();
 
     if (probeError) {
+      const keyRole = describeServerKeyRole();
       return Response.json(
         {
           code: "admin_role_lookup_failed",
-          message: `Gagal memeriksa peran platform (${probeError.code ?? "DB_ERROR"}: ${probeError.message}). Periksa konfigurasi kunci server Supabase.`,
+          message: `Gagal memeriksa peran platform (${probeError.code ?? "DB_ERROR"}: ${probeError.message}; keyRole=${keyRole}). Periksa konfigurasi kunci server Supabase.`,
         },
         { status: 500 },
       );
