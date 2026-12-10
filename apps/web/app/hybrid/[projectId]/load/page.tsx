@@ -2,13 +2,16 @@
 
 import { use, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import AppWorkspaceShell from "@/components/hybrid/AppWorkspaceShell";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
+import PageHeader from "@/components/hybrid/PageHeader";
 import ParameterProvenanceIcon from "@/components/hybrid/ParameterProvenanceIcon";
+import PillTabs from "@/components/hybrid/PillTabs";
 import ProjectReviewBar from "@/components/hybrid/ProjectReviewBar";
+import UnifiedKpiCard, { type UnifiedKpiItem } from "@/components/hybrid/UnifiedKpiCard";
 import UnsavedChangesDialog from "@/components/hybrid/UnsavedChangesDialog";
-import WarmParameterDrawer from "@/components/hybrid/WarmParameterDrawer";
 import WarmStatusIcon from "@/components/hybrid/WarmStatusIcon";
-import { IconChevronDown, IconSliders } from "@/components/Icons";
+import { IconChevronDown } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { ApiError } from "@/lib/api";
 import { formatNumber, formatPercent, slowEngineNoteFor } from "@/lib/format";
@@ -61,7 +64,6 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
   const previewAbortRef = useRef<AbortController | null>(null);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [infoOpen, setInfoOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [chartUnit, setChartUnit] = useState<"kW" | "MWh">("kW");
   const [pendingHref, setPendingHref] = useState<string | null>(null);
@@ -75,7 +77,6 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
   const [draftLp, setDraftLp] = useState<HybridProjectConfig["load_profile"] | null>(null);
 
   const paramTriggerRef = useRef<HTMLButtonElement>(null);
-  const infoWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!loading) {
@@ -108,22 +109,12 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
           saveDraft();
         }
       }
-      if (e.key === "Escape" && infoOpen) {
-        setInfoOpen(false);
-      }
-    }
-    function onMouseDown(e: MouseEvent) {
-      if (infoOpen && infoWrapRef.current && !infoWrapRef.current.contains(e.target as Node)) {
-        setInfoOpen(false);
-      }
     }
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("mousedown", onMouseDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("mousedown", onMouseDown);
     };
-  }, [isDirty, isReadOnly, saveDraft, infoOpen]);
+  }, [isDirty, isReadOnly, saveDraft]);
 
   useEffect(() => {
     if (project && drawerOpen) {
@@ -436,16 +427,40 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
     ? tr(lang, "Unsaved changes", "Perubahan belum disimpan", "未保存の変更")
     : tr(lang, "Saved", "Tersimpan", "保存済み");
 
-  return (
+  const kpiItems: UnifiedKpiItem[] = loadPreview
+    ? [
+        {
+          label: "Total Energi Beban",
+          value: `${formatNumber(loadPreview.summary.total_load_kwh / 1000, lang, 0)} MWh/thn`,
+          sub: `${formatNumber(loadPreview.summary.steps_count, lang, 0)} jam`,
+        },
+        {
+          label: "Beban Puncak",
+          value: `${formatNumber(loadPreview.summary.peak_load_kw, lang, 1)} kW`,
+          sub: `Min: ${formatNumber(loadPreview.summary.min_load_kw, lang, 1)} kW`,
+        },
+        {
+          label: "Rata-rata & Load Factor",
+          value: `${formatNumber(loadPreview.summary.average_load_kw, lang, 0)} kW`,
+          sub: `Load factor: ${formatPercent(loadPreview.summary.load_factor, lang, 1)}`,
+        },
+        typeof loadPreview.summary.wbp_share_pct === "number"
+          ? {
+              label: "Rasio WBP vs LWBP",
+              value: `${formatNumber(loadPreview.summary.wbp_share_pct, lang, 1)}% / ${formatNumber(loadPreview.summary.lwbp_share_pct ?? 100 - loadPreview.summary.wbp_share_pct, lang, 1)}%`,
+              sub: `WBP: ${formatNumber((loadPreview.summary.wbp_energy_kwh ?? 0) / 1000, lang, 0)} MWh | LWBP: ${formatNumber((loadPreview.summary.lwbp_energy_kwh ?? 0) / 1000, lang, 0)} MWh`,
+            }
+          : {
+              label: "Rasio WBP vs LWBP",
+              value: "Belum dihitung",
+              sub: "Zona WBP 18:00-22:00",
+            },
+      ]
+    : [];
+
+  const sidebarContent = (
     <>
-      <WarmParameterDrawer
-        open={drawerOpen}
-        triggerRef={paramTriggerRef}
-        applyDisabled={loading || isReadOnly}
-        onClose={() => setDrawerOpen(false)}
-        onApply={() => void handleApplyDrawer()}
-      >
-        {/* Lapis 2: Sumber & Preset (terbuka secara default) */}
+      {/* Lapis 2: Sumber & Preset (terbuka secara default) */}
         <div className="wm-drawer-section">
           <button
             type="button"
@@ -814,85 +829,78 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
             )}
           </div>
         )}
-      </WarmParameterDrawer>
+    </>
+  );
 
-      <div className={`wm-workspace${drawerOpen ? " is-shifted" : ""}`}>
-        {/* Compact Single-Row Page Header */}
-        <header className="wm-page-head no-print">
-          <div className="wm-page-head-left">
-            <h1 className="wm-page-title">{tr(lang, "Load Profile", "Profil Beban", "負荷プロファイル")}</h1>
-            <button
-              ref={paramTriggerRef}
-              type="button"
-              className="wm-param-toggle"
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen((prev) => !prev)}
-            >
-              <IconSliders size={14} />
-              <span>{tr(lang, "Parameters", "Parameter", "パラメータ")}</span>
-            </button>
-            <span className="wm-hint-muted">
-              {tr(lang, "Click to edit inputs", "Klik untuk atur input", "クリックして入力設定")}
-            </span>
-            <div className="wm-info-wrap" ref={infoWrapRef}>
-              <button
-                type="button"
-                className="wm-icon-circle-btn"
-                aria-label={tr(lang, "Project info and collaboration", "Info proyek dan kolaborasi", "案件情報と共有")}
-                aria-expanded={infoOpen}
-                onClick={() => setInfoOpen((prev) => !prev)}
-              >
-                i
-              </button>
-              {infoOpen && (
-                <div className="wm-info-popover" role="dialog" aria-label={tr(lang, "Project metadata", "Metadata proyek", "案件メタデータ")}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
-                    <strong style={{ fontSize: "0.875rem" }}>{stripRealDataTag(currentProject.project.project_name)}</strong>
-                    <span className="chip">{currentProject.project.currency_code}</span>
-                  </div>
-                  <p className="note" style={{ fontSize: "0.75rem" }}>
-                    {lastSavedAt
-                      ? tr(lang, `Last saved: ${new Date(lastSavedAt).toLocaleString()}`, `Terakhir disimpan: ${new Date(lastSavedAt).toLocaleString("id-ID")}`, `最終保存: ${new Date(lastSavedAt).toLocaleString()}`)
-                      : tr(lang, "Draft project", "Draf proyek", "下書き案件")}
-                  </p>
-                  <ProjectReviewBar project={currentProject} activeStep="load" />
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="wm-page-head-right">
-            <WarmStatusIcon variant={loadPreview ? "valid" : "neutral"} label={validLabel} />
-            <WarmStatusIcon variant={isDirty ? "unsaved" : "valid"} label={saveStatusLabel} />
+  return (
+    <>
+      <AppWorkspaceShell
+        isParameterOpen={drawerOpen}
+        sidebar={sidebarContent}
+        sidebarTitle={tr(lang, "Load Profile Parameters", "Parameter Profil Beban", "負荷プロファイル設定")}
+        sidebarApplyDisabled={loading || isReadOnly}
+        onCloseSidebar={() => setDrawerOpen(false)}
+        onApplySidebar={() => void handleApplyDrawer()}
+        triggerRef={paramTriggerRef}
+      >
+        <PageHeader
+          title={tr(lang, "Load Profile", "Profil Beban", "負荷プロファイル")}
+          infoLabel={tr(lang, "Project info and collaboration", "Info proyek dan kolaborasi", "案件情報と共有")}
+          infoContent={
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
+                <strong style={{ fontSize: "0.875rem", fontWeight: 600 }}>
+                  {stripRealDataTag(currentProject.project.project_name)}
+                </strong>
+                <span className="chip">{currentProject.project.currency_code}</span>
+              </div>
+              <p className="note" style={{ fontSize: "0.75rem", margin: 0 }}>
+                {lastSavedAt
+                  ? tr(lang, `Last saved: ${new Date(lastSavedAt).toLocaleString()}`, `Terakhir disimpan: ${new Date(lastSavedAt).toLocaleString("id-ID")}`, `最終保存: ${new Date(lastSavedAt).toLocaleString()}`)
+                  : tr(lang, "Draft project", "Draf proyek", "下書き案件")}
+              </p>
+              <ProjectReviewBar project={currentProject} activeStep="load" />
+            </>
+          }
+          statusSlot={
+            <>
+              <WarmStatusIcon variant={loadPreview ? "valid" : "neutral"} label={validLabel} />
+              <WarmStatusIcon variant={isDirty ? "unsaved" : "valid"} label={saveStatusLabel} />
+            </>
+          }
+          parameterOpen={drawerOpen}
+          parameterTriggerRef={paramTriggerRef}
+          onToggleParameter={() => setDrawerOpen((prev) => !prev)}
+          primaryAction={
             <button
               type="button"
-              className="wm-btn-primary"
+              className="wm-btn-charcoal"
               disabled={!isDirty || isReadOnly}
               aria-disabled={!isDirty || isReadOnly}
               onClick={saveDraft}
             >
               {tr(lang, "Save", "Simpan", "保存")}
             </button>
-          </div>
-        </header>
+          }
+        />
 
         {/* Lapis 1: Results-First Main Workspace */}
         {loading && (
-          <div className="state" role="status" style={{ borderRadius: "16px", marginBottom: "1rem" }}>
+          <div className="state" role="status" style={{ borderRadius: "12px", marginBottom: "1rem" }}>
             <p>{tr(lang, "Validating 8,760-step load series in calculation engine...", "Memvalidasi deret beban 8.760 jam di mesin hitung...", "計算エンジンで8,760ステップの負荷系列を検証中...")}</p>
             {slow && <p className="note" style={{ marginTop: "0.5rem" }}>{slowEngineNoteFor(lang)}</p>}
           </div>
         )}
 
         {!loading && errorMsg && (
-          <div className="state bad" role="alert" style={{ borderRadius: "16px", marginBottom: "1rem" }}>
+          <div className="state bad" role="alert" style={{ borderRadius: "12px", marginBottom: "1rem" }}>
             <h3>{tr(lang, "Load data is not valid yet", "Data beban belum valid", "負荷データにエラーがあります")}</h3>
             <p>{errorMsg}</p>
           </div>
         )}
 
         {!loading && !errorMsg && !loadPreview && (
-          <div className="state" style={{ borderRadius: "16px" }}>
+          <div className="state" style={{ borderRadius: "12px" }}>
             <h3>{tr(lang, "No load preview yet", "Belum ada pratinjau beban", "負荷プレビューがまだありません")}</h3>
             <p>
               {tr(
@@ -907,42 +915,10 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
 
         {!loading && loadPreview && (
           <>
-            {/* Unified KPI Card */}
-            <section className="wm-kpi-card" aria-label={tr(lang, "Load summary metrics", "Metrik ringkasan beban", "負荷サマリー指標")}>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Total Energi Beban</span>
-                <strong className="wm-kpi-value">{formatNumber(loadPreview.summary.total_load_kwh / 1000, lang, 0)} MWh/thn</strong>
-                <span className="wm-kpi-sub">{formatNumber(loadPreview.summary.steps_count, lang, 0)} jam</span>
-              </div>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Beban Puncak</span>
-                <strong className="wm-kpi-value">{formatNumber(loadPreview.summary.peak_load_kw, lang, 1)} kW</strong>
-                <span className="wm-kpi-sub">Min: {formatNumber(loadPreview.summary.min_load_kw, lang, 1)} kW</span>
-              </div>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Rata-rata &amp; Load Factor</span>
-                <strong className="wm-kpi-value">{formatNumber(loadPreview.summary.average_load_kw, lang, 0)} kW</strong>
-                <span className="wm-kpi-sub">Load factor: {formatPercent(loadPreview.summary.load_factor, lang, 1)}</span>
-              </div>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Rasio WBP vs LWBP</span>
-                {typeof loadPreview.summary.wbp_share_pct === "number" ? (
-                  <>
-                    <strong className="wm-kpi-value">
-                      {formatNumber(loadPreview.summary.wbp_share_pct, lang, 1)}% / {formatNumber(loadPreview.summary.lwbp_share_pct ?? 100 - loadPreview.summary.wbp_share_pct, lang, 1)}%
-                    </strong>
-                    <span className="wm-kpi-sub">
-                      WBP: {formatNumber((loadPreview.summary.wbp_energy_kwh ?? 0) / 1000, lang, 0)} MWh | LWBP: {formatNumber((loadPreview.summary.lwbp_energy_kwh ?? 0) / 1000, lang, 0)} MWh
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <strong className="wm-kpi-value">Belum dihitung</strong>
-                    <span className="wm-kpi-sub">Zona WBP 18:00-22:00</span>
-                  </>
-                )}
-              </div>
-            </section>
+            <UnifiedKpiCard
+              items={kpiItems}
+              ariaLabel={tr(lang, "Load summary metrics", "Metrik ringkasan beban", "負荷サマリー指標")}
+            />
 
             {/* Primary Visualization Card */}
             <section className="wm-chart-card" aria-labelledby="wm-chart-daily-title">
@@ -950,14 +926,15 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
                 <h2 id="wm-chart-daily-title" className="wm-chart-title">
                   Profil Beban Harian Rata-rata (24 Jam)
                 </h2>
-                <div className="wm-seg-pill" role="group" aria-label={tr(lang, "Display unit", "Satuan tampilan", "表示単位")}>
-                  <button type="button" className="wm-seg-btn" aria-pressed={chartUnit === "kW"} onClick={() => setChartUnit("kW")}>
-                    kW
-                  </button>
-                  <button type="button" className="wm-seg-btn" aria-pressed={chartUnit === "MWh"} onClick={() => setChartUnit("MWh")}>
-                    MWh
-                  </button>
-                </div>
+                <PillTabs
+                  items={[
+                    { key: "kW" as const, label: "kW" },
+                    { key: "MWh" as const, label: "MWh" },
+                  ]}
+                  value={chartUnit}
+                  onChange={setChartUnit}
+                  ariaLabel={tr(lang, "Display unit", "Satuan tampilan", "表示単位")}
+                />
               </div>
               <EChart option={dailyOption} height={300} ariaLabel="Grafik profil beban harian rata-rata 24 jam." />
             </section>
@@ -973,7 +950,7 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
               >
                 <span className="wm-accordion-left">
                   <IconChevronDown size={15} />
-                  <span>Distribusi Detail Bulanan &amp; Variasi</span>
+                  <span className="wm-h3">Distribusi Detail Bulanan &amp; Variasi</span>
                 </span>
                 <span className="wm-accordion-summary">Tampilkan 12 bulan</span>
               </button>
@@ -1003,7 +980,7 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
                     </table>
                   </div>
 
-                  <h3 style={{ fontSize: "0.9375rem", marginBottom: "0.5rem" }}>
+                  <h3 className="wm-h3" style={{ marginBottom: "0.5rem" }}>
                     Peta Panas Beban Tahunan (365 Hari x 24 Jam)
                   </h3>
                   <EChart option={heatmapOption} height={300} ariaLabel="Peta panas beban listrik sepanjang 8.760 jam." />
@@ -1012,7 +989,7 @@ export default function HybridLoadPage({ params }: { params: Promise<{ projectId
             </section>
           </>
         )}
-      </div>
+      </AppWorkspaceShell>
 
       <UnsavedChangesDialog
         open={pendingHref !== null}

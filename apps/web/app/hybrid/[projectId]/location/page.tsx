@@ -3,13 +3,16 @@
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { use, useEffect, useMemo, useRef, useState } from "react";
+import AppWorkspaceShell from "@/components/hybrid/AppWorkspaceShell";
 import EChart, { getChartThemeColors, type EChartsOption } from "@/components/hybrid/EChart";
+import PageHeader from "@/components/hybrid/PageHeader";
 import ParameterProvenanceIcon from "@/components/hybrid/ParameterProvenanceIcon";
+import PillTabs from "@/components/hybrid/PillTabs";
 import ProjectReviewBar from "@/components/hybrid/ProjectReviewBar";
+import UnifiedKpiCard, { type UnifiedKpiItem } from "@/components/hybrid/UnifiedKpiCard";
 import UnsavedChangesDialog from "@/components/hybrid/UnsavedChangesDialog";
-import WarmParameterDrawer from "@/components/hybrid/WarmParameterDrawer";
 import WarmStatusIcon from "@/components/hybrid/WarmStatusIcon";
-import { IconChevronDown, IconClose, IconCopy, IconMapPin, IconSearch, IconSliders } from "@/components/Icons";
+import { IconChevronDown, IconClose, IconCopy, IconMapPin, IconSearch } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { getActiveComponents } from "@/lib/active-components";
 import { ApiError } from "@/lib/api";
@@ -73,7 +76,6 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
   const [errorMsg, setErrorMsg] = useState("");
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [infoOpen, setInfoOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [visualMode, setVisualMode] = useState<"split" | "map" | "chart">("split");
   const [pendingHref, setPendingHref] = useState<string | null>(null);
@@ -104,7 +106,6 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
   } | null>(null);
 
   const paramTriggerRef = useRef<HTMLButtonElement>(null);
-  const infoWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     fetchHybridPresets().then(setPresets).catch(() => {});
@@ -139,20 +140,12 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
         e.preventDefault();
         if (locationDirty && !isReadOnly) saveDraft();
       }
-      if (e.key === "Escape" && infoOpen) setInfoOpen(false);
-    }
-    function onMouseDown(e: MouseEvent) {
-      if (infoOpen && infoWrapRef.current && !infoWrapRef.current.contains(e.target as Node)) {
-        setInfoOpen(false);
-      }
     }
     window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("mousedown", onMouseDown);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("mousedown", onMouseDown);
     };
-  }, [locationDirty, isReadOnly, saveDraft, infoOpen]);
+  }, [locationDirty, isReadOnly, saveDraft]);
 
   useEffect(() => {
     if (project && drawerOpen) {
@@ -407,16 +400,55 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
     ? tr(lang, "Unsaved changes", "Perubahan belum disimpan", "未保存の変更")
     : tr(lang, "Saved", "Tersimpan", "保存済み");
 
-  return (
+  const kpiItems: UnifiedKpiItem[] = weatherPreview
+    ? [
+        {
+          label: "GHI Tahunan",
+          value: `${formatNumber(weatherPreview.annual_summary.total_ghi_kwh_m2, lang, 0)} kWh/m2`,
+          sub: weatherPreview.weather_source.dataset ?? "PVGIS-ERA5",
+        },
+        {
+          label: "DNI Tahunan",
+          value: `${formatNumber(weatherPreview.annual_summary.total_dni_kwh_m2, lang, 0)} kWh/m2`,
+          sub: `DHI: ${formatNumber(weatherPreview.annual_summary.total_dhi_kwh_m2, lang, 0)} kWh/m2`,
+        },
+        {
+          label: "Suhu Udara Rata-rata",
+          value: `${formatNumber(weatherPreview.annual_summary.avg_temp_c, lang, 1)} C`,
+          sub: `Min ${weatherPreview.annual_summary.min_temp_c} C / Maks ${weatherPreview.annual_summary.max_temp_c} C`,
+        },
+        {
+          label: "Elevasi & Angin",
+          value: `${weatherPreview.weather_source.elevation_m ?? "-"} m`,
+          sub: `Angin rata-rata ${weatherPreview.annual_summary.avg_wind_m_s} m/s`,
+        },
+      ]
+    : [
+        {
+          label: "Koordinat Aktif",
+          value: formattedActiveCoords,
+          sub: currentProject.project.timezone,
+        },
+        {
+          label: "Sumber Cuaca",
+          value: currentProject.simulation.weather_source === "pvgis_tmy" ? "PVGIS v5.3 TMY" : "Berkas Kustom",
+          sub: "Deret 8.760 jam",
+        },
+        {
+          label: "Elevasi",
+          value: `${currentProject.project.elevation_m ?? "-"} m`,
+          sub: "Diatas permukaan laut",
+        },
+        {
+          label: "Status Cuaca",
+          value: "Belum ditarik",
+          sub: "Klik Parameter atau Tarik Data",
+        },
+      ];
+
+  const sidebarContent = (
     <>
-      <WarmParameterDrawer
-        open={drawerOpen}
-        triggerRef={paramTriggerRef}
-        applyDisabled={loading || isReadOnly}
-        onClose={() => setDrawerOpen(false)}
-        onApply={() => void handleApplyDrawer()}
-      >
-        {/* Lapis 2: Lokasi & Sumber Cuaca (terbuka default) */}
+      {/* Lapis 2: Lokasi & Sumber Cuaca (terbuka default) */}
         <div className="wm-drawer-section">
           <button
             type="button"
@@ -723,76 +755,69 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
             </div>
           )}
         </div>
-      </WarmParameterDrawer>
+    </>
+  );
 
-      <div className={`wm-workspace${drawerOpen ? " is-shifted" : ""}`}>
-        {/* Compact Single-Row Page Header */}
-        <header className="wm-page-head no-print">
-          <div className="wm-page-head-left">
-            <h1 className="wm-page-title">{tr(lang, "Location & Weather", "Lokasi & Cuaca", "地点・気象")}</h1>
-            <button
-              ref={paramTriggerRef}
-              type="button"
-              className="wm-param-toggle"
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen((prev) => !prev)}
-            >
-              <IconSliders size={14} />
-              <span>{tr(lang, "Parameters", "Parameter", "パラメータ")}</span>
-            </button>
-            <span className="wm-hint-muted">
-              {tr(lang, "Click to set site & weather", "Klik untuk atur lokasi", "クリックして地点設定")}
-            </span>
-            <div className="wm-info-wrap" ref={infoWrapRef}>
-              <button
-                type="button"
-                className="wm-icon-circle-btn"
-                aria-label={tr(lang, "Project info and collaboration", "Info proyek dan kolaborasi", "案件情報と共有")}
-                aria-expanded={infoOpen}
-                onClick={() => setInfoOpen((prev) => !prev)}
-              >
-                i
-              </button>
-              {infoOpen && (
-                <div className="wm-info-popover" role="dialog" aria-label={tr(lang, "Project metadata", "Metadata proyek", "案件メタデータ")}>
-                  <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
-                    <strong style={{ fontSize: "0.875rem" }}>{stripRealDataTag(currentProject.project.project_name)}</strong>
-                    <span className="chip">{currentProject.project.currency_code}</span>
-                  </div>
-                  <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
-                    <span className="note tabular-nums" style={{ fontSize: "0.75rem" }}>{formattedActiveCoords}</span>
-                    <button type="button" className="btn ghost btn-sm" onClick={() => void handleCopyCoordinates()}>
-                      <IconCopy size={13} /> {tr(lang, "Copy", "Salin", "コピー")}
-                    </button>
-                  </div>
-                  {lastSavedAt && (
-                    <p className="note" style={{ fontSize: "0.75rem" }}>
-                      Terakhir disimpan: {new Date(lastSavedAt).toLocaleString("id-ID")}
-                    </p>
-                  )}
-                  <ProjectReviewBar project={currentProject} activeStep="location" />
-                </div>
+  return (
+    <>
+      <AppWorkspaceShell
+        isParameterOpen={drawerOpen}
+        sidebar={sidebarContent}
+        sidebarTitle={tr(lang, "Location & Weather Parameters", "Parameter Lokasi & Cuaca", "地点・気象パラメータ")}
+        sidebarApplyDisabled={loading || isReadOnly}
+        onCloseSidebar={() => setDrawerOpen(false)}
+        onApplySidebar={() => void handleApplyDrawer()}
+        triggerRef={paramTriggerRef}
+      >
+        <PageHeader
+          title={tr(lang, "Location & Weather", "Lokasi & Cuaca", "地点・気象")}
+          infoLabel={tr(lang, "Project info and collaboration", "Info proyek dan kolaborasi", "案件情報と共有")}
+          infoContent={
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
+                <strong style={{ fontSize: "0.875rem", fontWeight: 600 }}>
+                  {stripRealDataTag(currentProject.project.project_name)}
+                </strong>
+                <span className="chip">{currentProject.project.currency_code}</span>
+              </div>
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+                <span className="wm-mono" style={{ fontSize: "0.75rem" }}>{formattedActiveCoords}</span>
+                <button type="button" className="btn ghost btn-sm" onClick={() => void handleCopyCoordinates()}>
+                  <IconCopy size={13} /> {tr(lang, "Copy", "Salin", "コピー")}
+                </button>
+              </div>
+              {lastSavedAt && (
+                <p className="note" style={{ fontSize: "0.75rem", margin: 0 }}>
+                  Terakhir disimpan: {new Date(lastSavedAt).toLocaleString("id-ID")}
+                </p>
               )}
-            </div>
-          </div>
-
-          <div className="wm-page-head-right">
-            <WarmStatusIcon variant={weatherPreview ? "valid" : "neutral"} label={validLabel} />
-            <WarmStatusIcon variant={locationDirty ? "unsaved" : "valid"} label={saveStatusLabel} />
+              <ProjectReviewBar project={currentProject} activeStep="location" />
+            </>
+          }
+          statusSlot={
+            <>
+              <WarmStatusIcon variant={weatherPreview ? "valid" : "neutral"} label={validLabel} />
+              <WarmStatusIcon variant={locationDirty ? "unsaved" : "valid"} label={saveStatusLabel} />
+            </>
+          }
+          parameterOpen={drawerOpen}
+          parameterTriggerRef={paramTriggerRef}
+          onToggleParameter={() => setDrawerOpen((prev) => !prev)}
+          primaryAction={
             <button
               type="button"
-              className="wm-btn-primary"
+              className="wm-btn-charcoal"
               disabled={!locationDirty || isReadOnly}
               aria-disabled={!locationDirty || isReadOnly}
               onClick={saveDraft}
             >
               {tr(lang, "Save", "Simpan", "保存")}
             </button>
-          </div>
-        </header>
+          }
+        />
 
         {!active.pv && (
-          <div className="warn" role="note" style={{ borderRadius: "16px", marginBottom: "1rem" }}>
+          <div className="warn" role="note" style={{ borderRadius: "12px", marginBottom: "1rem" }}>
             <p style={{ margin: 0 }}>
               {tr(
                 lang,
@@ -804,68 +829,20 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
           </div>
         )}
 
-        {/* Unified KPI Card */}
-        <section className="wm-kpi-card" aria-label={tr(lang, "Location and weather summary", "Ringkasan lokasi dan cuaca", "地点・気象サマリー")}>
-          {weatherPreview ? (
-            <>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">GHI Tahunan</span>
-                <strong className="wm-kpi-value">{formatNumber(weatherPreview.annual_summary.total_ghi_kwh_m2, lang, 0)} kWh/m2</strong>
-                <span className="wm-kpi-sub">{weatherPreview.weather_source.dataset ?? "PVGIS-ERA5"}</span>
-              </div>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">DNI Tahunan</span>
-                <strong className="wm-kpi-value">{formatNumber(weatherPreview.annual_summary.total_dni_kwh_m2, lang, 0)} kWh/m2</strong>
-                <span className="wm-kpi-sub">DHI: {formatNumber(weatherPreview.annual_summary.total_dhi_kwh_m2, lang, 0)} kWh/m2</span>
-              </div>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Suhu Udara Rata-rata</span>
-                <strong className="wm-kpi-value">{formatNumber(weatherPreview.annual_summary.avg_temp_c, lang, 1)} C</strong>
-                <span className="wm-kpi-sub">Min {weatherPreview.annual_summary.min_temp_c} C / Maks {weatherPreview.annual_summary.max_temp_c} C</span>
-              </div>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Elevasi &amp; Angin</span>
-                <strong className="wm-kpi-value">{weatherPreview.weather_source.elevation_m ?? "-"} m</strong>
-                <span className="wm-kpi-sub">Angin rata-rata {weatherPreview.annual_summary.avg_wind_m_s} m/s</span>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Koordinat Aktif</span>
-                <strong className="wm-kpi-value" style={{ fontSize: "1.125rem" }}>{formattedActiveCoords}</strong>
-                <span className="wm-kpi-sub">{currentProject.project.timezone}</span>
-              </div>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Sumber Cuaca</span>
-                <strong className="wm-kpi-value" style={{ fontSize: "1.125rem" }}>
-                  {currentProject.simulation.weather_source === "pvgis_tmy" ? "PVGIS v5.3 TMY" : "Berkas Kustom"}
-                </strong>
-                <span className="wm-kpi-sub">Deret 8.760 jam</span>
-              </div>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Elevasi</span>
-                <strong className="wm-kpi-value">{currentProject.project.elevation_m ?? "-"} m</strong>
-                <span className="wm-kpi-sub">Diatas permukaan laut</span>
-              </div>
-              <div className="wm-kpi-cell">
-                <span className="wm-kpi-label">Status Cuaca</span>
-                <strong className="wm-kpi-value" style={{ fontSize: "1.125rem" }}>Belum ditarik</strong>
-                <span className="wm-kpi-sub">Klik Parameter atau Tarik Data</span>
-              </div>
-            </>
-          )}
-        </section>
+        <UnifiedKpiCard
+          items={kpiItems}
+          ariaLabel={tr(lang, "Location and weather summary", "Ringkasan lokasi dan cuaca", "地点・気象サマリー")}
+        />
 
         {loading && (
-          <div className="state" role="status" style={{ borderRadius: "16px", marginBottom: "1rem" }}>
+          <div className="state" role="status" style={{ borderRadius: "12px", marginBottom: "1rem" }}>
             <p>{tr(lang, "Contacting calculation engine and PVGIS v5.3 TMY...", "Menghubungi mesin hitung dan PVGIS v5.3 TMY...", "計算エンジンおよび PVGIS v5.3 TMY に接続中...")}</p>
             {slow && <p className="note" style={{ marginTop: "0.5rem" }}>{slowEngineNoteFor(lang)}</p>}
           </div>
         )}
 
         {!loading && errorMsg && (
-          <div className="state bad" role="alert" style={{ borderRadius: "16px", marginBottom: "1rem" }}>
+          <div className="state bad" role="alert" style={{ borderRadius: "12px", marginBottom: "1rem" }}>
             <h3>{tr(lang, "Failed to fetch weather data", "Gagal mengambil data cuaca", "気象データの取得に失敗しました")}</h3>
             <p>{errorMsg}</p>
           </div>
@@ -878,21 +855,20 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
               {tr(lang, "Site Map & Monthly Irradiance", "Peta Lokasi & Radiasi Bulanan", "地点マップ・月別日射量")}
             </h2>
             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
-              <div className="wm-seg-pill" role="group" aria-label={tr(lang, "Visual view", "Mode tampilan", "表示切替")}>
-                <button type="button" className="wm-seg-btn" aria-pressed={visualMode === "split"} onClick={() => setVisualMode("split")}>
-                  {tr(lang, "Split", "Peta & Grafik", "両方")}
-                </button>
-                <button type="button" className="wm-seg-btn" aria-pressed={visualMode === "map"} onClick={() => setVisualMode("map")}>
-                  {tr(lang, "Map", "Peta", "地図")}
-                </button>
-                <button type="button" className="wm-seg-btn" aria-pressed={visualMode === "chart"} onClick={() => setVisualMode("chart")}>
-                  {tr(lang, "Chart", "Grafik", "グラフ")}
-                </button>
-              </div>
+              <PillTabs
+                items={[
+                  { key: "split" as const, label: tr(lang, "Split", "Peta & Grafik", "両方") },
+                  { key: "map" as const, label: tr(lang, "Map", "Peta", "地図") },
+                  { key: "chart" as const, label: tr(lang, "Chart", "Grafik", "グラフ") },
+                ]}
+                value={visualMode}
+                onChange={setVisualMode}
+                ariaLabel={tr(lang, "Visual view", "Mode tampilan", "表示切替")}
+              />
               {!weatherPreview && (
                 <button
                   type="button"
-                  className="wm-btn-primary"
+                  className="wm-btn-outlined"
                   disabled={loading}
                   onClick={() => void fetchWeatherFor(currentProject)}
                 >
@@ -949,7 +925,7 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
                       </p>
                       <button
                         type="button"
-                        className="wm-btn-primary"
+                        className="wm-btn-charcoal"
                         disabled={loading}
                         onClick={() => void fetchWeatherFor(currentProject)}
                       >
@@ -972,10 +948,10 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
             aria-controls="wm-loc-details-panel"
             onClick={() => setDetailsOpen((prev) => !prev)}
           >
-            <span className="wm-accordion-left">
-              <IconChevronDown size={15} />
-              <span>{tr(lang, "Monthly Irradiance & Temperature Table", "Tabel Detail Radiasi & Suhu Bulanan", "月別日射量・気温データ表")}</span>
-            </span>
+              <span className="wm-accordion-left">
+                <IconChevronDown size={15} />
+                <span className="wm-h3">{tr(lang, "Monthly Irradiance & Temperature Table", "Tabel Detail Radiasi & Suhu Bulanan", "月別日射量・気温データ表")}</span>
+              </span>
             <span className="wm-accordion-summary">
               {weatherPreview ? `12 bln · ${weatherPreview.weather_source.period ?? "TMY"}` : currentProject.project.timezone}
             </span>
@@ -1014,7 +990,7 @@ export default function HybridLocationPage({ params }: { params: Promise<{ proje
             </div>
           )}
         </section>
-      </div>
+      </AppWorkspaceShell>
 
       <UnsavedChangesDialog
         open={pendingHref !== null}
