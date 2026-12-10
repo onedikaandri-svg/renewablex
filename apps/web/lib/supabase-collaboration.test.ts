@@ -265,4 +265,53 @@ describe("supabase-collaboration", () => {
       "hybrid_reopen_project_revision",
     ]);
   });
+
+  it("menolak userId kosong tanpa memanggil upsert", async () => {
+    const project = buildSampleProject("44444444-4444-4444-8444-444444444444");
+    let upsertCalled = false;
+    const { client } = makeFakeCollabSupabase();
+    const guarded = {
+      ...client,
+      from() {
+        const chain = (client.from as () => Record<string, unknown>)();
+        return {
+          ...chain,
+          upsert: async () => {
+            upsertCalled = true;
+            return { error: null };
+          },
+        };
+      },
+    };
+    await expect(upsertCloudProject(guarded, "   ", project)).rejects.toThrow("Sesi login berakhir");
+    expect(upsertCalled).toBe(false);
+  });
+
+  it("menolak preflight saat baris cloud milik akun lain", async () => {
+    const project = buildSampleProject("55555555-5555-4555-8555-555555555555");
+    const { client } = makeFakeCollabSupabase({
+      existingRow: { id: project.id, owner_id: "akun-lain", status: "draft", revision: 1 },
+    });
+    await expect(upsertCloudProject(client, "user-1", project)).rejects.toThrow("milik akun lain");
+  });
+
+  it("memetakan galat RLS personal menjadi pesan sesi yang jelas", async () => {
+    const project = buildSampleProject("66666666-6666-4666-8666-666666666666");
+    const { client } = makeFakeCollabSupabase({
+      upsertErrorMsg: 'new row violates row-level security policy for table "hybrid_projects"',
+    });
+    await expect(upsertCloudProject(client, "user-1", project)).rejects.toThrow(
+      "Sesi login tidak cocok",
+    );
+  });
+
+  it("memetakan galat RLS organisasi menjadi pesan hak tulis", async () => {
+    const project = buildSampleProject("77777777-7777-4777-8777-777777777777");
+    const { client } = makeFakeCollabSupabase({
+      upsertErrorMsg: 'new row violates row-level security policy for table "hybrid_projects"',
+    });
+    await expect(upsertCloudProject(client, "user-1", project, null, "org-1")).rejects.toThrow(
+      "tidak punya hak tulis",
+    );
+  });
 });

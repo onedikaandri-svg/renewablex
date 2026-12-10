@@ -636,6 +636,16 @@ export async function saveCloudSimulationRun(
   }
 }
 
+function isRowLevelSecurityError(message: string): boolean {
+  const normalized = message.toLowerCase();
+  return (
+    normalized.includes("row-level security") ||
+    normalized.includes("row level security") ||
+    normalized.includes("new row violates") ||
+    normalized.includes("42501")
+  );
+}
+
 export async function upsertCloudProject(
   client: SupabaseLikeClient,
   userId: string,
@@ -643,6 +653,10 @@ export async function upsertCloudProject(
   proposalMeta?: ReportProposalMeta | null,
   organizationId?: string | null,
 ): Promise<string> {
+  const trimmedUserId = (userId ?? "").trim();
+  if (!trimmedUserId) {
+    throw new Error("Sesi login berakhir. Silakan login ulang lalu coba Simpan lagi.");
+  }
   const cloudProjectId = resolveCloudProjectId(project.id);
   const prepared = prepareProjectConfigForCloud({ ...project, id: cloudProjectId });
   const projectName = prepared.configJson.project.project_name.trim().slice(0, 160) || "Proyek Hybrid";
@@ -691,8 +705,14 @@ export async function upsertCloudProject(
     proposal_meta_json: proposalMeta ?? {},
   };
 
+  if (existingRow?.owner_id && existingRow.owner_id !== trimmedUserId) {
+    throw new Error(
+      "Proyek cloud ini tercatat milik akun lain. Duplikat proyek lalu simpan sebagai salinan baru, atau login dengan akun pemiliknya.",
+    );
+  }
+
   if (!existingRow) {
-    rowPayload.owner_id = userId;
+    rowPayload.owner_id = trimmedUserId;
     if (resolvedOrgId !== null) {
       rowPayload.organization_id = resolvedOrgId;
     }
@@ -707,6 +727,16 @@ export async function upsertCloudProject(
       throw new CloudSyncConflictError(
         "PROJECT_LOCKED",
         "Proyek sedang terkunci karena berstatus Menunggu Review atau Disetujui (ACC). Buka revisi baru terlebih dahulu untuk mengubahnya.",
+      );
+    }
+    if (isRowLevelSecurityError(msg)) {
+      if (resolvedOrgId) {
+        throw new Error(
+          "Akun ini tidak punya hak tulis di workspace tersebut. Minta admin menaikkan peran ke engineer, atau pindahkan proyek ke Personal.",
+        );
+      }
+      throw new Error(
+        "Sesi login tidak cocok dengan pemilik proyek. Logout lalu login ulang, pastikan hanya satu akun aktif, lalu coba Simpan lagi.",
       );
     }
     throw new Error(`Simpan proyek ke cloud gagal: ${msg}`);
