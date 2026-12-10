@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useState, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { IconChevronLeft, IconChevronRight } from "@/components/Icons";
+import AppWorkspaceShell from "@/components/hybrid/AppWorkspaceShell";
+import PageHeader from "@/components/hybrid/PageHeader";
 import ProjectReviewBar from "@/components/hybrid/ProjectReviewBar";
 import UnsavedChangesDialog from "@/components/hybrid/UnsavedChangesDialog";
 import WarmStatusIcon from "@/components/hybrid/WarmStatusIcon";
@@ -62,6 +64,16 @@ export default function HybridShell({
   onSaveAndContinue,
   onDiscardAndContinue,
   nextVariant = "primary",
+  isParameterOpen = false,
+  sidebar,
+  sidebarTitle,
+  sidebarApplyLabel,
+  sidebarApplyDisabled,
+  onCloseSidebar,
+  onApplySidebar,
+  onToggleParameter,
+  parameterTriggerRef,
+  primaryAction,
   children,
 }: {
   project: HybridProjectConfig;
@@ -75,6 +87,16 @@ export default function HybridShell({
   onSaveAndContinue?: () => void;
   onDiscardAndContinue?: () => void;
   nextVariant?: "primary" | "ghost";
+  isParameterOpen?: boolean;
+  sidebar?: ReactNode;
+  sidebarTitle?: string;
+  sidebarApplyLabel?: string;
+  sidebarApplyDisabled?: boolean;
+  onCloseSidebar?: () => void;
+  onApplySidebar?: () => void;
+  onToggleParameter?: () => void;
+  parameterTriggerRef?: RefObject<HTMLButtonElement | null>;
+  primaryAction?: ReactNode;
   children: ReactNode;
 }) {
   const { lang } = usePreferences();
@@ -106,21 +128,42 @@ export default function HybridShell({
 
   return (
     <>
-      <div className="page-head no-print">
-        <div>
-          <p className="eyebrow">
-            {stripRealDataTag(project.project.project_name)} ({project.project.currency_code})
-          </p>
-          <h1>{title}</h1>
-          <p className="lead">{subtitle}</p>
-        </div>
-        <div className="actions-inline" style={{ justifyContent: "flex-end" }}>
-          <ViabilityChip status={result?.finance_summary?.viability_status ?? null} stale={isStale} />
-          {!isReadOnly && saveControl}
-        </div>
-      </div>
-
-      <ProjectReviewBar project={project} activeStep={activeStep} />
+      <AppWorkspaceShell
+        isParameterOpen={isParameterOpen}
+        sidebar={sidebar}
+        sidebarTitle={sidebarTitle}
+        sidebarApplyLabel={sidebarApplyLabel}
+        sidebarApplyDisabled={sidebarApplyDisabled}
+        onCloseSidebar={onCloseSidebar}
+        onApplySidebar={onApplySidebar}
+        triggerRef={parameterTriggerRef}
+      >
+        <PageHeader
+          title={title}
+          infoLabel={tr(lang, "Project info and collaboration", "Info proyek dan kolaborasi", "案件情報と共有")}
+          infoContent={
+            <>
+              <div style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", alignItems: "center" }}>
+                <strong style={{ fontSize: "0.875rem", fontWeight: 600 }}>
+                  {stripRealDataTag(project.project.project_name)}
+                </strong>
+                <span className="chip">{project.project.currency_code}</span>
+              </div>
+              {subtitle && (
+                <p className="note" style={{ fontSize: "0.75rem", margin: 0, lineHeight: 1.45 }}>
+                  {subtitle}
+                </p>
+              )}
+              <ProjectReviewBar project={project} activeStep={activeStep} />
+            </>
+          }
+          statusSlot={<ViabilityChip status={result?.finance_summary?.viability_status ?? null} stale={isStale} />}
+          secondaryActions={!isReadOnly ? saveControl : undefined}
+          parameterOpen={sidebar ? isParameterOpen : undefined}
+          parameterTriggerRef={parameterTriggerRef}
+          onToggleParameter={sidebar ? onToggleParameter : undefined}
+          primaryAction={primaryAction}
+        />
 
       {isViewer ? (
         <div className="warn no-print" role="status" style={{ marginBottom: "0.75rem" }}>
@@ -189,7 +232,7 @@ export default function HybridShell({
           {prevStep && (
             <Link
               href={prevStep.href(project.id)}
-              className="btn ghost"
+              className="wm-btn-outlined"
               onClick={(e) => handleNavClick(e, prevStep.href(project.id))}
             >
               <IconChevronLeft size={15} />
@@ -206,7 +249,7 @@ export default function HybridShell({
           {nextStep && (
             <Link
               href={nextStep.href(project.id)}
-              className={`btn ${nextVariant}`}
+              className={nextVariant === "primary" ? "wm-btn-charcoal" : "wm-btn-outlined"}
               onClick={(e) => handleNavClick(e, nextStep.href(project.id))}
             >
               {tr(
@@ -220,6 +263,7 @@ export default function HybridShell({
           )}
         </div>
       </div>
+      </AppWorkspaceShell>
 
       <UnsavedChangesDialog
         open={pendingHref !== null}

@@ -9,9 +9,9 @@ const STEPS_GUIDE = [
     titleId: "Proyek",
     titleEn: "Projects",
     titleJa: "プロジェクト一覧",
-    descId: "Bikin proyek baru, muat contoh [REAL DATA], duplikat skenario, atau simpan/buka file .hybrid.json.",
-    descEn: "Create a project, load the [REAL DATA] sample, duplicate scenarios, or import/export .hybrid.json.",
-    descJa: "新規作成、[REAL DATA]サンプル読込、シナリオ複製、または .hybrid.json の保存・読込を行います。",
+    descId: "Bikin proyek baru, muat contoh bawaan, duplikat skenario, atau simpan/buka file .hybrid.json.",
+    descEn: "Create a project, load the built-in sample, duplicate scenarios, or import/export .hybrid.json.",
+    descJa: "新規作成、サンプル読込、シナリオ複製、または .hybrid.json の保存・読込を行います。",
   },
   {
     num: 2,
