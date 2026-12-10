@@ -1,12 +1,21 @@
 import type { PlatformRole } from "@/lib/admin-client";
+import type { ProjectAccessRole } from "@/lib/admin-project-inspector-service";
 import type { FeedbackCategory, FeedbackStatus } from "@/lib/feedback-service";
 
-export type AdminTabKey = "overview" | "users" | "organizations" | "feedback" | "team" | "audit";
+export type AdminTabKey =
+  | "overview"
+  | "users"
+  | "organizations"
+  | "errors"
+  | "feedback"
+  | "team"
+  | "audit";
 
 export const ADMIN_TAB_LABELS: Record<AdminTabKey, string> = {
   overview: "Ringkasan",
   users: "Pengguna",
   organizations: "Organisasi",
+  errors: "Log Error",
   feedback: "Feedback",
   team: "Tim Admin",
   audit: "Audit Log",
@@ -26,12 +35,29 @@ export function getPlatformRoleLabel(role: PlatformRole | null | undefined): str
 export function getVisibleAdminTabs(role: PlatformRole | null | undefined): AdminTabKey[] {
   if (!role) return [];
   if (role === "platform_support") {
-    return ["overview", "users", "organizations", "feedback"];
+    return ["overview", "users", "organizations", "errors", "feedback"];
   }
   if (role === "platform_admin") {
-    return ["overview", "users", "organizations", "feedback", "audit"];
+    return ["overview", "users", "organizations", "errors", "feedback", "audit"];
   }
-  return ["overview", "users", "organizations", "feedback", "team", "audit"];
+  return ["overview", "users", "organizations", "errors", "feedback", "team", "audit"];
+}
+
+export function canInspectAdminProjects(role: PlatformRole | null | undefined): boolean {
+  return role === "platform_owner" || role === "platform_admin";
+}
+
+const PROJECT_ACCESS_ROLE_LABELS: Record<ProjectAccessRole, string> = {
+  owner: "Pemilik",
+  organization: "Organisasi",
+  shared: "Dibagikan",
+};
+
+export function getProjectAccessRoleLabel(
+  role: ProjectAccessRole | string | null | undefined,
+): string {
+  if (!role) return "Lainnya";
+  return PROJECT_ACCESS_ROLE_LABELS[role as ProjectAccessRole] ?? "Lainnya";
 }
 
 const FEEDBACK_CATEGORY_LABELS: Record<FeedbackCategory, string> = {

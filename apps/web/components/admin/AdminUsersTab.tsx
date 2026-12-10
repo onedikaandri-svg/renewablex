@@ -1,16 +1,24 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
   IconChevronLeft,
   IconChevronRight,
+  IconClose,
   IconRefreshCw,
   IconSearch,
 } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
 import { fetchAdminJson, type PlatformRole } from "@/lib/admin-client";
+import type { AdminAccessibleProjectRow } from "@/lib/admin-project-inspector-service";
 import type { AdminUserRow, PaginatedResult } from "@/lib/admin-queries";
-import { formatAdminDateTime, getPlatformRoleLabel } from "@/lib/admin-ui-helpers";
+import {
+  canInspectAdminProjects,
+  formatAdminDateTime,
+  getPlatformRoleLabel,
+  getProjectAccessRoleLabel,
+} from "@/lib/admin-ui-helpers";
 
 interface AdminUsersTabProps {
   accessToken: string;
@@ -37,6 +45,10 @@ export default function AdminUsersTab({
   const [suspendReason, setSuspendReason] = useState("");
   const [suspendValidationError, setSuspendValidationError] = useState<string | null>(null);
   const [actionUserId, setActionUserId] = useState<string | null>(null);
+  const [projectsModalUser, setProjectsModalUser] = useState<AdminUserRow | null>(null);
+  const [userProjects, setUserProjects] = useState<AdminAccessibleProjectRow[]>([]);
+  const [projectsLoading, setProjectsLoading] = useState(false);
+  const [projectsError, setProjectsError] = useState<string | null>(null);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -65,6 +77,37 @@ export default function AdminUsersTab({
   useEffect(() => {
     void loadUsers();
   }, [loadUsers]);
+
+  useEffect(() => {
+    if (!projectsModalUser) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        setProjectsModalUser(null);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [projectsModalUser]);
+
+  async function openUserProjectsModal(row: AdminUserRow) {
+    setProjectsModalUser(row);
+    setUserProjects([]);
+    setProjectsError(null);
+    setProjectsLoading(true);
+
+    const res = await fetchAdminJson<{ projects: AdminAccessibleProjectRow[] }>(
+      `/api/admin/users/${encodeURIComponent(row.id)}/projects`,
+      accessToken,
+    );
+    if (!res.ok) {
+      setProjectsError(res.message);
+      setProjectsLoading(false);
+      return;
+    }
+
+    setUserProjects(res.data.projects);
+    setProjectsLoading(false);
+  }
 
   function handleSearchSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -139,8 +182,7 @@ export default function AdminUsersTab({
     void loadUsers();
   }
 
-  const canManageUsers =
-    currentUserRole === "platform_owner" || currentUserRole === "platform_admin";
+  const canManageUsers = canInspectAdminProjects(currentUserRole);
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   return (
@@ -374,26 +416,41 @@ export default function AdminUsersTab({
                       {formatAdminDateTime(row.createdAt)}
                     </td>
                     <td className="admin-num tabular-nums" style={{ padding: "0.65rem 0.75rem", textAlign: "right", whiteSpace: "nowrap" }}>
-                      {!canActOnRow ? (
+                      {!canManageUsers && !canActOnRow ? (
                         <span className="note">-</span>
-                      ) : row.isSuspended ? (
-                        <button
-                          type="button"
-                          className="btn ghost btn-sm"
-                          disabled={isRowBusy}
-                          onClick={() => void handleUnsuspend(row)}
-                        >
-                          {isRowBusy ? "Memproses..." : "Aktifkan"}
-                        </button>
                       ) : (
-                        <button
-                          type="button"
-                          className="btn ghost btn-sm"
-                          disabled={isRowBusy}
-                          onClick={() => openSuspendForm(row)}
-                        >
-                          Suspend
-                        </button>
+                        <div style={{ display: "inline-flex", gap: "0.4rem", alignItems: "center", justifyContent: "flex-end" }}>
+                          {canManageUsers && (
+                            <button
+                              type="button"
+                              className="btn ghost btn-sm"
+                              onClick={() => void openUserProjectsModal(row)}
+                            >
+                              Proyek
+                            </button>
+                          )}
+                          {canActOnRow && (
+                            row.isSuspended ? (
+                              <button
+                                type="button"
+                                className="btn ghost btn-sm"
+                                disabled={isRowBusy}
+                                onClick={() => void handleUnsuspend(row)}
+                              >
+                                {isRowBusy ? "Memproses..." : "Aktifkan"}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                className="btn ghost btn-sm"
+                                disabled={isRowBusy}
+                                onClick={() => openSuspendForm(row)}
+                              >
+                                Suspend
+                              </button>
+                            )
+                          )}
+                        </div>
                       )}
                     </td>
                   </tr>
@@ -437,6 +494,152 @@ export default function AdminUsersTab({
               <span>Berikutnya</span>
               <IconChevronRight size={14} />
             </button>
+          </div>
+        </div>
+      )}
+
+      {projectsModalUser && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="admin-user-projects-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setProjectsModalUser(null);
+          }}
+          style={{
+            position: "fixed",
+            inset: 0,
+            zIndex: 1000,
+            display: "grid",
+            placeItems: "center",
+            padding: "1rem",
+            background: "rgba(6, 27, 49, 0.55)",
+          }}
+        >
+          <div
+            className="card"
+            style={{
+              maxWidth: "48rem",
+              width: "100%",
+              maxHeight: "90vh",
+              overflowY: "auto",
+              padding: "1.25rem",
+              background: "var(--surface)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-md)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                justifyContent: "space-between",
+                gap: "0.75rem",
+                marginBottom: "0.85rem",
+              }}
+            >
+              <div>
+                <h3 id="admin-user-projects-title" style={{ margin: 0 }}>
+                  Proyek Pengguna
+                </h3>
+                <p className="note" style={{ margin: "0.2rem 0 0" }}>
+                  {projectsModalUser.email || projectsModalUser.id}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-sm btn-icon ghost"
+                style={{ minWidth: "44px", minHeight: "44px" }}
+                aria-label="Tutup dialog proyek pengguna"
+                onClick={() => setProjectsModalUser(null)}
+              >
+                <IconClose size={16} />
+              </button>
+            </div>
+
+            {projectsError && (
+              <div
+                role="alert"
+                style={{
+                  padding: "0.75rem 1rem",
+                  borderRadius: "var(--radius-md)",
+                  background: "var(--errbg)",
+                  color: "var(--errtext)",
+                  marginBottom: "0.85rem",
+                  fontSize: "0.875rem",
+                }}
+              >
+                {projectsError}
+              </div>
+            )}
+
+            {projectsLoading ? (
+              <p className="note">Memuat daftar proyek pengguna...</p>
+            ) : !projectsError && userProjects.length === 0 ? (
+              <p className="note">Pengguna ini belum memiliki atau terhubung ke proyek mana pun.</p>
+            ) : (
+              <div style={{ overflowX: "auto", width: "100%" }}>
+                <table
+                  className="admin-table"
+                  style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.875rem" }}
+                >
+                  <thead>
+                    <tr style={{ borderBottom: "1px solid var(--border)", textAlign: "left" }}>
+                      <th style={{ padding: "0.55rem 0.65rem" }}>Proyek</th>
+                      <th style={{ padding: "0.55rem 0.65rem" }}>Akses</th>
+                      <th style={{ padding: "0.55rem 0.65rem" }}>Status</th>
+                      <th className="admin-num" style={{ padding: "0.55rem 0.65rem", textAlign: "right" }}>
+                        Simulasi
+                      </th>
+                      <th style={{ padding: "0.55rem 0.65rem" }}>Diperbarui</th>
+                      <th className="admin-num" style={{ padding: "0.55rem 0.65rem", textAlign: "right" }}>
+                        Aksi
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {userProjects.map((project) => (
+                      <tr key={project.id} style={{ borderBottom: "1px solid var(--border)" }}>
+                        <td style={{ padding: "0.6rem 0.65rem" }}>
+                          <div style={{ fontWeight: 600 }}>{project.projectName}</div>
+                          {project.organizationName && (
+                            <div className="note" style={{ fontSize: "0.75rem", marginTop: "0.15rem" }}>
+                              {project.organizationName}
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ padding: "0.6rem 0.65rem" }}>
+                          <span className="chip">{getProjectAccessRoleLabel(project.accessRole)}</span>
+                        </td>
+                        <td style={{ padding: "0.6rem 0.65rem" }}>
+                          <span className="chip">{project.status}</span>
+                        </td>
+                        <td
+                          className="admin-num tabular-nums"
+                          style={{ padding: "0.6rem 0.65rem", textAlign: "right" }}
+                        >
+                          {numberFormatter.format(project.simulationCount)}
+                        </td>
+                        <td style={{ padding: "0.6rem 0.65rem", whiteSpace: "nowrap" }}>
+                          {formatAdminDateTime(project.updatedAt)}
+                        </td>
+                        <td
+                          className="admin-num tabular-nums"
+                          style={{ padding: "0.6rem 0.65rem", textAlign: "right", whiteSpace: "nowrap" }}
+                        >
+                          <Link
+                            href={`/admin/projects/${encodeURIComponent(project.id)}`}
+                            className="btn ghost btn-sm"
+                          >
+                            Inspeksi
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
