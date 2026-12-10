@@ -143,7 +143,7 @@ export default function AdminDashboardClient() {
         </div>
         <p className="note" style={{ marginBottom: "1rem" }}>
           {isNotConfigured
-            ? "Konfigurasi admin server belum tersedia. Pastikan variabel lingkungan SUPABASE_SERVICE_ROLE_KEY dan PLATFORM_OWNER_EMAILS sudah diatur di server."
+            ? "Konfigurasi admin server belum tersedia. Hubungi pengelola sistem untuk mengaktifkan akses admin platform."
             : meError.message}
         </p>
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
@@ -215,15 +215,17 @@ export default function AdminDashboardClient() {
         ))}
       </nav>
 
-      {activeTab === "overview" && <AdminOverviewTab accessToken={accessToken} />}
-      {activeTab === "users" && <AdminUsersTab accessToken={accessToken} />}
-      {activeTab === "organizations" && <AdminOrganizationsTab accessToken={accessToken} />}
-      {activeTab === "team" && me.role === "platform_owner" && (
-        <AdminTeamTab accessToken={accessToken} currentUserEmail={me.email || user.email || ""} />
-      )}
-      {activeTab === "audit" && (me.role === "platform_owner" || me.role === "platform_admin") && (
-        <AdminAuditLogTab accessToken={accessToken} />
-      )}
+      <div role="tabpanel">
+        {activeTab === "overview" && <AdminOverviewTab accessToken={accessToken} />}
+        {activeTab === "users" && <AdminUsersTab accessToken={accessToken} />}
+        {activeTab === "organizations" && <AdminOrganizationsTab accessToken={accessToken} />}
+        {activeTab === "team" && me.role === "platform_owner" && (
+          <AdminTeamTab accessToken={accessToken} currentUserEmail={me.email || user.email || ""} />
+        )}
+        {activeTab === "audit" && (me.role === "platform_owner" || me.role === "platform_admin") && (
+          <AdminAuditLogTab accessToken={accessToken} />
+        )}
+      </div>
     </div>
   );
 }
