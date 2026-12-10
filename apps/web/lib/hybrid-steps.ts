@@ -1,8 +1,8 @@
 export const HYBRID_STEPS = [
   { key: "projects", num: 1, href: () => "/hybrid", id: "Proyek", en: "Projects", ja: "プロジェクト" },
-  { key: "location", num: 2, href: (id: string) => `/hybrid/${id}/location`, id: "Lokasi & Cuaca", en: "Location & Weather", ja: "地点・気象" },
-  { key: "load", num: 3, href: (id: string) => `/hybrid/${id}/load`, id: "Profil Beban", en: "Load Profile", ja: "負荷プロファイル" },
-  { key: "system", num: 4, href: (id: string) => `/hybrid/${id}/system`, id: "Desain Sistem", en: "System Design", ja: "システム設計" },
+  { key: "location", num: 2, href: (id: string) => `/hybrid/${id}/location`, id: "Lokasi", en: "Location", ja: "地点" },
+  { key: "load", num: 3, href: (id: string) => `/hybrid/${id}/load`, id: "Profil Beban", en: "Load", ja: "負荷" },
+  { key: "system", num: 4, href: (id: string) => `/hybrid/${id}/system`, id: "Desain", en: "Design", ja: "設計" },
   { key: "ems", num: 5, href: (id: string) => `/hybrid/${id}/ems`, id: "EMS", en: "EMS", ja: "EMS戦略" },
   { key: "economics", num: 6, href: (id: string) => `/hybrid/${id}/economics`, id: "Ekonomi", en: "Economics", ja: "経済性・料金" },
   { key: "run", num: 7, href: (id: string) => `/hybrid/${id}/run`, id: "Jalankan", en: "Run", ja: "計算実行" },
