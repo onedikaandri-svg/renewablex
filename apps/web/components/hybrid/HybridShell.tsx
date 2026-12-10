@@ -6,6 +6,7 @@ import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { IconChevronLeft, IconChevronRight } from "@/components/Icons";
 import ProjectReviewBar from "@/components/hybrid/ProjectReviewBar";
 import UnsavedChangesDialog from "@/components/hybrid/UnsavedChangesDialog";
+import WarmStatusIcon from "@/components/hybrid/WarmStatusIcon";
 import { isSimulationResultStale } from "@/lib/hybrid-storage";
 import { HYBRID_STEPS, registerHybridNavGuard, type HybridStepKey } from "@/lib/hybrid-steps";
 import { tr, usePreferences } from "@/lib/preferences";
@@ -25,26 +26,28 @@ export function ViabilityChip({
 }) {
   const { lang } = usePreferences();
   if (!status) {
-    return <span className="chip">{tr(lang, "Not simulated", "Belum disimulasikan", "未計算")}</span>;
+    return (
+      <WarmStatusIcon
+        variant="neutral"
+        label={tr(lang, "Not simulated", "Belum disimulasikan", "未計算")}
+      />
+    );
   }
   const labels = {
     viable: tr(lang, "Viable", "Layak", "採算性あり"),
     marginal: tr(lang, "Marginal", "Marjinal", "境界水準"),
     unviable: tr(lang, "Unviable", "Belum Layak", "採算性なし"),
   };
-  if (stale) {
-    return (
-      <span className="chip chip-marginal">
-        {tr(
-          lang,
-          `${labels[status]} (Needs Re-run)`,
-          `${labels[status]} (Perlu Hitung Ulang)`,
-          `${labels[status]} (再計算が必要)`,
-        )}
-      </span>
-    );
-  }
-  return <span className={`chip chip-${status}`}>{labels[status]}</span>;
+  const label = stale
+    ? tr(
+        lang,
+        `${labels[status]} (Needs Re-run)`,
+        `${labels[status]} (Perlu Hitung Ulang)`,
+        `${labels[status]} (再計算が必要)`,
+      )
+    : labels[status];
+  const variant = stale || status === "marginal" ? "unsaved" : status === "viable" ? "valid" : "neutral";
+  return <WarmStatusIcon variant={variant} label={label} />;
 }
 
 export default function HybridShell({

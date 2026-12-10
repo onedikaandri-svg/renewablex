@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { IconCheckCircle, IconClipboard, IconClose, IconCopy, IconLink, IconRefreshCw, IconUser } from "@/components/Icons";
+import { IconCheckCircle, IconChevronDown, IconClipboard, IconClose, IconCopy, IconLink, IconRefreshCw, IconUser } from "@/components/Icons";
 import ClientShareModal from "@/components/hybrid/ClientShareModal";
 import ProjectDiscussionDrawer from "@/components/hybrid/ProjectDiscussionDrawer";
 import { useToast } from "@/components/Toast";
@@ -86,10 +86,15 @@ export default function ProjectReviewBar({
   const [resolvingConflict, setResolvingConflict] = useState(false);
   const [discussionOpen, setDiscussionOpen] = useState(false);
   const [clientShareOpen, setClientShareOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
 
   const syncLocalMeta = useCallback(() => {
     setMeta(getProjectCollabMeta(project.id));
   }, [project.id]);
+
+  useEffect(() => {
+    setExpanded(false);
+  }, [activeStep, project.id]);
 
   useEffect(() => {
     syncLocalMeta();
@@ -100,6 +105,7 @@ export default function ProjectReviewBar({
       const detail = (e as CustomEvent<CloudSyncConflictDetail>).detail;
       if (!detail || detail.projectId !== project.id) return;
       setConflict(detail);
+      setExpanded(true);
       syncLocalMeta();
     }
     window.addEventListener(CLOUD_SYNC_CONFLICT_EVENT, handleConflict);
@@ -271,127 +277,158 @@ export default function ProjectReviewBar({
 
   return (
     <>
-      <section
-        className="card no-print"
-        aria-label={tr(lang, "Collaboration and Review Status", "Status Kolaborasi dan Review", "共同編集・承認ステータス")}
-        style={{
-          marginBottom: "0.9rem",
-          padding: "0.75rem 1rem",
-          display: "flex",
-          flexWrap: "wrap",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "0.75rem",
-        }}
-      >
+      {!expanded ? (
         <div
+          className="no-print"
           style={{
+            marginBottom: "0.5rem",
+            display: "flex",
+            justifyContent: "flex-end",
+          }}
+        >
+          <button
+            type="button"
+            className="wm-collab-toggle"
+            aria-expanded={false}
+            onClick={() => setExpanded(true)}
+          >
+            <span>{tr(lang, "Collaboration & Review", "Kolaborasi & Review", "共同編集・レビュー")}</span>
+            <IconChevronDown size={13} />
+          </button>
+        </div>
+      ) : (
+        <section
+          className="card no-print"
+          aria-label={tr(lang, "Collaboration and Review Status", "Status Kolaborasi dan Review", "共同編集・承認ステータス")}
+          style={{
+            marginBottom: "0.9rem",
+            padding: "0.75rem 1rem",
+            borderRadius: "var(--radius-lg)",
             display: "flex",
             flexWrap: "wrap",
             alignItems: "center",
-            gap: "0.5rem",
-            minWidth: 0,
-            flex: "1 1 18rem",
+            justifyContent: "space-between",
+            gap: "0.75rem",
           }}
         >
-          <span className="chip" style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
-            <IconUser size={13} />
-            {org
-              ? `${org.name} (${org.role})`
-              : tr(lang, "Personal", "Personal", "個人")}
-          </span>
-
-          <span className={reviewStatusChipClass(meta.status)}>
-            {reviewStatusLabel(meta.status, lang)}
-          </span>
-
-          <span className="chip tabular-nums">
-            Rev {meta.revision}
-          </span>
-
-          {meta.lastEditedByEmail && (
-            <span className="note" style={{ margin: 0 }}>
-              {tr(lang, "Last edited by", "Terakhir diubah oleh", "最終更新")}: {meta.lastEditedByEmail}
-            </span>
-          )}
-
-          {meta.reviewNote && (
-            <span className="note" style={{ margin: 0 }}>
-              {tr(lang, "Note", "Catatan", "メモ")}: {meta.reviewNote}
-            </span>
-          )}
-        </div>
-
-        <div className="actions-inline" style={{ flexWrap: "wrap" }}>
-          <button
-            type="button"
-            className="btn btn-sm ghost"
-            style={{ minHeight: "44px" }}
-            onClick={() => setDiscussionOpen(true)}
+          <div
+            style={{
+              display: "flex",
+              flexWrap: "wrap",
+              alignItems: "center",
+              gap: "0.5rem",
+              minWidth: 0,
+              flex: "1 1 18rem",
+            }}
           >
-            <IconClipboard size={14} />
-            {tr(lang, "Comments & Activity", "Diskusi & Riwayat", "コメント・履歴")}
-          </button>
+            <span className="chip" style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+              <IconUser size={13} />
+              {org
+                ? `${org.name} (${org.role})`
+                : tr(lang, "Personal", "Personal", "個人")}
+            </span>
 
-          {projectRole === "owner" && (
+            <span className={reviewStatusChipClass(meta.status)}>
+              {reviewStatusLabel(meta.status, lang)}
+            </span>
+
+            <span className="chip tabular-nums">
+              Rev {meta.revision}
+            </span>
+
+            {meta.lastEditedByEmail && (
+              <span className="note" style={{ margin: 0 }}>
+                {tr(lang, "Last edited by", "Terakhir diubah oleh", "最終更新")}: {meta.lastEditedByEmail}
+              </span>
+            )}
+
+            {meta.reviewNote && (
+              <span className="note" style={{ margin: 0 }}>
+                {tr(lang, "Note", "Catatan", "メモ")}: {meta.reviewNote}
+              </span>
+            )}
+          </div>
+
+          <div className="actions-inline" style={{ flexWrap: "wrap" }}>
             <button
               type="button"
               className="btn btn-sm ghost"
-              style={{ minHeight: "44px" }}
-              onClick={() => setClientShareOpen(true)}
+              style={{ minHeight: "36px" }}
+              onClick={() => setDiscussionOpen(true)}
             >
-              <IconLink size={14} />
-              {tr(lang, "Client Link", "Share Klien", "顧客共有")}
+              <IconClipboard size={14} />
+              {tr(lang, "Comments & Activity", "Diskusi & Riwayat", "コメント・履歴")}
             </button>
-          )}
 
-          {canSubmit && (
-            <button
-              type="button"
-              className="btn btn-sm ghost"
-              style={{ minHeight: "44px" }}
-              onClick={() => void openDecisionModal("submit")}
-            >
-              <IconCheckCircle size={14} />
-              {tr(lang, "Submit for Review", "Ajukan Review", "レビュー提出")}
-            </button>
-          )}
-
-          {canDecide && (
-            <>
-              <button
-                type="button"
-                className="btn btn-sm primary"
-                style={{ minHeight: "44px" }}
-                onClick={() => void openDecisionModal("approved")}
-              >
-                <IconCheckCircle size={14} />
-                {tr(lang, "Approve (ACC)", "Setujui (ACC)", "承認 (ACC)")}
-              </button>
+            {projectRole === "owner" && (
               <button
                 type="button"
                 className="btn btn-sm ghost"
-                style={{ minHeight: "44px" }}
-                onClick={() => void openDecisionModal("changes_requested")}
+                style={{ minHeight: "36px" }}
+                onClick={() => setClientShareOpen(true)}
               >
-                {tr(lang, "Request Changes", "Minta Revisi", "修正依頼")}
+                <IconLink size={14} />
+                {tr(lang, "Client Link", "Share Klien", "顧客共有")}
               </button>
-            </>
-          )}
+            )}
 
-          {canReopen && (
+            {canSubmit && (
+              <button
+                type="button"
+                className="btn btn-sm ghost"
+                style={{ minHeight: "36px" }}
+                onClick={() => void openDecisionModal("submit")}
+              >
+                <IconCheckCircle size={14} />
+                {tr(lang, "Submit for Review", "Ajukan Review", "レビュー提出")}
+              </button>
+            )}
+
+            {canDecide && (
+              <>
+                <button
+                  type="button"
+                  className="btn btn-sm primary"
+                  style={{ minHeight: "36px" }}
+                  onClick={() => void openDecisionModal("approved")}
+                >
+                  <IconCheckCircle size={14} />
+                  {tr(lang, "Approve (ACC)", "Setujui (ACC)", "承認 (ACC)")}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-sm ghost"
+                  style={{ minHeight: "36px" }}
+                  onClick={() => void openDecisionModal("changes_requested")}
+                >
+                  {tr(lang, "Request Changes", "Minta Revisi", "修正依頼")}
+                </button>
+              </>
+            )}
+
+            {canReopen && (
+              <button
+                type="button"
+                className="btn btn-sm ghost"
+                style={{ minHeight: "36px" }}
+                onClick={() => void openDecisionModal("reopen")}
+              >
+                <IconRefreshCw size={14} />
+                {tr(lang, "Open New Revision", "Buka Revisi Baru", "新リビジョンを開く")}
+              </button>
+            )}
+
             <button
               type="button"
-              className="btn btn-sm ghost"
-              style={{ minHeight: "44px" }}
-              onClick={() => void openDecisionModal("reopen")}
+              className="wm-collab-toggle"
+              aria-expanded={true}
+              onClick={() => setExpanded(false)}
             >
-              <IconRefreshCw size={14} />
-              {tr(lang, "Open New Revision", "Buka Revisi Baru", "新リビジョンを開く")}
+              <span>{tr(lang, "Hide", "Sembunyikan", "非表示")}</span>
             </button>
-          )}
-        </div>
-      </section>
+          </div>
+        </section>
+      )}
 
       {modalMode && (
         <div
