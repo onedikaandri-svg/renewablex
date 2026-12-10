@@ -160,6 +160,62 @@ function mapSimulationErrorRow(raw: Record<string, unknown>): SimulationErrorRow
   };
 }
 
+async function resolveAccessibleProjectId(
+  adminClient: SupabaseClient,
+  userId: string,
+  projectId: string | null,
+): Promise<string | null> {
+  if (!projectId || !userId) {
+    return null;
+  }
+
+  const { data: projectRow, error: projectError } = await adminClient
+    .from("hybrid_projects")
+    .select("id, owner_id, organization_id")
+    .eq("id", projectId)
+    .maybeSingle();
+
+  if (projectError || !projectRow) {
+    return null;
+  }
+
+  const project = projectRow as {
+    id: string;
+    owner_id: string;
+    organization_id: string | null;
+  };
+
+  if (project.owner_id === userId) {
+    return project.id;
+  }
+
+  if (project.organization_id) {
+    const { data: orgMember, error: orgError } = await adminClient
+      .from("organization_members")
+      .select("organization_id")
+      .eq("organization_id", project.organization_id)
+      .eq("user_id", userId)
+      .maybeSingle();
+
+    if (!orgError && orgMember) {
+      return project.id;
+    }
+  }
+
+  const { data: projectMember, error: memberError } = await adminClient
+    .from("hybrid_project_members")
+    .select("project_id")
+    .eq("project_id", project.id)
+    .eq("user_id", userId)
+    .maybeSingle();
+
+  if (!memberError && projectMember) {
+    return project.id;
+  }
+
+  return null;
+}
+
 export async function recordSimulationError(
   adminClient: SupabaseClient,
   user: { id: string; email?: string | null },
@@ -170,12 +226,18 @@ export async function recordSimulationError(
       ? user.email.trim().toLowerCase()
       : null;
 
+  const resolvedProjectId = await resolveAccessibleProjectId(
+    adminClient,
+    user.id,
+    input.projectId,
+  );
+
   const { data, error } = await adminClient
     .from("platform_simulation_errors")
     .insert({
       user_id: user.id || null,
       user_email: normalizedEmail,
-      project_id: input.projectId,
+      project_id: resolvedProjectId,
       project_name: input.projectName,
       endpoint: input.endpoint,
       http_status: input.httpStatus,

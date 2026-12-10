@@ -271,7 +271,7 @@ export default function HybridRunPage({ params }: { params: Promise<{ projectId:
               endpoint: "/v1/hybrid/jobs",
               httpStatus: 200,
               errorCode: job.error?.code ?? "job_failed",
-              errorMessage: job.error?.msg ?? msg,
+              errorMessage: job.error?.msg?.trim() || msg,
               contextJson: {
                 topologyMode: runConfig.simulation.topology_mode ?? "simple",
                 financeMode: runConfig.finance.finance_mode,

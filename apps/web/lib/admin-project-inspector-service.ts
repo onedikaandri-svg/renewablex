@@ -76,9 +76,9 @@ interface RawSimulationRunRow {
 
 interface RawActivityLogRow {
   id: string;
-  actor_email: string;
+  actor_email: string | null;
   action: string;
-  summary: string;
+  metadata_json: unknown;
   created_at: string;
 }
 
@@ -93,6 +93,29 @@ function asJsonObject(value: unknown): Record<string, unknown> {
     return {};
   }
   return value as Record<string, unknown>;
+}
+
+function formatActivitySummary(action: string, metadataRaw: unknown): string {
+  const metadata = asJsonObject(metadataRaw);
+  const note =
+    typeof metadata.note === "string" && metadata.note.trim().length > 0
+      ? metadata.note.trim()
+      : null;
+  const status =
+    typeof metadata.status === "string" && metadata.status.trim().length > 0
+      ? metadata.status.trim()
+      : null;
+
+  if (note && status) {
+    return `${action} (${status}): ${note}`;
+  }
+  if (note) {
+    return `${action}: ${note}`;
+  }
+  if (status) {
+    return `${action} (${status})`;
+  }
+  return action;
 }
 
 async function fetchOrganizationNamesById(
@@ -382,7 +405,7 @@ export async function inspectProjectReadOnly(
         .maybeSingle(),
       adminClient
         .from("project_activity_logs")
-        .select("id, actor_email, action, summary, created_at")
+        .select("id, actor_email, action, metadata_json, created_at")
         .eq("project_id", normalizedProjectId)
         .order("created_at", { ascending: false })
         .limit(50),
@@ -456,9 +479,9 @@ export async function inspectProjectReadOnly(
         : null,
       activityLogs: activityRows.map((log) => ({
         id: log.id,
-        actorEmail: log.actor_email,
+        actorEmail: log.actor_email ?? "Sistem",
         action: log.action,
-        summary: log.summary,
+        summary: formatActivitySummary(log.action, log.metadata_json),
         createdAt: log.created_at,
       })),
     },

@@ -39,9 +39,9 @@ interface MockInspectorOptions {
   activityLogs?: {
     id: string;
     project_id: string;
-    actor_email: string;
+    actor_email: string | null;
     action: string;
-    summary: string;
+    metadata_json: Record<string, unknown> | null;
     created_at: string;
   }[];
   usersById?: Record<string, { id: string; email?: string | null }>;
@@ -550,8 +550,16 @@ describe("admin-project-inspector-service", () => {
               project_id: "proj-123",
               actor_email: "owner@tambang.co.id",
               action: "simulation_completed",
-              summary: "Simulasi selesai",
+              metadata_json: { status: "completed", note: "Simulasi selesai" },
               created_at: "2026-12-09T08:31:00Z",
+            },
+            {
+              id: "act-2",
+              project_id: "proj-123",
+              actor_email: null,
+              action: "project_created",
+              metadata_json: null,
+              created_at: "2026-12-09T08:00:00Z",
             },
           ],
         });
@@ -596,8 +604,15 @@ describe("admin-project-inspector-service", () => {
           id: "act-1",
           actorEmail: "owner@tambang.co.id",
           action: "simulation_completed",
-          summary: "Simulasi selesai",
+          summary: "simulation_completed (completed): Simulasi selesai",
           createdAt: "2026-12-09T08:31:00Z",
+        },
+        {
+          id: "act-2",
+          actorEmail: "Sistem",
+          action: "project_created",
+          summary: "project_created",
+          createdAt: "2026-12-09T08:00:00Z",
         },
       ]);
 

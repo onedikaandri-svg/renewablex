@@ -562,7 +562,7 @@ export default function AdminProjectInspectorClient({ projectId }: AdminProjectI
                 style={{ width: "100%", resize: "vertical" }}
               />
               {reasonError && (
-                <p id="inspect-reason-error" className="field-error" role="alert" style={{ margin: 0 }}>
+                <p id="inspect-reason-error" className="err" role="alert" style={{ margin: 0 }}>
                   {reasonError}
                 </p>
               )}
@@ -784,7 +784,7 @@ export default function AdminProjectInspectorClient({ projectId }: AdminProjectI
         </div>
 
         {latestRun && kpiItems.length > 0 && (
-          <div className="kpi-grid">
+          <div className="kpis">
             {kpiItems.map((item) => (
               <div key={item.label} className="kpi">
                 <span>{item.label}</span>

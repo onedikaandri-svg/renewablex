@@ -45,14 +45,73 @@ function makeErrorRow(
 
 function createMockErrorsClient(options: {
   rows?: SimulationErrorDbRow[];
+  projects?: { id: string; owner_id: string; organization_id: string | null }[];
+  orgMembers?: { organization_id: string; user_id: string }[];
+  projectMembers?: { project_id: string; user_id: string }[];
   insertError?: { message: string } | null;
   selectError?: { message: string } | null;
 } = {}) {
   const rows = [...(options.rows ?? [])];
+  const projects = options.projects ?? [];
+  const orgMembers = options.orgMembers ?? [];
+  const projectMembers = options.projectMembers ?? [];
   let lastRange: { from: number; to: number } | null = null;
   let lastInserted: Record<string, unknown> | null = null;
 
   const fromMock = vi.fn((table: string) => {
+    if (table === "hybrid_projects") {
+      return {
+        select: () => ({
+          eq: (_col: string, val: string) => ({
+            maybeSingle: async () => ({
+              data: projects.find((p) => p.id === val) ?? null,
+              error: null,
+            }),
+          }),
+        }),
+      };
+    }
+
+    if (table === "organization_members") {
+      return {
+        select: () => ({
+          eq: (col1: string, val1: string) => ({
+            eq: (col2: string, val2: string) => ({
+              maybeSingle: async () => {
+                const found =
+                  orgMembers.find(
+                    (m) =>
+                      m[col1 as "organization_id" | "user_id"] === val1 &&
+                      m[col2 as "organization_id" | "user_id"] === val2,
+                  ) ?? null;
+                return { data: found, error: null };
+              },
+            }),
+          }),
+        }),
+      };
+    }
+
+    if (table === "hybrid_project_members") {
+      return {
+        select: () => ({
+          eq: (col1: string, val1: string) => ({
+            eq: (col2: string, val2: string) => ({
+              maybeSingle: async () => {
+                const found =
+                  projectMembers.find(
+                    (m) =>
+                      m[col1 as "project_id" | "user_id"] === val1 &&
+                      m[col2 as "project_id" | "user_id"] === val2,
+                  ) ?? null;
+                return { data: found, error: null };
+              },
+            }),
+          }),
+        }),
+      };
+    }
+
     if (table !== "platform_simulation_errors") {
       throw new Error(`Unexpected table: ${table}`);
     }
@@ -227,7 +286,15 @@ describe("validateSimulationErrorInput", () => {
 
 describe("recordSimulationError", () => {
   it("inserts validated telemetry into platform_simulation_errors and maps SimulationErrorRow", async () => {
-    const mock = createMockErrorsClient();
+    const mock = createMockErrorsClient({
+      projects: [
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          owner_id: "user-99",
+          organization_id: null,
+        },
+      ],
+    });
     const row = await recordSimulationError(
       mock.client,
       { id: "user-99", email: "Engineer@RenewableX.id" },
@@ -272,6 +339,123 @@ describe("recordSimulationError", () => {
       },
       createdAt: "2026-12-10T05:30:00Z",
     });
+  });
+
+  it("keeps projectId when user has organization or shared project access", async () => {
+    const orgMock = createMockErrorsClient({
+      projects: [
+        {
+          id: "22222222-2222-4222-8222-222222222222",
+          owner_id: "other-owner",
+          organization_id: "org-1",
+        },
+      ],
+      orgMembers: [{ organization_id: "org-1", user_id: "user-org" }],
+    });
+
+    const orgRow = await recordSimulationError(
+      orgMock.client,
+      { id: "user-org", email: "org@renewablex.id" },
+      {
+        projectId: "22222222-2222-4222-8222-222222222222",
+        projectName: "PLTS Org",
+        endpoint: "/v1/hybrid/simulate",
+        httpStatus: 500,
+        errorCode: "engine_failure",
+        errorMessage: "Error",
+        contextJson: {},
+      },
+    );
+    expect(orgRow.projectId).toBe("22222222-2222-4222-8222-222222222222");
+
+    const sharedMock = createMockErrorsClient({
+      projects: [
+        {
+          id: "33333333-3333-4333-8333-333333333333",
+          owner_id: "other-owner",
+          organization_id: null,
+        },
+      ],
+      projectMembers: [
+        {
+          project_id: "33333333-3333-4333-8333-333333333333",
+          user_id: "user-shared",
+        },
+      ],
+    });
+
+    const sharedRow = await recordSimulationError(
+      sharedMock.client,
+      { id: "user-shared", email: "shared@renewablex.id" },
+      {
+        projectId: "33333333-3333-4333-8333-333333333333",
+        projectName: "PLTS Shared",
+        endpoint: "/v1/hybrid/simulate",
+        httpStatus: 500,
+        errorCode: "engine_failure",
+        errorMessage: "Error",
+        contextJson: {},
+      },
+    );
+    expect(sharedRow.projectId).toBe("33333333-3333-4333-8333-333333333333");
+  });
+
+  it("nulls out unsynced or inaccessible projectId while preserving projectName before insert", async () => {
+    const unsyncedMock = createMockErrorsClient({
+      projects: [],
+    });
+
+    const unsyncedRow = await recordSimulationError(
+      unsyncedMock.client,
+      { id: "user-1", email: "dev@renewablex.id" },
+      {
+        projectId: "44444444-4444-4444-8444-444444444444",
+        projectName: "Draft Lokal Belum Sync",
+        endpoint: "/v1/hybrid/simulate",
+        httpStatus: 422,
+        errorCode: "validation_error",
+        errorMessage: "Invalid config",
+        contextJson: {},
+      },
+    );
+
+    expect(unsyncedMock.getLastInserted()).toMatchObject({
+      project_id: null,
+      project_name: "Draft Lokal Belum Sync",
+    });
+    expect(unsyncedRow.projectId).toBeNull();
+    expect(unsyncedRow.projectName).toBe("Draft Lokal Belum Sync");
+
+    const forbiddenMock = createMockErrorsClient({
+      projects: [
+        {
+          id: "55555555-5555-4555-8555-555555555555",
+          owner_id: "someone-else",
+          organization_id: "org-other",
+        },
+      ],
+    });
+
+    const forbiddenRow = await recordSimulationError(
+      forbiddenMock.client,
+      { id: "user-1", email: "dev@renewablex.id" },
+      {
+        projectId: "55555555-5555-4555-8555-555555555555",
+        projectName: "Proyek Orang Lain",
+        endpoint: "/v1/hybrid/simulate",
+        httpStatus: 500,
+        errorCode: "engine_failure",
+        errorMessage: "Boom",
+        contextJson: {},
+      },
+    );
+
+    expect(forbiddenMock.getLastInserted()).toMatchObject({
+      project_id: null,
+      project_name: "Proyek Orang Lain",
+    });
+    expect(forbiddenRow.projectId).toBeNull();
+    expect(forbiddenRow.projectName).toBe("Proyek Orang Lain");
   });
 
   it("throws when database insert fails", async () => {
