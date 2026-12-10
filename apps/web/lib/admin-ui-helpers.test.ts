@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
   ADMIN_TAB_LABELS,
+  canInspectAdminProjects,
   formatAdminDateTime,
   getFeedbackCategoryLabel,
   getFeedbackStatusLabel,
   getPlatformRoleLabel,
+  getProjectAccessRoleLabel,
   getVisibleAdminTabs,
 } from "./admin-ui-helpers";
 
@@ -22,42 +24,68 @@ describe("admin-ui-helpers", () => {
   });
 
   describe("getVisibleAdminTabs", () => {
-    it("menampilkan overview, users, organizations, dan feedback untuk platform_support", () => {
+    it("menampilkan overview, users, organizations, errors, dan feedback untuk platform_support", () => {
       expect(getVisibleAdminTabs("platform_support")).toEqual([
         "overview",
         "users",
         "organizations",
+        "errors",
         "feedback",
       ]);
     });
 
-    it("menambahkan tab audit dan feedback untuk platform_admin", () => {
+    it("menambahkan tab errors, audit, dan feedback untuk platform_admin", () => {
       expect(getVisibleAdminTabs("platform_admin")).toEqual([
         "overview",
         "users",
         "organizations",
+        "errors",
         "feedback",
         "audit",
       ]);
     });
 
-    it("menampilkan semua tab termasuk team dan feedback untuk platform_owner", () => {
+    it("menampilkan semua tab termasuk errors, team, dan feedback untuk platform_owner", () => {
       expect(getVisibleAdminTabs("platform_owner")).toEqual([
         "overview",
         "users",
         "organizations",
+        "errors",
         "feedback",
         "team",
         "audit",
       ]);
     });
 
-    it("menyertakan label tab feedback", () => {
+    it("menyertakan label tab feedback dan errors", () => {
       expect(ADMIN_TAB_LABELS.feedback).toBe("Feedback");
+      expect(ADMIN_TAB_LABELS.errors).toBe("Log Error");
     });
 
     it("mengembalikan daftar kosong untuk role null", () => {
       expect(getVisibleAdminTabs(null)).toEqual([]);
+    });
+  });
+
+  describe("getProjectAccessRoleLabel", () => {
+    it("mengembalikan label peran akses proyek dalam bahasa Indonesia", () => {
+      expect(getProjectAccessRoleLabel("owner")).toBe("Pemilik");
+      expect(getProjectAccessRoleLabel("organization")).toBe("Organisasi");
+      expect(getProjectAccessRoleLabel("shared")).toBe("Dibagikan");
+    });
+
+    it("mengembalikan fallback untuk nilai null atau tidak dikenal", () => {
+      expect(getProjectAccessRoleLabel(null)).toBe("Lainnya");
+      expect(getProjectAccessRoleLabel("unknown")).toBe("Lainnya");
+    });
+  });
+
+  describe("canInspectAdminProjects", () => {
+    it("hanya mengizinkan platform_owner dan platform_admin", () => {
+      expect(canInspectAdminProjects("platform_owner")).toBe(true);
+      expect(canInspectAdminProjects("platform_admin")).toBe(true);
+      expect(canInspectAdminProjects("platform_support")).toBe(false);
+      expect(canInspectAdminProjects(null)).toBe(false);
     });
   });
 
