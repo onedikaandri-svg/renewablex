@@ -20,6 +20,8 @@ export interface AdminUserRow {
   organizations: { id: string; name: string; role: string }[];
   projectCount: number;
   simulationCount: number;
+  isSuspended: boolean;
+  suspendedReason: string | null;
 }
 
 export interface AdminOrganizationRow {
@@ -119,6 +121,7 @@ export function buildAdminUserRows(params: {
   projects: { id: string; owner_id: string }[];
   simulations: { id: string; owner_id: string }[];
   platformRoles: { user_id: string; role: string }[];
+  accountStatuses?: { user_id: string; is_suspended: boolean; reason: string | null }[];
   query?: string;
   page?: number;
   pageSize?: number;
@@ -169,17 +172,31 @@ export function buildAdminUserRows(params: {
     }
   }
 
-  const allRows: AdminUserRow[] = params.authUsers.map((user) => ({
-    id: user.id,
-    email: user.email ?? "",
-    createdAt: user.created_at,
-    lastSignInAt: user.last_sign_in_at ?? null,
-    emailConfirmed: Boolean(user.email_confirmed_at && user.email_confirmed_at.trim().length > 0),
-    platformRole: roleByUserId.get(user.id) ?? null,
-    organizations: orgsByUserId.get(user.id) ?? [],
-    projectCount: projectCountByUserId.get(user.id) ?? 0,
-    simulationCount: simulationCountByUserId.get(user.id) ?? 0,
-  }));
+  const statusByUserId = new Map<string, { isSuspended: boolean; reason: string | null }>();
+  for (const entry of params.accountStatuses ?? []) {
+    const isSuspended = Boolean(entry.is_suspended);
+    statusByUserId.set(entry.user_id, {
+      isSuspended,
+      reason: isSuspended && typeof entry.reason === "string" ? entry.reason : null,
+    });
+  }
+
+  const allRows: AdminUserRow[] = params.authUsers.map((user) => {
+    const status = statusByUserId.get(user.id);
+    return {
+      id: user.id,
+      email: user.email ?? "",
+      createdAt: user.created_at,
+      lastSignInAt: user.last_sign_in_at ?? null,
+      emailConfirmed: Boolean(user.email_confirmed_at && user.email_confirmed_at.trim().length > 0),
+      platformRole: roleByUserId.get(user.id) ?? null,
+      organizations: orgsByUserId.get(user.id) ?? [],
+      projectCount: projectCountByUserId.get(user.id) ?? 0,
+      simulationCount: simulationCountByUserId.get(user.id) ?? 0,
+      isSuspended: status?.isSuspended ?? false,
+      suspendedReason: status?.reason ?? null,
+    };
+  });
 
   const filtered = normalizedQuery
     ? allRows.filter(
@@ -342,14 +359,16 @@ export async function fetchAdminUsers(
   adminClient: SupabaseClient,
   params: { query?: string; page?: number; pageSize?: number },
 ): Promise<PaginatedResult<AdminUserRow>> {
-  const [authUsers, orgsRes, membersRes, projectsRes, simsRes, rolesRes] = await Promise.all([
-    listAllAuthUsers(adminClient),
-    adminClient.from("organizations").select("id, name"),
-    adminClient.from("organization_members").select("organization_id, user_id, role"),
-    adminClient.from("hybrid_projects").select("id, owner_id"),
-    adminClient.from("hybrid_simulation_runs").select("id, owner_id"),
-    adminClient.from("platform_roles").select("user_id, role"),
-  ]);
+  const [authUsers, orgsRes, membersRes, projectsRes, simsRes, rolesRes, statusesRes] =
+    await Promise.all([
+      listAllAuthUsers(adminClient),
+      adminClient.from("organizations").select("id, name"),
+      adminClient.from("organization_members").select("organization_id, user_id, role"),
+      adminClient.from("hybrid_projects").select("id, owner_id"),
+      adminClient.from("hybrid_simulation_runs").select("id, owner_id"),
+      adminClient.from("platform_roles").select("user_id, role"),
+      adminClient.from("user_account_status").select("user_id, is_suspended, reason"),
+    ]);
 
   if (orgsRes.error) {
     throw new Error(`Gagal memuat organisasi: ${orgsRes.error.message}`);
@@ -366,6 +385,9 @@ export async function fetchAdminUsers(
   if (rolesRes.error) {
     throw new Error(`Gagal memuat peran platform: ${rolesRes.error.message}`);
   }
+  if (statusesRes.error) {
+    throw new Error(`Gagal memuat status akun: ${statusesRes.error.message}`);
+  }
 
   return buildAdminUserRows({
     authUsers,
@@ -374,6 +396,7 @@ export async function fetchAdminUsers(
     projects: projectsRes.data ?? [],
     simulations: simsRes.data ?? [],
     platformRoles: rolesRes.data ?? [],
+    accountStatuses: statusesRes.data ?? [],
     query: params.query,
     page: params.page,
     pageSize: params.pageSize,
