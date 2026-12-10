@@ -17,7 +17,7 @@ import { useToast } from "@/components/Toast";
 import { fetchAdminJson, type AdminMeResponse, type PlatformRole } from "@/lib/admin-client";
 import { useAuth } from "@/lib/auth-context";
 import { getAccountInitial } from "@/lib/auth-helpers";
-import { tr, usePreferences } from "@/lib/preferences";
+import { tr, usePreferences, type CurrencyCode } from "@/lib/preferences";
 import { getSupabaseClient } from "@/lib/supabase-client";
 import type { SupabaseLikeClient } from "@/lib/supabase-hybrid-sync";
 import {
@@ -26,10 +26,18 @@ import {
   type UserNotificationRow,
 } from "@/lib/supabase-sharing-profile";
 
-export default function AccountMenu() {
+export default function AccountMenu({
+  effectiveCurrency,
+  onSelectCurrency,
+}: {
+  effectiveCurrency?: CurrencyCode;
+  onSelectCurrency?: (next: CurrencyCode) => void;
+} = {}) {
   const pathname = usePathname() || "/";
   const router = useRouter();
-  const { lang } = usePreferences();
+  const { lang, setLang, currency, setCurrency } = usePreferences();
+  const activeCurrency = effectiveCurrency ?? currency;
+  const handleCurrency = onSelectCurrency ?? setCurrency;
   const { pushToast } = useToast();
   const {
     configured,
@@ -141,24 +149,12 @@ export default function AccountMenu() {
     };
   }, [open]);
 
-  if (!configured || !authReady) {
-    return null;
-  }
-
-  if (!user) {
-    const nextHref =
-      pathname.startsWith("/hybrid") && !pathname.startsWith("/hybrid/guide")
-        ? `/login?next=${encodeURIComponent(pathname)}`
-        : "/login";
-    return (
-      <Link href={nextHref} className="btn ghost btn-sm">
-        <IconUser size={14} />
-        {tr(lang, "Sign In", "Masuk", "ログイン")}
-      </Link>
-    );
-  }
-
-  const emailLabel = user.email ?? user.id;
+  const isLoggedIn = Boolean(configured && authReady && user);
+  const emailLabel = user?.email ?? user?.id ?? "";
+  const nextSignInHref =
+    pathname.startsWith("/hybrid") && !pathname.startsWith("/hybrid/guide")
+      ? `/login?next=${encodeURIComponent(pathname)}`
+      : "/login";
 
   async function handleSignOut() {
     setOpen(false);
@@ -181,21 +177,22 @@ export default function AccountMenu() {
     <div className="account-menu" ref={menuRef}>
       <button
         type="button"
-        className="account-trigger"
+        className="wm-profile-trigger"
         aria-expanded={open}
         aria-haspopup="menu"
+        aria-label={tr(lang, "Profile and preferences", "Profil dan pengaturan", "プロフィールと設定")}
         onClick={() => setOpen((prev) => !prev)}
       >
-        <span className="account-avatar" aria-hidden="true">
-          {getAccountInitial(user.email)}
-        </span>
-        <span className="account-email">{emailLabel}</span>
-        {unreadCount > 0 && (
-          <span className="chip chip-marginal tabular-nums" style={{ padding: "0 0.35rem", fontSize: "0.75rem" }}>
-            {unreadCount}
+        {isLoggedIn && user ? (
+          <span className="account-avatar" aria-hidden="true">
+            {getAccountInitial(user.email)}
           </span>
+        ) : (
+          <IconUser size={15} />
         )}
-        <IconChevronDown size={14} />
+        {unreadCount > 0 && (
+          <span className="wm-unread-dot" aria-label={tr(lang, `${unreadCount} unread notifications`, `${unreadCount} notifikasi belum dibaca`, `未読通知 ${unreadCount}件`)} />
+        )}
       </button>
 
       {open && (
@@ -204,99 +201,145 @@ export default function AccountMenu() {
           role="menu"
           aria-label={tr(lang, "Account menu", "Menu akun", "アカウントメニュー")}
         >
-          <div className="account-dropdown-head">
-            <span className="account-dropdown-email" title={emailLabel}>
-              {emailLabel}
-            </span>
-            <span className="chip chip-viable">
-              {tr(lang, "Cloud Sync Active", "Sinkronisasi Cloud Aktif", "クラウド同期有効")}
-            </span>
+          {isLoggedIn && user ? (
+            <div className="account-dropdown-head">
+              <span className="account-dropdown-email" title={emailLabel}>
+                {emailLabel}
+              </span>
+              <span className="chip chip-viable">
+                {tr(lang, "Cloud Sync Active", "Sinkronisasi Cloud Aktif", "クラウド同期有効")}
+              </span>
+            </div>
+          ) : (
+            <div className="account-dropdown-head">
+              <span className="account-dropdown-email">
+                {tr(lang, "Preferences", "Pengaturan Tampilan", "表示設定")}
+              </span>
+              {configured && authReady && (
+                <Link href={nextSignInHref} className="btn ghost btn-sm" onClick={() => setOpen(false)}>
+                  <IconUser size={14} />
+                  {tr(lang, "Sign In", "Masuk", "ログイン")}
+                </Link>
+              )}
+            </div>
+          )}
+
+          <div className="wm-menu-prefs">
+            <div className="wm-menu-pref-row">
+              <span className="wm-menu-pref-label">{tr(lang, "Currency", "Mata Uang", "通貨")}</span>
+              <div className="wm-seg-pill" role="group" aria-label={tr(lang, "Currency", "Mata uang", "通貨")}>
+                <button type="button" className="wm-seg-btn" aria-pressed={activeCurrency === "IDR"} onClick={() => handleCurrency("IDR")}>
+                  IDR
+                </button>
+                <button type="button" className="wm-seg-btn" aria-pressed={activeCurrency === "USD"} onClick={() => handleCurrency("USD")}>
+                  USD
+                </button>
+              </div>
+            </div>
+            <div className="wm-menu-pref-row">
+              <span className="wm-menu-pref-label">{tr(lang, "Language", "Bahasa", "言語")}</span>
+              <div className="wm-seg-pill" role="group" aria-label={tr(lang, "Language", "Bahasa", "言語")}>
+                <button type="button" className="wm-seg-btn" aria-pressed={lang === "en"} onClick={() => setLang("en")}>
+                  EN
+                </button>
+                <button type="button" className="wm-seg-btn" aria-pressed={lang === "id"} onClick={() => setLang("id")}>
+                  ID
+                </button>
+                <button type="button" className="wm-seg-btn" aria-pressed={lang === "ja"} onClick={() => setLang("ja")}>
+                  JA
+                </button>
+              </div>
+            </div>
           </div>
 
-          <button
-            type="button"
-            className="account-dropdown-item"
-            role="menuitem"
-            disabled={syncing}
-            onClick={() => {
-              setOpen(false);
-              void syncNow();
-            }}
-          >
-            <IconRefreshCw size={15} />
-            <span>
-              {syncing
-                ? tr(lang, "Syncing...", "Menyinkronkan...", "同期中...")
-                : tr(lang, "Sync from Cloud", "Sinkronkan dari Cloud", "クラウドから同期")}
-            </span>
-          </button>
+          {isLoggedIn && (
+            <>
+              <button
+                type="button"
+                className="account-dropdown-item"
+                role="menuitem"
+                disabled={syncing}
+                onClick={() => {
+                  setOpen(false);
+                  void syncNow();
+                }}
+              >
+                <IconRefreshCw size={15} />
+                <span>
+                  {syncing
+                    ? tr(lang, "Syncing...", "Menyinkronkan...", "同期中...")
+                    : tr(lang, "Sync from Cloud", "Sinkronkan dari Cloud", "クラウドから同期")}
+                </span>
+              </button>
 
-          {pendingLocalCount > 0 && (
-            <button
-              type="button"
-              className="account-dropdown-item tabular-nums"
-              role="menuitem"
-              disabled={migrating}
-              onClick={() => {
-                setOpen(false);
-                void migrateLocalProjects();
-              }}
-            >
-              <IconUpload size={15} />
-              <span>
-                {migrating
-                  ? tr(lang, "Importing...", "Mengimpor...", "移行中...")
-                  : tr(
-                      lang,
-                      `Import ${pendingLocalCount} Local Project(s)`,
-                      `Impor ${pendingLocalCount} Proyek Lokal`,
-                      `ローカル案件を移行 (${pendingLocalCount})`,
-                    )}
-              </span>
-            </button>
-          )}
-
-          {adminRole !== null && (
-            <Link
-              href="/admin"
-              className="account-dropdown-item"
-              role="menuitem"
-              onClick={() => setOpen(false)}
-            >
-              <IconLock size={15} />
-              <span>{tr(lang, "Admin Dashboard", "Dasbor Admin", "管理ダッシュボード")}</span>
-            </Link>
-          )}
-
-          <button
-            type="button"
-            className="account-dropdown-item"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              setFeedbackOpen(true);
-            }}
-          >
-            <IconClipboard size={15} />
-            <span>
-              {tr(
-                lang,
-                "Send Feedback / Report Issue",
-                "Kirim Masukan / Laporkan Masalah",
-                "フィードバック・不具合報告",
+              {pendingLocalCount > 0 && (
+                <button
+                  type="button"
+                  className="account-dropdown-item tabular-nums"
+                  role="menuitem"
+                  disabled={migrating}
+                  onClick={() => {
+                    setOpen(false);
+                    void migrateLocalProjects();
+                  }}
+                >
+                  <IconUpload size={15} />
+                  <span>
+                    {migrating
+                      ? tr(lang, "Importing...", "Mengimpor...", "移行中...")
+                      : tr(
+                          lang,
+                          `Import ${pendingLocalCount} Local Project(s)`,
+                          `Impor ${pendingLocalCount} Proyek Lokal`,
+                          `ローカル案件を移行 (${pendingLocalCount})`,
+                        )}
+                  </span>
+                </button>
               )}
-            </span>
-          </button>
 
-          <button
-            type="button"
-            className="account-dropdown-item"
-            role="menuitem"
-            onClick={() => void handleSignOut()}
-          >
-            <IconLogOut size={15} />
-            <span>{tr(lang, "Sign Out", "Keluar", "ログアウト")}</span>
-          </button>
+              {adminRole !== null && (
+                <Link
+                  href="/admin"
+                  className="account-dropdown-item"
+                  role="menuitem"
+                  onClick={() => setOpen(false)}
+                >
+                  <IconLock size={15} />
+                  <span>{tr(lang, "Admin Dashboard", "Dasbor Admin", "管理ダッシュボード")}</span>
+                </Link>
+              )}
+
+              <button
+                type="button"
+                className="account-dropdown-item"
+                role="menuitem"
+                onClick={() => {
+                  setOpen(false);
+                  setFeedbackOpen(true);
+                }}
+              >
+                <IconClipboard size={15} />
+                <span>
+                  {tr(
+                    lang,
+                    "Send Feedback / Report Issue",
+                    "Kirim Masukan / Laporkan Masalah",
+                    "フィードバック・不具合報告",
+                  )}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                className="account-dropdown-item"
+                role="menuitem"
+                onClick={() => void handleSignOut()}
+              >
+                <IconLogOut size={15} />
+                <span>{tr(lang, "Sign Out", "Keluar", "ログアウト")}</span>
+              </button>
+            </>
+          )}
 
           {notifications.length > 0 && (
             <div style={{ borderTop: "1px solid var(--border)", marginTop: "0.35rem", paddingTop: "0.5rem" }}>
