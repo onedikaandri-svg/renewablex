@@ -5,12 +5,14 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import {
   IconChevronDown,
+  IconLock,
   IconLogOut,
   IconRefreshCw,
   IconUpload,
   IconUser,
 } from "@/components/Icons";
 import { useToast } from "@/components/Toast";
+import { fetchAdminJson, type AdminMeResponse, type PlatformRole } from "@/lib/admin-client";
 import { useAuth } from "@/lib/auth-context";
 import { getAccountInitial } from "@/lib/auth-helpers";
 import { tr, usePreferences } from "@/lib/preferences";
@@ -41,7 +43,40 @@ export default function AccountMenu() {
 
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<UserNotificationRow[]>([]);
+  const [adminRole, setAdminRole] = useState<PlatformRole | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!configured || !authReady || !user) {
+      setAdminRole(null);
+      return;
+    }
+    const rawClient = getSupabaseClient();
+    if (!rawClient) {
+      setAdminRole(null);
+      return;
+    }
+    let active = true;
+    void (async () => {
+      try {
+        const { data: sessionData } = await rawClient.auth.getSession();
+        const accessToken = sessionData.session?.access_token;
+        if (!accessToken) {
+          if (active) setAdminRole(null);
+          return;
+        }
+        const res = await fetchAdminJson<AdminMeResponse>("/api/admin/me", accessToken);
+        if (active) {
+          setAdminRole(res.ok ? res.data.role : null);
+        }
+      } catch {
+        if (active) setAdminRole(null);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authReady, configured, user]);
 
   useEffect(() => {
     if (!configured || !authReady || !user) {
@@ -216,6 +251,18 @@ export default function AccountMenu() {
                     )}
               </span>
             </button>
+          )}
+
+          {adminRole !== null && (
+            <Link
+              href="/admin"
+              className="account-dropdown-item"
+              role="menuitem"
+              onClick={() => setOpen(false)}
+            >
+              <IconLock size={15} />
+              <span>{tr(lang, "Admin Dashboard", "Dasbor Admin", "管理ダッシュボード")}</span>
+            </Link>
           )}
 
           <button
