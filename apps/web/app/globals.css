@@ -4556,71 +4556,127 @@ svg.sld-canvas-svg:not(.ui-icon) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-md);
-  border: 1px solid transparent;
-  background: var(--surface-subtle);
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  background: transparent;
   padding: 0;
+  transition: background-color 0.15s ease;
 }
 
-.wm-icon-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--muted);
-  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-}
-
-.wm-icon-action:hover:not(:disabled) {
+.wm-status-icon-btn:hover {
   background: var(--surface-subtle);
-  border-color: var(--field);
-  color: var(--text);
-}
-
-.wm-icon-action.is-save[data-dirty="true"] {
-  background: var(--btn);
-  border-color: var(--btn);
-  color: var(--btntext);
-}
-
-.wm-icon-action.is-save[data-dirty="true"]:hover:not(:disabled) {
-  background: var(--btnhover);
-  border-color: var(--btnhover);
-  color: var(--btntext);
-}
-
-.wm-icon-action:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.wm-status-valid {
-  background: var(--successbg);
-  color: var(--success);
-}
-
-.wm-status-unsaved {
-  background: var(--warnbg);
-  color: var(--warntext);
-}
-
-.wm-status-neutral {
-  background: var(--surface-subtle);
-  color: var(--muted);
 }
 
 .wm-status-dot {
-  width: 8px;
-  height: 8px;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: currentColor;
+}
+
+.wm-status-valid {
+  color: var(--success);
+}
+
+.wm-status-valid .wm-status-dot {
+  box-shadow: 0 0 0 3px var(--successbg);
+}
+
+.wm-status-unsaved {
+  color: var(--warntext);
+}
+
+.wm-status-unsaved .wm-status-dot {
+  box-shadow: 0 0 0 3px var(--warnbg);
+}
+
+.wm-status-neutral {
+  color: var(--muted);
+}
+
+.wm-status-neutral .wm-status-dot {
+  width: 6px;
+  height: 6px;
+  opacity: 0.55;
+}
+
+.wm-save-cloud-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--muted);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.wm-save-cloud-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.wm-save-cloud-btn.is-just-saved {
+  color: var(--success);
+}
+
+.wm-save-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 2px 3px 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.wm-save-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--warntext);
+  flex-shrink: 0;
+}
+
+.wm-save-pill-undo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+}
+
+.wm-save-pill-undo:hover {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+
+.wm-save-pill-commit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--btn);
+  color: var(--btntext);
+}
+
+.wm-save-pill-commit:hover {
+  background: var(--btnhover);
 }
 
 .wm-prov-btn {

@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { IconRotateCcw } from "@/components/Icons";
-import WarmStatusIcon from "@/components/hybrid/WarmStatusIcon";
 import { tr, usePreferences } from "@/lib/preferences";
 import { formatSavedTimeHHMM } from "@/lib/project-persistence";
 
@@ -23,6 +22,9 @@ export default function MinimalSaveControl({
 }: MinimalSaveControlProps) {
   const { lang } = usePreferences();
   const [justSaved, setJustSaved] = useState(false);
+  const [tipOpen, setTipOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const tipId = useId();
 
   function handleSave() {
     if (!isDirty) return;
@@ -41,6 +43,17 @@ export default function MinimalSaveControl({
   }, [isDirty]);
 
   useEffect(() => {
+    if (!tipOpen) return;
+    function onDocClick(e: MouseEvent) {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setTipOpen(false);
+      }
+    }
+    window.addEventListener("mousedown", onDocClick);
+    return () => window.removeEventListener("mousedown", onDocClick);
+  }, [tipOpen]);
+
+  useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
@@ -55,22 +68,18 @@ export default function MinimalSaveControl({
   }, [isDirty, onSave]);
 
   const savedHHMM = formatSavedTimeHHMM(lastSavedAt);
-  const statusTooltip = isDirty
-    ? tr(lang, "Unsaved changes", "Belum disimpan", "未保存の変更")
-    : justSaved
-      ? tr(lang, "Saved", "Tersimpan", "保存済み")
-      : savedHHMM
-        ? tr(lang, `Saved ${savedHHMM}`, `Tersimpan ${savedHHMM}`, `保存 ${savedHHMM}`)
-        : tr(lang, "Saved", "Tersimpan", "保存済み");
+  const savedTooltip = justSaved
+    ? tr(lang, "Saved", "Tersimpan", "保存済み")
+    : savedHHMM
+      ? tr(lang, `Saved ${savedHHMM}`, `Tersimpan ${savedHHMM}`, `保存 ${savedHHMM}`)
+      : tr(lang, "All changes saved", "Semua perubahan tersimpan", "すべて保存済み");
 
-  const saveLabel = isDirty
-    ? tr(lang, "Save changes (Ctrl+S)", "Simpan perubahan (Ctrl+S)", "変更を保存 (Ctrl+S)")
-    : tr(lang, "All changes saved", "Semua perubahan tersimpan", "すべて保存済み");
-
+  const saveLabel = tr(lang, "Save changes (Ctrl+S)", "Simpan perubahan (Ctrl+S)", "変更を保存 (Ctrl+S)");
   const discardLabel = tr(lang, "Discard changes", "Batalkan perubahan", "変更を破棄");
 
   return (
     <div
+      ref={wrapRef}
       className="no-print"
       role="region"
       aria-label={
@@ -78,52 +87,78 @@ export default function MinimalSaveControl({
           ? tr(lang, `Save parameters for ${tabLabel}`, `Simpan parameter ${tabLabel}`, `${tabLabel}パラメータ保存`)
           : tr(lang, "Save tab parameters", "Simpan parameter tab", "タブパラメータ保存")
       }
-      style={{
-        display: "inline-flex",
-        alignItems: "center",
-        gap: "0.375rem",
-      }}
+      style={{ display: "inline-flex", alignItems: "center" }}
     >
-      <WarmStatusIcon variant={isDirty ? "unsaved" : "valid"} label={statusTooltip} />
-
-      {isDirty && (
-        <button
-          type="button"
-          className="wm-icon-action"
-          aria-label={discardLabel}
-          title={discardLabel}
-          onClick={onDiscard}
-        >
-          <IconRotateCcw size={14} />
-        </button>
+      {!isDirty ? (
+        <span className="wm-tip-wrap">
+          <button
+            type="button"
+            className={`wm-save-cloud-btn${justSaved ? " is-just-saved" : ""}`}
+            aria-label={savedTooltip}
+            aria-describedby={tipOpen ? tipId : undefined}
+            aria-expanded={tipOpen}
+            onClick={() => setTipOpen((prev) => !prev)}
+            onMouseEnter={() => setTipOpen(true)}
+            onMouseLeave={() => setTipOpen(false)}
+            onFocus={() => setTipOpen(true)}
+            onBlur={() => setTipOpen(false)}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 16.2A4.5 4.5 0 0 0 17.5 8h-1.8A7 7 0 1 0 4 14.9" />
+              <polyline points="9 15 12 18 17 12" />
+            </svg>
+          </button>
+          {tipOpen && (
+            <span id={tipId} role="tooltip" className="wm-tooltip wm-tooltip-right">
+              {savedTooltip}
+            </span>
+          )}
+        </span>
+      ) : (
+        <div className="wm-save-pill" role="group" aria-label={tr(lang, "Unsaved changes", "Belum disimpan", "未保存の変更")}>
+          <span className="wm-save-pill-dot" title={tr(lang, "Unsaved changes", "Belum disimpan", "未保存の変更")} aria-hidden="true" />
+          <button
+            type="button"
+            className="wm-save-pill-undo"
+            aria-label={discardLabel}
+            title={discardLabel}
+            onClick={onDiscard}
+          >
+            <IconRotateCcw size={12} />
+          </button>
+          <button
+            type="button"
+            className="wm-save-pill-commit"
+            aria-label={saveLabel}
+            title={saveLabel}
+            onClick={handleSave}
+          >
+            <svg
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.3"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          </button>
+        </div>
       )}
-
-      <button
-        type="button"
-        className="wm-icon-action is-save"
-        data-dirty={isDirty ? "true" : "false"}
-        disabled={!isDirty}
-        aria-disabled={!isDirty}
-        aria-label={saveLabel}
-        title={saveLabel}
-        onClick={handleSave}
-      >
-        <svg
-          width="15"
-          height="15"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-          <polyline points="17 21 17 13 7 13 7 21" />
-          <polyline points="7 3 7 8 15 8" />
-        </svg>
-      </button>
     </div>
   );
 }
