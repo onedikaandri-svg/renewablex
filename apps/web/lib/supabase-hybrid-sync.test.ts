@@ -703,4 +703,81 @@ describe("project sharing, member roles, and invite claiming", () => {
     expect(hydrated?.load_profile.peak_load_kw).toBe(999);
     expect(hydrated?.loadPreview).toBeNull();
   });
+
+  it("preserves local loadPreview when cloud load_profile has reordered jsonb keys", async () => {
+    const project = buildSampleProject("88888888-8888-4888-8888-888888888888");
+    const sampleLoadPreview = {
+      summary: {
+        total_load_kwh: 1_500_000,
+        peak_load_kw: 350,
+        min_load_kw: 80,
+        average_load_kw: 171,
+        load_factor: 0.49,
+        steps_count: 8760,
+      },
+      daily_average_24h: [{ hour: 0, avg_kw: 100, min_kw: 80, max_kw: 150 }],
+      hourly_load_kw: [100, 110, 120],
+    } as unknown as NonNullable<typeof project.loadPreview>;
+
+    saveProject({
+      ...project,
+      loadPreview: sampleLoadPreview,
+    });
+
+    const strippedCloudConfig = prepareProjectConfigForCloud(project).configJson;
+    // Simulasikan Postgres jsonb yang mengurutkan ulang key objek
+    const reorderedLpEntries = Object.entries(strippedCloudConfig.load_profile).reverse();
+    strippedCloudConfig.load_profile = Object.fromEntries(
+      reorderedLpEntries,
+    ) as typeof strippedCloudConfig.load_profile;
+
+    const futureIso = "2099-01-01T00:00:00.000Z";
+    const cloudRow = {
+      id: project.id,
+      owner_id: "11111111-1111-4111-8111-111111111111",
+      project_name: project.project.project_name,
+      schema_version: "0.8",
+      config_json: strippedCloudConfig,
+      proposal_meta_json: {},
+      created_at: futureIso,
+      updated_at: futureIso,
+    };
+
+    const client: SupabaseLikeClient = {
+      ...makeFakeSupabaseClient().client,
+      from(table: string) {
+        if (table === "hybrid_projects") {
+          return {
+            select() {
+              return {
+                eq() {
+                  return {
+                    maybeSingle: async () => ({ data: cloudRow, error: null }),
+                  };
+                },
+              };
+            },
+          };
+        }
+        if (table === "hybrid_analysis_artifacts") {
+          return {
+            select() {
+              return {
+                eq() {
+                  return {
+                    order: async () => ({ data: [], error: null }),
+                  };
+                },
+              };
+            },
+          };
+        }
+        return makeFakeSupabaseClient().client.from(table);
+      },
+    };
+
+    const hydrated = await loadCloudProjectBundle(client, project.id);
+    expect(hydrated?.loadPreview).toEqual(sampleLoadPreview);
+    expect(getProject(project.id)?.loadPreview).toEqual(sampleLoadPreview);
+  });
 });

@@ -976,12 +976,28 @@ export async function listCloudProjects(client: SupabaseLikeClient): Promise<Clo
   return (data ?? []) as CloudProjectRow[];
 }
 
+function stableJsonStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => stableJsonStringify(item)).join(",")}]`;
+  }
+  const obj = value as Record<string, unknown>;
+  const keys = Object.keys(obj).sort();
+  return `{${keys.map((k) => `${JSON.stringify(k)}:${stableJsonStringify(obj[k])}`).join(",")}}`;
+}
+
 function isSameLoadProfileForPreview(
   a: HybridProjectConfig["load_profile"] | undefined,
   b: HybridProjectConfig["load_profile"] | undefined,
 ): boolean {
   if (!a || !b) return false;
-  return JSON.stringify(a) === JSON.stringify(b);
+  if (a.mode === "csv" && b.mode === "csv" && b.csv_text === "" && a.csv_text !== "") {
+    const aWithoutCsv = { ...a, csv_text: "" };
+    return stableJsonStringify(aWithoutCsv) === stableJsonStringify(b);
+  }
+  return stableJsonStringify(a) === stableJsonStringify(b);
 }
 
 function isSameWeatherConfigForPreview(
