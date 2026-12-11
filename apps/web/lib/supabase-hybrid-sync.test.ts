@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   buildSampleProject,
+  getProject,
   saveProject,
   saveSensitivityResult,
   saveSimulationResult,
@@ -24,6 +25,7 @@ import {
   listCloudSimulationRuns,
   listProjectMembers,
   loadCloudIdMap,
+  loadCloudProjectBundle,
   loadCloudSimulationRunById,
   migrateLocalProjectsToCloud,
   prepareProjectConfigForCloud,
@@ -537,5 +539,168 @@ describe("project sharing, member roles, and invite claiming", () => {
     expect(getProjectRole(pOwn.id)).toBe("owner");
     expect(getProjectRole(pEdit.id)).toBe("editor");
     expect(getProjectRole(pView.id)).toBe("viewer");
+  });
+
+  it("preserves local loadPreview and weatherPreview across loadCloudProjectBundle and syncCloudProjectsToLocalCache when config matches", async () => {
+    const project = buildSampleProject("66666666-6666-4666-8666-666666666666");
+    const sampleLoadPreview = {
+      summary: {
+        total_load_kwh: 1_500_000,
+        peak_load_kw: 350,
+        min_load_kw: 80,
+        average_load_kw: 171,
+        load_factor: 0.49,
+        steps_count: 8760,
+      },
+      daily_average_24h: [{ hour: 0, avg_kw: 100, min_kw: 80, max_kw: 150 }],
+      hourly_load_kw: [100, 110, 120],
+    } as unknown as NonNullable<typeof project.loadPreview>;
+    const sampleWeatherPreview = {
+      weather_source: { dataset: "PVGIS-ERA5", elevation_m: 12, period: "TMY" },
+      annual_summary: {
+        total_ghi_kwh_m2: 1800,
+        total_dni_kwh_m2: 1200,
+        total_dhi_kwh_m2: 600,
+        avg_temp_c: 27,
+        min_temp_c: 22,
+        max_temp_c: 33,
+        avg_wind_m_s: 2.1,
+      },
+      monthly: [],
+    } as unknown as NonNullable<typeof project.weatherPreview>;
+
+    saveProject({
+      ...project,
+      loadPreview: sampleLoadPreview,
+      weatherPreview: sampleWeatherPreview,
+    });
+
+    const strippedCloudConfig = prepareProjectConfigForCloud(project).configJson;
+    const futureIso = "2099-01-01T00:00:00.000Z";
+    const cloudRow = {
+      id: project.id,
+      owner_id: "11111111-1111-4111-8111-111111111111",
+      project_name: project.project.project_name,
+      schema_version: "0.8",
+      config_json: strippedCloudConfig,
+      proposal_meta_json: {},
+      created_at: futureIso,
+      updated_at: futureIso,
+    };
+
+    const client: SupabaseLikeClient = {
+      ...makeFakeSupabaseClient().client,
+      from(table: string) {
+        if (table === "hybrid_projects") {
+          return {
+            select() {
+              return {
+                eq() {
+                  return {
+                    maybeSingle: async () => ({ data: cloudRow, error: null }),
+                  };
+                },
+                order: async () => ({ data: [cloudRow], error: null }),
+              };
+            },
+          };
+        }
+        if (table === "hybrid_analysis_artifacts") {
+          return {
+            select() {
+              return {
+                eq() {
+                  return {
+                    order: async () => ({ data: [], error: null }),
+                  };
+                },
+              };
+            },
+          };
+        }
+        return makeFakeSupabaseClient().client.from(table);
+      },
+    };
+
+    const hydrated = await loadCloudProjectBundle(client, project.id);
+    expect(hydrated?.loadPreview).toEqual(sampleLoadPreview);
+    expect(hydrated?.weatherPreview).toEqual(sampleWeatherPreview);
+    expect(getProject(project.id)?.loadPreview).toEqual(sampleLoadPreview);
+
+    await syncCloudProjectsToLocalCache(client);
+    expect(getProject(project.id)?.loadPreview).toEqual(sampleLoadPreview);
+    expect(getProject(project.id)?.weatherPreview).toEqual(sampleWeatherPreview);
+  });
+
+  it("drops stale local loadPreview when cloud load_profile changed", async () => {
+    const project = buildSampleProject("77777777-7777-4777-8777-777777777777");
+    saveProject({
+      ...project,
+      loadPreview: {
+        summary: {
+          total_load_kwh: 1_000_000,
+          peak_load_kw: 200,
+          min_load_kw: 50,
+          average_load_kw: 114,
+          load_factor: 0.57,
+          steps_count: 8760,
+        },
+        daily_average_24h: [],
+        hourly_load_kw: [],
+      } as unknown as NonNullable<typeof project.loadPreview>,
+    });
+
+    const changedCloudConfig = prepareProjectConfigForCloud({
+      ...project,
+      load_profile: { ...project.load_profile, peak_load_kw: 999 },
+    }).configJson;
+    const futureIso = "2099-01-01T00:00:00.000Z";
+    const cloudRow = {
+      id: project.id,
+      owner_id: "11111111-1111-4111-8111-111111111111",
+      project_name: project.project.project_name,
+      schema_version: "0.8",
+      config_json: changedCloudConfig,
+      proposal_meta_json: {},
+      created_at: futureIso,
+      updated_at: futureIso,
+    };
+
+    const client: SupabaseLikeClient = {
+      ...makeFakeSupabaseClient().client,
+      from(table: string) {
+        if (table === "hybrid_projects") {
+          return {
+            select() {
+              return {
+                eq() {
+                  return {
+                    maybeSingle: async () => ({ data: cloudRow, error: null }),
+                  };
+                },
+              };
+            },
+          };
+        }
+        if (table === "hybrid_analysis_artifacts") {
+          return {
+            select() {
+              return {
+                eq() {
+                  return {
+                    order: async () => ({ data: [], error: null }),
+                  };
+                },
+              };
+            },
+          };
+        }
+        return makeFakeSupabaseClient().client.from(table);
+      },
+    };
+
+    const hydrated = await loadCloudProjectBundle(client, project.id);
+    expect(hydrated?.load_profile.peak_load_kw).toBe(999);
+    expect(hydrated?.loadPreview).toBeNull();
   });
 });
