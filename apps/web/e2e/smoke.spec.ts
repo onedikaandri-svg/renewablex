@@ -68,7 +68,9 @@ test.describe("RenewableX Browser E2E Smoke", () => {
     await page.goto("/");
     await expect(page.locator("h1")).toBeVisible();
 
-    const submitBtn = page.locator('button[type="submit"]');
+    const submitBtn = page
+      .getByRole("button", { name: /Calculate Estimate|Hitung Estimasi|試算を実行/i })
+      .first();
     await submitBtn.click();
     await expect(page.locator("#h-out")).toBeVisible();
     await expect(page.locator("body")).toContainText(/725[.,]000/);
