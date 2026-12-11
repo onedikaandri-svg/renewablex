@@ -976,6 +976,49 @@ export async function listCloudProjects(client: SupabaseLikeClient): Promise<Clo
   return (data ?? []) as CloudProjectRow[];
 }
 
+function isSameLoadProfileForPreview(
+  a: HybridProjectConfig["load_profile"] | undefined,
+  b: HybridProjectConfig["load_profile"] | undefined,
+): boolean {
+  if (!a || !b) return false;
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function isSameWeatherConfigForPreview(
+  a: HybridProjectConfig,
+  b: HybridProjectConfig,
+): boolean {
+  return (
+    a.project.latitude === b.project.latitude &&
+    a.project.longitude === b.project.longitude &&
+    a.simulation.weather_source === b.simulation.weather_source &&
+    a.simulation.weather_filename === b.simulation.weather_filename
+  );
+}
+
+function mergeLocalPreviewsIntoCloudConfig(
+  cloudConfig: HybridProjectConfig,
+  localExisting: HybridProjectConfig | null,
+): HybridProjectConfig {
+  if (!localExisting) return cloudConfig;
+  const next: HybridProjectConfig = { ...cloudConfig };
+  if (
+    !next.loadPreview &&
+    localExisting.loadPreview &&
+    isSameLoadProfileForPreview(localExisting.load_profile, next.load_profile)
+  ) {
+    next.loadPreview = localExisting.loadPreview;
+  }
+  if (
+    !next.weatherPreview &&
+    localExisting.weatherPreview &&
+    isSameWeatherConfigForPreview(localExisting, next)
+  ) {
+    next.weatherPreview = localExisting.weatherPreview;
+  }
+  return next;
+}
+
 export async function syncCloudProjectsToLocalCache(client: SupabaseLikeClient): Promise<HybridProjectConfig[]> {
   const cloudRows = await listCloudProjects(client);
   let currentUserId: string | null = null;
@@ -1014,12 +1057,15 @@ export async function syncCloudProjectsToLocalCache(client: SupabaseLikeClient):
     const localUpdated = localExisting ? Date.parse(localExisting.updatedAt) : 0;
 
     if (!localExisting || cloudUpdated >= localUpdated) {
-      const merged: HybridProjectConfig = {
-        ...row.config_json,
-        id: row.id,
-        schemaVersion: (row.schema_version || row.config_json.schemaVersion || "0.8") as HybridProjectConfig["schemaVersion"],
-        updatedAt: row.updated_at || row.config_json.updatedAt,
-      };
+      const merged: HybridProjectConfig = mergeLocalPreviewsIntoCloudConfig(
+        {
+          ...row.config_json,
+          id: row.id,
+          schemaVersion: (row.schema_version || row.config_json.schemaVersion || "0.8") as HybridProjectConfig["schemaVersion"],
+          updatedAt: row.updated_at || row.config_json.updatedAt,
+        },
+        localExisting,
+      );
       saveProject(merged);
       if (row.proposal_meta_json && Object.keys(row.proposal_meta_json).length > 0) {
         saveProposalMeta(row.id, row.proposal_meta_json as ReportProposalMeta);
@@ -1155,12 +1201,24 @@ export async function loadCloudProjectBundle(
     setLocalProjectOrganizationId(projectId, typedRow.organization_id ?? null);
     setLocalProjectCollabMeta(projectId, collabMetaFromCloudRow(typedRow));
   }
-  let config: HybridProjectConfig = {
-    ...typedRow.config_json,
-    id: typedRow.id,
-    schemaVersion: (typedRow.schema_version || typedRow.config_json.schemaVersion || "0.8") as HybridProjectConfig["schemaVersion"],
-    updatedAt: typedRow.updated_at,
-  };
+  const localExisting =
+    getProject(typedRow.id) ?? (projectId !== typedRow.id ? getProject(projectId) : null);
+  const cloudUpdated = Date.parse(typedRow.updated_at);
+  const localUpdated = localExisting ? Date.parse(localExisting.updatedAt) : 0;
+
+  if (localExisting && Number.isFinite(localUpdated) && Number.isFinite(cloudUpdated) && cloudUpdated < localUpdated) {
+    return localExisting;
+  }
+
+  let config: HybridProjectConfig = mergeLocalPreviewsIntoCloudConfig(
+    {
+      ...typedRow.config_json,
+      id: typedRow.id,
+      schemaVersion: (typedRow.schema_version || typedRow.config_json.schemaVersion || "0.8") as HybridProjectConfig["schemaVersion"],
+      updatedAt: typedRow.updated_at,
+    },
+    localExisting,
+  );
 
   const { data: artifacts } = await client
     .from("hybrid_analysis_artifacts")
@@ -1193,7 +1251,7 @@ export async function loadCloudProjectBundle(
     }
   }
 
-  saveProject(config);
+  const savedConfig = saveProject(config);
   if (typedRow.proposal_meta_json && Object.keys(typedRow.proposal_meta_json).length > 0) {
     saveProposalMeta(typedRow.id, typedRow.proposal_meta_json as ReportProposalMeta);
   }
@@ -1215,7 +1273,7 @@ export async function loadCloudProjectBundle(
   }
 
   markProjectSynced(typedRow.id, typedRow.id);
-  return config;
+  return savedConfig;
 }
 
 export function getLocalProjectsPendingCloudSync(): HybridProjectConfig[] {
