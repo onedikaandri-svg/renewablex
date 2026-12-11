@@ -118,8 +118,9 @@ export default function HybridResultsPage({ params }: { params: Promise<{ projec
   const staleSource = savedProject ?? project;
   const isStale = Boolean(result && isSimulationResultStale(staleSource, result));
   const fin = result?.finance_summary ?? null;
+  const pfSummary = result?.project_finance_summary ?? null;
   const em = result?.emissions_summary ?? null;
-  const curr = fin?.currency_code ?? project.project.currency_code;
+  const curr = pfSummary?.currency_code ?? fin?.currency_code ?? project.project.currency_code;
   const viability = fin?.viability_status ?? null;
 
   const statusVariant = !result
@@ -181,6 +182,11 @@ export default function HybridResultsPage({ params }: { params: Promise<{ projec
     ? (result.summary.pv_generation_kwh + result.summary.biomass_generation_kwh) / 1000
     : 0;
 
+  const topNpv = pfSummary ? pfSummary.project_npv_at_wacc : (fin?.npv ?? null);
+  const topIrr = pfSummary ? pfSummary.project_irr : (fin?.irr ?? null);
+  const topPayback = pfSummary ? pfSummary.project_payback_years : (fin?.simple_payback_years ?? null);
+  const topLcoe = fin ? fin.lcoe : (pfSummary?.lcoe_project_finance ?? null);
+
   const kpiItems: UnifiedKpiItem[] = result
     ? [
         {
@@ -190,13 +196,13 @@ export default function HybridResultsPage({ params }: { params: Promise<{ projec
         },
         {
           label: "LCOE & NPV",
-          value: fin ? `${formatCurrency(fin.lcoe, curr, lang)}/kWh` : tr(lang, "Not calculated", "Belum dihitung", "未計算"),
-          sub: `NPV: ${fin ? formatCompactCurrency(fin.npv, curr, lang) : "-"}`,
+          value: topLcoe != null ? `${formatCurrency(topLcoe, curr, lang)}/kWh` : tr(lang, "Not calculated", "Belum dihitung", "未計算"),
+          sub: `NPV: ${topNpv != null ? formatCompactCurrency(topNpv, curr, lang) : "-"}`,
         },
         {
-          label: "IRR & Payback",
-          value: fin?.irr != null ? formatPercent(fin.irr, lang, 1) : tr(lang, "N/A", "Belum dihitung", "該当なし"),
-          sub: `Payback: ${fin?.simple_payback_years != null ? `${formatNumber(fin.simple_payback_years, lang, 1)} thn` : "-"}`,
+          label: pfSummary ? "Project IRR & Payback" : "IRR & Payback",
+          value: topIrr != null ? formatPercent(topIrr, lang, 2) : tr(lang, "N/A", "Belum dihitung", "該当なし"),
+          sub: `Payback: ${topPayback != null ? `${formatNumber(topPayback, lang, pfSummary ? 2 : 1)} ${tr(lang, "yrs", "thn", "年")}` : "-"}`,
         },
         {
           label: tr(lang, "Avoided Emissions & Status", "Emisi Dihindari & Status", "CO2削減量・判定"),
