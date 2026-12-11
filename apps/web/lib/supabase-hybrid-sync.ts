@@ -54,6 +54,29 @@ export const DEFAULT_COLLAB_META: ProjectCollaborationMeta = {
 };
 
 export type CloudSyncConflictCode = "REVISION_CONFLICT" | "PROJECT_LOCKED";
+export type CloudSyncErrorCode =
+  | "SESSION_EXPIRED"
+  | "OWNER_MISMATCH"
+  | "VIEWER_ROLE"
+  | "SYNC_FAILED";
+
+export class CloudSyncError extends Error {
+  code: CloudSyncErrorCode;
+  projectId?: string;
+  supabaseCode?: string | null;
+
+  constructor(
+    code: CloudSyncErrorCode,
+    message: string,
+    options?: { projectId?: string; supabaseCode?: string | null },
+  ) {
+    super(message);
+    this.name = "CloudSyncError";
+    this.code = code;
+    this.projectId = options?.projectId;
+    this.supabaseCode = options?.supabaseCode ?? null;
+  }
+}
 
 export class CloudSyncConflictError extends Error {
   code: CloudSyncConflictCode;
@@ -522,9 +545,39 @@ export async function loadCloudSimulationRunById(
   return hydrateSimulationResultFromCloud(typedRow.summary_json, hourly);
 }
 
+function getSupabaseErrorCode(error: unknown): string | null {
+  if (error && typeof error === "object" && "code" in error) {
+    const raw = (error as { code?: unknown }).code;
+    if (typeof raw === "string" && raw.trim().length > 0) {
+      return raw.trim();
+    }
+  }
+  return null;
+}
+
+function getSupabaseErrorDetails(error: unknown): string {
+  if (error && typeof error === "object" && "details" in error) {
+    const raw = (error as { details?: unknown }).details;
+    if (typeof raw === "string" && raw.trim().length > 0) {
+      return raw.trim();
+    }
+  }
+  return "";
+}
+
 function getErrorMessage(error: unknown): string {
+  if (typeof error === "string" && error.trim().length > 0) {
+    return error.trim();
+  }
   if (error && typeof error === "object" && "message" in error) {
-    return String((error as { message: unknown }).message);
+    const msg = String((error as { message: unknown }).message ?? "").trim();
+    if (msg.length > 0) {
+      return msg;
+    }
+  }
+  const code = getSupabaseErrorCode(error);
+  if (code) {
+    return `Kode galat Supabase ${code}.`;
   }
   return "Terjadi galat tidak dikenal.";
 }
@@ -636,14 +689,68 @@ export async function saveCloudSimulationRun(
   }
 }
 
-function isRowLevelSecurityError(message: string): boolean {
-  const normalized = message.toLowerCase();
+function isRowLevelSecurityError(errorOrMessage: unknown): boolean {
+  const code = getSupabaseErrorCode(errorOrMessage);
+  if (code === "42501") {
+    return true;
+  }
+  const combined = `${getErrorMessage(errorOrMessage)} ${getSupabaseErrorDetails(errorOrMessage)}`.toLowerCase();
   return (
-    normalized.includes("row-level security") ||
-    normalized.includes("row level security") ||
-    normalized.includes("new row violates") ||
-    normalized.includes("42501")
+    combined.includes("row-level security") ||
+    combined.includes("row level security") ||
+    combined.includes("new row violates") ||
+    combined.includes("42501")
   );
+}
+
+function isSessionExpiredError(errorOrMessage: unknown): boolean {
+  const code = (getSupabaseErrorCode(errorOrMessage) ?? "").toUpperCase();
+  if (code === "PGRST301" || code === "401" || code === "INVALID_JWT" || code === "SESSION_NOT_FOUND") {
+    return true;
+  }
+  const combined = `${getErrorMessage(errorOrMessage)} ${getSupabaseErrorDetails(errorOrMessage)}`.toLowerCase();
+  return (
+    combined.includes("jwt expired") ||
+    combined.includes("invalid jwt") ||
+    combined.includes("session expired") ||
+    combined.includes("session_not_found") ||
+    combined.includes("refresh_token_not_found") ||
+    combined.includes("not authenticated") ||
+    combined.includes("auth session missing")
+  );
+}
+
+function extractSafeRlsRuleHint(errorOrMessage: unknown): string {
+  const normalized = `${getErrorMessage(errorOrMessage)} ${getSupabaseErrorDetails(errorOrMessage)}`.toLowerCase();
+  if (normalized.includes("new row violates")) return "new row violates";
+  if (normalized.includes("row-level security") || normalized.includes("row level security")) {
+    return "row-level security";
+  }
+  if (normalized.includes("42501") || getSupabaseErrorCode(errorOrMessage) === "42501") {
+    return "42501";
+  }
+  return "rls_policy_violation";
+}
+
+function logCloudSyncRlsFailure(params: {
+  projectId: string;
+  cloudProjectId: string;
+  cause: CloudSyncErrorCode;
+  supabaseCode: string | null;
+  rlsRuleHint: string;
+  hasExistingRow: boolean;
+  hasOrganization: boolean;
+}): void {
+  if (typeof console === "undefined" || typeof console.warn !== "function") return;
+  console.warn("[cloud-sync] Sinkronisasi hybrid_projects ditolak RLS", {
+    projectId: params.projectId,
+    cloudProjectId: params.cloudProjectId,
+    cause: params.cause,
+    supabaseCode: params.supabaseCode,
+    rlsRuleHint: params.rlsRuleHint,
+    hasExistingRow: params.hasExistingRow,
+    hasOrganization: params.hasOrganization,
+  });
 }
 
 export async function upsertCloudProject(
@@ -655,7 +762,11 @@ export async function upsertCloudProject(
 ): Promise<string> {
   const trimmedUserId = (userId ?? "").trim();
   if (!trimmedUserId) {
-    throw new Error("Sesi login berakhir. Silakan login ulang lalu coba Simpan lagi.");
+    throw new CloudSyncError(
+      "SESSION_EXPIRED",
+      "Sesi login berakhir. Silakan login ulang lalu coba Simpan lagi.",
+      { projectId: project.id },
+    );
   }
   const cloudProjectId = resolveCloudProjectId(project.id);
   const prepared = prepareProjectConfigForCloud({ ...project, id: cloudProjectId });
@@ -696,6 +807,17 @@ export async function upsertCloudProject(
 
   const resolvedOrgId =
     organizationId !== undefined ? organizationId : getProjectOrganizationId(project.id);
+  const localRole = getProjectRole(project.id);
+
+  if (localRole === "viewer") {
+    throw new CloudSyncError(
+      "VIEWER_ROLE",
+      resolvedOrgId
+        ? "Akun ini berperan sebagai viewer dan tidak punya hak tulis di workspace tersebut. Minta admin menaikkan peran ke engineer, atau duplikat proyek ke Personal."
+        : "Akun ini berperan sebagai viewer pada proyek ini dan tidak memiliki hak tulis. Minta pemilik menaikkan peran ke editor, atau duplikat proyek sebagai salinan baru.",
+      { projectId: project.id },
+    );
+  }
 
   const rowPayload: Record<string, unknown> = {
     id: cloudProjectId,
@@ -705,41 +827,92 @@ export async function upsertCloudProject(
     proposal_meta_json: proposalMeta ?? {},
   };
 
-  if (existingRow?.owner_id && existingRow.owner_id !== trimmedUserId) {
-    throw new Error(
+  if (existingRow?.owner_id && existingRow.owner_id !== trimmedUserId && localRole !== "editor" && !resolvedOrgId) {
+    throw new CloudSyncError(
+      "OWNER_MISMATCH",
       "Proyek cloud ini tercatat milik akun lain. Duplikat proyek lalu simpan sebagai salinan baru, atau login dengan akun pemiliknya.",
+      { projectId: project.id },
     );
   }
 
-  if (!existingRow) {
+  let writeError: unknown = null;
+  if (existingRow) {
+    const updatePayload: Record<string, unknown> = {
+      project_name: projectName,
+      schema_version: prepared.configJson.schemaVersion || "0.8",
+      config_json: prepared.configJson,
+      proposal_meta_json: proposalMeta ?? {},
+    };
+    if (organizationId !== undefined) {
+      updatePayload.organization_id = organizationId;
+    }
+    const { error } = await client
+      .from("hybrid_projects")
+      .update(updatePayload)
+      .eq("id", cloudProjectId);
+    writeError = error;
+  } else {
     rowPayload.owner_id = trimmedUserId;
     if (resolvedOrgId !== null) {
       rowPayload.organization_id = resolvedOrgId;
     }
-  } else if (organizationId !== undefined) {
-    rowPayload.organization_id = organizationId;
+    const { error } = await client.from("hybrid_projects").upsert(rowPayload, { onConflict: "id" });
+    writeError = error;
   }
 
-  const { error } = await client.from("hybrid_projects").upsert(rowPayload, { onConflict: "id" });
-  if (error) {
-    const msg = getErrorMessage(error);
+  if (writeError) {
+    const msg = getErrorMessage(writeError);
+    const supabaseCode = getSupabaseErrorCode(writeError);
     if (msg.includes("PROJECT_LOCKED_FOR_REVIEW_OR_APPROVAL")) {
       throw new CloudSyncConflictError(
         "PROJECT_LOCKED",
         "Proyek sedang terkunci karena berstatus Menunggu Review atau Disetujui (ACC). Buka revisi baru terlebih dahulu untuk mengubahnya.",
       );
     }
-    if (isRowLevelSecurityError(msg)) {
-      if (resolvedOrgId) {
-        throw new Error(
-          "Akun ini tidak punya hak tulis di workspace tersebut. Minta admin menaikkan peran ke engineer, atau pindahkan proyek ke Personal.",
-        );
-      }
-      throw new Error(
-        "Sesi login tidak cocok dengan pemilik proyek. Logout lalu login ulang, pastikan hanya satu akun aktif, lalu coba Simpan lagi.",
+    if (isSessionExpiredError(writeError)) {
+      throw new CloudSyncError(
+        "SESSION_EXPIRED",
+        "Sesi login berakhir. Silakan login ulang lalu coba Simpan lagi.",
+        { projectId: project.id, supabaseCode },
       );
     }
-    throw new Error(`Simpan proyek ke cloud gagal: ${msg}`);
+    if (isRowLevelSecurityError(writeError)) {
+      const rlsRuleHint = extractSafeRlsRuleHint(writeError);
+      if (resolvedOrgId) {
+        logCloudSyncRlsFailure({
+          projectId: project.id,
+          cloudProjectId,
+          cause: "VIEWER_ROLE",
+          supabaseCode,
+          rlsRuleHint,
+          hasExistingRow: Boolean(existingRow),
+          hasOrganization: true,
+        });
+        throw new CloudSyncError(
+          "VIEWER_ROLE",
+          "Akun ini tidak punya hak tulis di workspace tersebut. Minta admin menaikkan peran ke engineer, atau duplikat proyek ke Personal.",
+          { projectId: project.id, supabaseCode },
+        );
+      }
+      logCloudSyncRlsFailure({
+        projectId: project.id,
+        cloudProjectId,
+        cause: "OWNER_MISMATCH",
+        supabaseCode,
+        rlsRuleHint,
+        hasExistingRow: Boolean(existingRow),
+        hasOrganization: false,
+      });
+      throw new CloudSyncError(
+        "OWNER_MISMATCH",
+        "Proyek cloud ini milik akun lain dan tidak dapat ditimpa oleh akun saat ini. Duplikat proyek lalu simpan sebagai salinan baru, atau login dengan akun pemiliknya.",
+        { projectId: project.id, supabaseCode },
+      );
+    }
+    throw new CloudSyncError("SYNC_FAILED", `Simpan proyek ke cloud gagal: ${msg}`, {
+      projectId: project.id,
+      supabaseCode,
+    });
   }
 
   const nextRevision =

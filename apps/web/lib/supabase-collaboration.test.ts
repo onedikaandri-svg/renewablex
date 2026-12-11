@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { formatCloudSyncErrorToast } from "./auth-context";
+import { CLOUD_SYNC_ERROR_EVENT, emitCloudSyncError, type CloudSyncErrorDetail } from "./cloud-sync-bridge";
 import { buildSampleProject } from "./hybrid-storage";
 import {
   setLocalProjectOrganizationId,
@@ -43,8 +45,12 @@ class MemoryStorage implements Storage {
 function makeFakeCollabSupabase(options?: {
   existingRow?: Record<string, unknown> | null;
   upsertErrorMsg?: string;
+  upsertErrorCode?: string;
+  enforceInsertOwnerRls?: boolean;
 }) {
   const rpcCalls: Array<{ fn: string; params: Record<string, unknown> | undefined }> = [];
+  const upsertPayloads: Array<Record<string, unknown>> = [];
+  const updatePayloads: Array<Record<string, unknown>> = [];
 
   const client: SupabaseLikeClient = {
     auth: {
@@ -78,9 +84,39 @@ function makeFakeCollabSupabase(options?: {
         async maybeSingle() {
           return { data: options?.existingRow ?? null, error: null };
         },
-        async upsert() {
-          if (options?.upsertErrorMsg) {
-            return { error: { message: options.upsertErrorMsg } };
+        update(payload: Record<string, unknown>) {
+          updatePayloads.push(payload);
+          return {
+            async eq() {
+              if (options?.upsertErrorMsg || options?.upsertErrorCode) {
+                return {
+                  error: {
+                    ...(options.upsertErrorCode ? { code: options.upsertErrorCode } : {}),
+                    ...(options.upsertErrorMsg ? { message: options.upsertErrorMsg } : {}),
+                  },
+                };
+              }
+              return { error: null };
+            },
+          };
+        },
+        async upsert(payload: Record<string, unknown>) {
+          upsertPayloads.push(payload);
+          if (options?.enforceInsertOwnerRls && !payload.owner_id) {
+            return {
+              error: {
+                code: "42501",
+                message: 'new row violates row-level security policy for table "hybrid_projects"',
+              },
+            };
+          }
+          if (options?.upsertErrorMsg || options?.upsertErrorCode) {
+            return {
+              error: {
+                ...(options.upsertErrorCode ? { code: options.upsertErrorCode } : {}),
+                ...(options.upsertErrorMsg ? { message: options.upsertErrorMsg } : {}),
+              },
+            };
           }
           return { error: null };
         },
@@ -147,7 +183,7 @@ function makeFakeCollabSupabase(options?: {
     },
   };
 
-  return { client, rpcCalls };
+  return { client, rpcCalls, upsertPayloads, updatePayloads };
 }
 
 describe("supabase-collaboration", () => {
@@ -295,23 +331,155 @@ describe("supabase-collaboration", () => {
     await expect(upsertCloudProject(client, "user-1", project)).rejects.toThrow("milik akun lain");
   });
 
-  it("memetakan galat RLS personal menjadi pesan sesi yang jelas", async () => {
+  it("memetakan galat RLS personal menjadi milik akun lain (bukan tuduhan multi akun) dan mencatat kode Supabase", async () => {
     const project = buildSampleProject("66666666-6666-4666-8666-666666666666");
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { client } = makeFakeCollabSupabase({
+        upsertErrorCode: "42501",
+        upsertErrorMsg: 'new row violates row-level security policy for table "hybrid_projects"',
+      });
+      await expect(upsertCloudProject(client, "user-1", project)).rejects.toMatchObject({
+        code: "OWNER_MISMATCH",
+      });
+      try {
+        await upsertCloudProject(client, "user-1", project);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        expect(msg.toLowerCase()).toContain("duplikat");
+        expect(msg.toLowerCase()).toContain("akun pemilik");
+        expect(msg).not.toContain("Sesi login tidak cocok");
+        expect(msg).not.toContain("satu akun aktif");
+      }
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining("hybrid_projects"),
+        expect.objectContaining({
+          projectId: project.id,
+          cause: "OWNER_MISMATCH",
+          supabaseCode: "42501",
+        }),
+      );
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("memetakan galat RLS organisasi menjadi pesan peran viewer/hak tulis", async () => {
+    const project = buildSampleProject("77777777-7777-4777-8777-777777777777");
     const { client } = makeFakeCollabSupabase({
+      upsertErrorCode: "42501",
       upsertErrorMsg: 'new row violates row-level security policy for table "hybrid_projects"',
     });
-    await expect(upsertCloudProject(client, "user-1", project)).rejects.toThrow(
-      "Sesi login tidak cocok",
+    await expect(upsertCloudProject(client, "user-1", project, null, "org-1")).rejects.toMatchObject({
+      code: "VIEWER_ROLE",
+    });
+    await expect(upsertCloudProject(client, "user-1", project, null, "org-1")).rejects.toThrow(
+      "hak tulis",
     );
   });
 
-  it("memetakan galat RLS organisasi menjadi pesan hak tulis", async () => {
-    const project = buildSampleProject("77777777-7777-4777-8777-777777777777");
-    const { client } = makeFakeCollabSupabase({
-      upsertErrorMsg: 'new row violates row-level security policy for table "hybrid_projects"',
-    });
-    await expect(upsertCloudProject(client, "user-1", project, null, "org-1")).rejects.toThrow(
-      "tidak punya hak tulis",
+  it("menolak peran viewer pada proyek personal dengan kode VIEWER_ROLE", async () => {
+    const project = buildSampleProject("88888888-8888-4888-8888-888888888888");
+    window.localStorage.setItem(
+      "renewablex.hybrid.project_roles.v1",
+      JSON.stringify({ [project.id]: "viewer" }),
     );
+    const { client } = makeFakeCollabSupabase({
+      existingRow: { id: project.id, owner_id: "akun-lain", status: "draft", revision: 1 },
+    });
+    await expect(upsertCloudProject(client, "user-1", project)).rejects.toMatchObject({
+      code: "VIEWER_ROLE",
+    });
+    await expect(upsertCloudProject(client, "user-1", project)).rejects.toThrow("viewer");
+  });
+
+  it("memetakan galat JWT kedaluwarsa menjadi SESSION_EXPIRED", async () => {
+    const project = buildSampleProject("99999999-9999-4999-8999-999999999999");
+    const { client } = makeFakeCollabSupabase({
+      upsertErrorCode: "PGRST301",
+      upsertErrorMsg: "JWT expired",
+    });
+    await expect(upsertCloudProject(client, "user-1", project)).rejects.toMatchObject({
+      code: "SESSION_EXPIRED",
+    });
+    await expect(upsertCloudProject(client, "user-1", project)).rejects.toThrow("Sesi login berakhir");
+  });
+
+  it("memperbarui proyek cloud milik sendiri memakai update agar tidak memicu RLS INSERT tanpa owner_id", async () => {
+    const project = buildSampleProject("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    const { client, upsertPayloads, updatePayloads } = makeFakeCollabSupabase({
+      existingRow: {
+        id: project.id,
+        owner_id: "user-1",
+        status: "draft",
+        revision: 1,
+      },
+      enforceInsertOwnerRls: true,
+    });
+
+    const syncedId = await upsertCloudProject(client, "user-1", project);
+    expect(syncedId).toBe(project.id);
+    expect(updatePayloads).toHaveLength(1);
+    expect(upsertPayloads).toHaveLength(0);
+    expect(updatePayloads[0]).not.toHaveProperty("owner_id");
+  });
+
+  it("emitCloudSyncError mengirim detail berisi projectId dan code penyebab", () => {
+    const dispatched: Array<{ type: string; detail: CloudSyncErrorDetail }> = [];
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        localStorage: new MemoryStorage(),
+        dispatchEvent: (ev: Event) => {
+          dispatched.push({
+            type: ev.type,
+            detail: (ev as CustomEvent<CloudSyncErrorDetail>).detail,
+          });
+          return true;
+        },
+      },
+      writable: true,
+      configurable: true,
+    });
+
+    emitCloudSyncError({
+      projectId: "proj-load-1",
+      code: "OWNER_MISMATCH",
+      message: "Proyek cloud ini milik akun lain.",
+      operation: "save_project",
+    });
+
+    expect(dispatched).toHaveLength(1);
+    expect(dispatched[0].type).toBe(CLOUD_SYNC_ERROR_EVENT);
+    expect(dispatched[0].detail).toEqual({
+      projectId: "proj-load-1",
+      code: "OWNER_MISMATCH",
+      message: "Proyek cloud ini milik akun lain.",
+      operation: "save_project",
+    });
+  });
+
+  it("formatCloudSyncErrorToast menjelaskan simpan lokal aman dan penyebab sync cloud secara jujur", () => {
+    const ownerToast = formatCloudSyncErrorToast(
+      { projectId: "p-1", code: "OWNER_MISMATCH", operation: "save_project" },
+      "id",
+    );
+    expect(ownerToast.toLowerCase()).toContain("lokal");
+    expect(ownerToast.toLowerCase()).toContain("sinkronisasi cloud gagal");
+    expect(ownerToast.toLowerCase()).toContain("duplikat");
+    expect(ownerToast).not.toContain("satu akun aktif");
+
+    const viewerToast = formatCloudSyncErrorToast(
+      { projectId: "p-2", code: "VIEWER_ROLE", operation: "save_project" },
+      "id",
+    );
+    expect(viewerToast.toLowerCase()).toContain("lokal");
+    expect(viewerToast.toLowerCase()).toContain("viewer");
+
+    const sessionToast = formatCloudSyncErrorToast(
+      { projectId: "p-3", code: "SESSION_EXPIRED", operation: "save_project" },
+      "id",
+    );
+    expect(sessionToast.toLowerCase()).toContain("lokal");
+    expect(sessionToast.toLowerCase()).toContain("sesi login");
   });
 });

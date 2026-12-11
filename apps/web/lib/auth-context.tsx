@@ -12,9 +12,9 @@ import {
 } from "react";
 import { useToast } from "@/components/Toast";
 import { translateAuthError } from "@/lib/auth-helpers";
-import { CLOUD_SYNC_ERROR_EVENT } from "@/lib/cloud-sync-bridge";
+import { CLOUD_SYNC_ERROR_EVENT, type CloudSyncErrorDetail } from "@/lib/cloud-sync-bridge";
 import { HYBRID_PROJECT_UPDATED_EVENT } from "@/lib/hybrid-storage";
-import { tr, usePreferences } from "@/lib/preferences";
+import { tr, usePreferences, type LangCode } from "@/lib/preferences";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase-client";
 import {
   claimPendingInvites,
@@ -62,6 +62,80 @@ interface AuthContextValue {
   syncNow: () => Promise<boolean>;
   migrateLocalProjects: () => Promise<MigrationSummary | null>;
   refreshPendingCount: () => void;
+}
+
+export function formatCloudSyncErrorToast(
+  detail: Partial<CloudSyncErrorDetail> | null | undefined,
+  lang: LangCode,
+): string {
+  const code = detail?.code;
+  const rawMessage = typeof detail?.message === "string" ? detail.message.trim() : "";
+
+  if (detail?.operation === "delete_project") {
+    if (code === "SESSION_EXPIRED") {
+      return tr(
+        lang,
+        "Deleted locally, but cloud deletion failed because your login session expired. Sign in again to remove the cloud copy.",
+        "Proyek dihapus di perangkat ini (lokal), tetapi hapus di cloud gagal karena sesi login berakhir. Login ulang lalu hapus lagi jika diperlukan.",
+        "ローカルでは削除されましたが、セッション期限切れのためクラウド削除に失敗しました。再ログインしてください。",
+      );
+    }
+    return (
+      rawMessage ||
+      tr(
+        lang,
+        "Deleted locally, but cloud deletion failed.",
+        "Proyek dihapus lokal, tetapi hapus di cloud gagal.",
+        "ローカルでは削除されましたが、クラウド削除に失敗しました。",
+      )
+    );
+  }
+
+  if (code === "OWNER_MISMATCH") {
+    return tr(
+      lang,
+      "Saved locally on this device, but cloud sync failed because this cloud project belongs to another account. Duplicate the project as a new copy, or sign in with the owner account.",
+      "Data tersimpan aman di perangkat ini (lokal), tetapi sinkronisasi cloud gagal karena proyek cloud ini milik akun lain. Duplikat proyek sebagai salinan baru, atau login dengan akun pemiliknya.",
+      "この端末にローカル保存されましたが、クラウドプロジェクトが別アカウント所有のためクラウド同期に失敗しました。プロジェクトを複製して新規保存するか、所有者アカウントでログインしてください。",
+    );
+  }
+
+  if (code === "VIEWER_ROLE") {
+    return tr(
+      lang,
+      "Saved locally on this device, but cloud sync failed because your role is viewer (read-only). Ask an admin or owner to upgrade your role, or duplicate the project to Personal.",
+      "Data tersimpan aman di perangkat ini (lokal), tetapi sinkronisasi cloud gagal karena peran Anda hanya lihat (viewer). Minta admin atau pemilik menaikkan peran, atau duplikat proyek ke Personal.",
+      "この端末にローカル保存されましたが、閲覧専用（viewer）権限のためクラウド同期に失敗しました。管理者または所有者に権限変更を依頼するか、Personalへ複製してください。",
+    );
+  }
+
+  if (code === "SESSION_EXPIRED") {
+    return tr(
+      lang,
+      "Saved locally on this device, but cloud sync failed because your login session expired. Sign in again and save.",
+      "Data tersimpan aman di perangkat ini (lokal), tetapi sinkronisasi cloud gagal karena sesi login telah berakhir. Silakan login ulang lalu simpan kembali.",
+      "この端末にローカル保存されましたが、ログインセッションの期限切れによりクラウド同期に失敗しました。再ログインしてから保存してください。",
+    );
+  }
+
+  if (rawMessage) {
+    if (rawMessage.toLowerCase().includes("lokal") || rawMessage.toLowerCase().includes("locally")) {
+      return rawMessage;
+    }
+    return tr(
+      lang,
+      `Saved locally, but cloud sync failed: ${rawMessage}`,
+      `Data tersimpan lokal, tetapi sinkronisasi cloud gagal: ${rawMessage}`,
+      `ローカル保存済みですが、クラウド同期に失敗しました: ${rawMessage}`,
+    );
+  }
+
+  return tr(
+    lang,
+    "Saved locally, but cloud sync failed. Try syncing again later.",
+    "Data tersimpan lokal, tetapi sinkronisasi cloud gagal. Coba sinkronkan lagi nanti.",
+    "ローカル保存済みですが、クラウド同期に失敗しました。後ほど再試行してください。",
+  );
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -127,9 +201,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     function handleSyncError(e: Event) {
-      const detail = (e as CustomEvent<{ message?: string }>).detail;
-      if (detail?.message) {
-        pushToast(detail.message, "error");
+      const detail = (e as CustomEvent<Partial<CloudSyncErrorDetail>>).detail;
+      if (detail?.message || detail?.code) {
+        pushToast(formatCloudSyncErrorToast(detail, langRef.current), "error");
       }
     }
     window.addEventListener(CLOUD_SYNC_ERROR_EVENT, handleSyncError);
