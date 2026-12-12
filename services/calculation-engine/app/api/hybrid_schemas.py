@@ -358,6 +358,25 @@ class HybridComponentsInput(HybridStrictModel):
     diesel: HybridDieselInput | None = None
 
 
+class HybridGrantInput(HybridStrictModel):
+    program: Literal["jcm", "global_south", "nedo", "custom"] = "jcm"
+    program_label: str | None = Field(default=None, max_length=120)
+    target_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    eligible_share: float = Field(default=1.0, ge=0.0, le=1.0)
+    max_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    cap_amount: float = Field(default=0.0, ge=0.0)
+    timing: Literal["construction", "reimbursement"] = "construction"
+    reimbursement_years_after_cod: int = Field(default=1, ge=0, le=40)
+    advance_fraction: float = Field(default=0.0, ge=0.0, le=1.0)
+    bridge_loan_interest_rate: float = Field(default=0.0, ge=0.0)
+    accounting_mode: Literal[
+        "none",
+        "reduce_depreciable_base",
+        "deferred_income",
+        "income_at_receipt",
+    ] = "none"
+
+
 class HybridFinanceInput(HybridStrictModel):
     currency_code: str | None = None
     tax_model: Literal["pre_tax", "after_tax"] = "pre_tax"
@@ -416,6 +435,7 @@ class HybridFinanceInput(HybridStrictModel):
     capex_vat_creditable_fraction: float = Field(default=1.0, ge=0.0, le=1.0)
     working_capital_months_of_yr1_opex: float = Field(default=0.0, ge=0.0)
     jcm_grant_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    grant: HybridGrantInput | None = None
     equity_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
     debt_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
     debt_interest_rate: float = Field(default=0.0, ge=0.0)

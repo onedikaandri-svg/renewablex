@@ -21,7 +21,11 @@ from app.hybrid.lifetime import (
     YearlyTechnicalResult,
     validate_lifetime_config,
 )
-from app.hybrid.project_finance import ProjectFinanceResult, run_project_finance_analysis
+from app.hybrid.project_finance import (
+    GrantConfig,
+    ProjectFinanceResult,
+    run_project_finance_analysis,
+)
 from app.hybrid.time_grid import TimeConfig
 
 FinanceMode = Literal["simple", "project_finance"]
@@ -190,6 +194,7 @@ class FinanceConfig:
     working_capital_months_of_yr1_opex: float = 0.0
 
     jcm_grant_ratio: float = 0.0
+    grant: GrantConfig | None = None
     equity_ratio: float = 1.0
     debt_ratio: float | None = None
     debt_interest_rate: float = 0.0
@@ -365,6 +370,36 @@ def validate_finance_config(config: FinanceConfig) -> None:
         raise EngineError("invalid_finance_config", "fuel_escalation_step_years harus >= 1.")
     if config.main_equipment_useful_life_years < 1 or config.other_assets_useful_life_years < 1:
         raise EngineError("invalid_finance_config", "Masa manfaat depresiasi harus >= 1 tahun.")
+
+    if config.grant is not None:
+        g = config.grant
+        if g.program not in ("jcm", "global_south", "nedo", "custom"):
+            raise EngineError("invalid_finance_config", f"grant.program tidak dikenal: {g.program}.")
+        if g.timing not in ("construction", "reimbursement"):
+            raise EngineError("invalid_finance_config", f"grant.timing tidak dikenal: {g.timing}.")
+        if g.accounting_mode not in (
+            "none",
+            "reduce_depreciable_base",
+            "deferred_income",
+            "income_at_receipt",
+        ):
+            raise EngineError("invalid_finance_config", f"grant.accounting_mode tidak dikenal: {g.accounting_mode}.")
+        for fname, fval in (
+            ("grant.target_ratio", g.target_ratio),
+            ("grant.eligible_share", g.eligible_share),
+            ("grant.max_rate", g.max_rate),
+            ("grant.advance_fraction", g.advance_fraction),
+        ):
+            if not math.isfinite(fval) or not (0.0 <= fval <= 1.0):
+                raise EngineError("invalid_finance_config", f"{fname} harus di rentang [0, 1].")
+        for fname, fval in (
+            ("grant.cap_amount", g.cap_amount),
+            ("grant.bridge_loan_interest_rate", g.bridge_loan_interest_rate),
+        ):
+            if not math.isfinite(fval) or fval < 0.0:
+                raise EngineError("invalid_finance_config", f"{fname} harus >= 0.")
+        if isinstance(g.reimbursement_years_after_cod, bool) or g.reimbursement_years_after_cod < 0:
+            raise EngineError("invalid_finance_config", "grant.reimbursement_years_after_cod harus >= 0.")
 
     if config.tariff_mode not in ("flat", "pln_tou"):
         raise EngineError("invalid_finance_config", f"tariff_mode tidak dikenal: {config.tariff_mode}.")
@@ -1353,6 +1388,13 @@ def resolve_finance_config(raw: dict[str, Any], currency_code: str = "IDR") -> F
     bd_raw = data.get("component_capex_breakdown")
     if isinstance(bd_raw, dict):
         data["component_capex_breakdown"] = ComponentCapexBreakdownData(**bd_raw)
+
+    grant_raw = data.get("grant")
+    if isinstance(grant_raw, dict):
+        try:
+            data["grant"] = GrantConfig(**grant_raw)
+        except TypeError as exc:
+            raise EngineError("invalid_finance_config", f"Konfigurasi hibah tidak valid: {exc}.") from exc
 
     pkgs_raw = data.get("boq_packages")
     if isinstance(pkgs_raw, list):
