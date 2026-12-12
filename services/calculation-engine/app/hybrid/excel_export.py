@@ -481,6 +481,859 @@ def build_hybrid_excel_bytes(
         ws_sn.freeze_panes = "A4"
         _autofit_columns(ws_sn)
 
+    _append_project_finance_audit_sheets(
+        wb,
+        project_config=project_config,
+        simulation_result=simulation_result,
+        curr=curr,
+        is_en=is_en,
+    )
+
     buf = BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return default
+
+
+def _period_label(row: dict[str, Any], is_en: bool) -> str:
+    ptype = str(row.get("period_type") or "")
+    op_yr = row.get("operation_year")
+    if ptype == "construction":
+        return "Construction" if is_en else "Konstruksi"
+    if op_yr is not None:
+        return f"Operation Yr {op_yr}" if is_en else f"Operasi Thn {op_yr}"
+    return ptype or ("Operation" if is_en else "Operasi")
+
+
+def _append_pf_operations_sheet(
+    wb: Workbook,
+    *,
+    project_config: dict[str, Any],
+    simulation_result: dict[str, Any],
+    pf_sum: dict[str, Any],
+    income_rows: list[dict[str, Any]],
+    is_en: bool,
+) -> None:
+    ws = wb.create_sheet("Operations")
+    bio_cfg = ((project_config.get("components") or {}).get("biomass")) or {}
+    fin_cfg = project_config.get("finance") or {}
+    bio_enabled = bool(bio_cfg.get("enabled", True)) and _safe_float(bio_cfg.get("rated_capacity_kw")) > 0.0
+    bio_gross_kw = _safe_float(bio_cfg.get("rated_capacity_kw")) if bio_enabled else 0.0
+    parasitic_frac = _safe_float(bio_cfg.get("parasitic_load_fraction")) if bio_enabled else 0.0
+    bio_net_kw = bio_gross_kw * max(0.0, 1.0 - parasitic_frac)
+    ramp_yr1_frac = _safe_float(fin_cfg.get("year_1_ramp_up_fraction"), 1.0)
+
+    yearly_tech = ((simulation_result.get("lifetime_summary") or {}).get("yearly")) or []
+    tech_by_op_year = {
+        int(item.get("year", idx + 1)): item
+        for idx, item in enumerate(yearly_tech)
+        if isinstance(item, dict)
+    }
+
+    total_years = int(pf_sum.get("total_project_years") or len(income_rows) or 0)
+    construction_years = int(pf_sum.get("construction_years") or 0)
+
+    headers = [
+        "Year" if is_en else "Tahun",
+        "Period" if is_en else "Periode",
+        "Biomass Gross (kW)" if is_en else "Kapasitas Gross Biomass (kW)",
+        "Biomass Gross (MW)" if is_en else "Kapasitas Gross Biomass (MW)",
+        "Parasitic (%)" if is_en else "Pemakaian Sendiri (%)",
+        "Parasitic (kW)" if is_en else "Pemakaian Sendiri (kW)",
+        "Biomass Net (kW)" if is_en else "Kapasitas Neto Biomass (kW)",
+        "Biomass Net (MW)" if is_en else "Kapasitas Neto Biomass (MW)",
+        "Calendar Hours" if is_en else "Jam Kalender",
+        "Scheduled Maint (hrs)" if is_en else "Maintenance Terencana (jam)",
+        "Overhaul Downtime (hrs)" if is_en else "Downtime Overhaul (jam)",
+        "Unplanned Outage (hrs)" if is_en else "Gangguan Tak Terencana (jam)",
+        "Effective Op Hours" if is_en else "Jam Operasi Efektif",
+        "Ramp-up (%)" if is_en else "Ramp-up (%)",
+        "Effective CF (%)" if is_en else "CF Efektif (%)",
+        "Biomass Gross Gen (kWh)" if is_en else "Generasi Gross Biomass (kWh)",
+        "Biomass Gross Gen (MWh)" if is_en else "Generasi Gross Biomass (MWh)",
+        "Biomass Net Gen (kWh)" if is_en else "Generasi Neto Biomass (kWh)",
+        "Biomass Net Gen (MWh)" if is_en else "Generasi Neto Biomass (MWh)",
+        "Heat Rate (kcal/kWh)",
+        "Heat Rate (kJ/kWh)",
+        "LHV (kcal/kg)",
+        "LHV (MJ/kg)",
+        "Specific Fuel (kg/kWh)" if is_en else "Konsumsi Spesifik (kg/kWh)",
+        "Fuel Consumed (ton/yr)" if is_en else "Konsumsi Bahan Bakar (ton/thn)",
+        "Feed Rate (ton/hr)" if is_en else "Laju Umpan (ton/jam)",
+        "PV Gen (kWh)",
+        "Diesel Gen (kWh)",
+        "Grid Import (kWh)",
+        "Grid Export (kWh)",
+        "Served Load (kWh)" if is_en else "Beban Terlayani (kWh)",
+    ]
+    _style_banner(
+        ws,
+        1,
+        "Operations & Biomass Audit Schedule" if is_en else "Jadwal Operasi & Audit Teknis Tahunan",
+        len(headers),
+    )
+    _style_table_header(ws, 3, headers)
+    num_fmt = {
+        1: "0",
+        3: "#,##0.0",
+        4: "#,##0.00",
+        5: "0.0%",
+        6: "#,##0.0",
+        7: "#,##0.0",
+        8: "#,##0.00",
+        9: "#,##0",
+        10: "#,##0.0",
+        11: "#,##0.0",
+        12: "#,##0.0",
+        13: "#,##0.0",
+        14: "0.0%",
+        15: "0.0%",
+        16: "#,##0.0",
+        17: "#,##0.0",
+        18: "#,##0.0",
+        19: "#,##0.0",
+        20: "#,##0.0",
+        21: "#,##0.0",
+        22: "#,##0.0",
+        23: "#,##0.00",
+        24: "#,##0.000",
+        25: "#,##0.0",
+        26: "#,##0.00",
+        27: "#,##0.0",
+        28: "#,##0.0",
+        29: "#,##0.0",
+        30: "#,##0.0",
+        31: "#,##0.0",
+    }
+
+    row_i = 4
+    for yr in range(1, total_years + 1):
+        inc_row = income_rows[yr - 1] if yr - 1 < len(income_rows) else {}
+        is_constr = yr <= construction_years or inc_row.get("period_type") == "construction"
+        op_yr = None if is_constr else (inc_row.get("operation_year") or (yr - construction_years))
+        period_str = (
+            ("Construction" if is_en else "Konstruksi")
+            if is_constr
+            else (f"Operation Yr {op_yr}" if is_en else f"Operasi Thn {op_yr}")
+        )
+        t_row = tech_by_op_year.get(int(op_yr), {}) if op_yr is not None else {}
+
+        if is_constr:
+            vals = [yr, period_str] + [0.0] * (len(headers) - 2)
+        else:
+            cal_hrs = 8760.0 if bio_enabled else 0.0
+            sched_hrs = _safe_float(t_row.get("scheduled_outage_hours"))
+            oh_hrs = _safe_float(t_row.get("overhaul_downtime_hours"))
+            unp_hrs = _safe_float(t_row.get("unplanned_outage_hours"))
+            op_hrs = _safe_float(t_row.get("biomass_operating_hours"))
+            ramp_frac = ramp_yr1_frac if op_yr == 1 else 1.0
+            bio_net_kwh = _safe_float(t_row.get("biomass_generation_kwh"))
+            bio_gross_kwh = _safe_float(t_row.get("biomass_gross_generation_kwh"), bio_net_kwh)
+            cf_frac = (bio_net_kwh / (bio_net_kw * 8760.0)) if bio_net_kw > 0.0 else 0.0
+            hr_kj = _safe_float(t_row.get("effective_heat_rate_kj_per_kwh"))
+            hr_kcal = hr_kj / 4.184 if hr_kj > 0.0 else 0.0
+            lhv_mj = _safe_float(t_row.get("effective_lhv_mj_per_kg"))
+            lhv_kcal = (lhv_mj * 1000.0 / 4.184) if lhv_mj > 0.0 else 0.0
+            fuel_tons = _safe_float(t_row.get("biomass_fuel_tons"))
+            spec_fuel = (fuel_tons * 1000.0 / bio_net_kwh) if bio_net_kwh > 0.0 else 0.0
+            feed_rate = (fuel_tons / op_hrs) if op_hrs > 0.0 else 0.0
+            vals = [
+                yr,
+                period_str,
+                bio_gross_kw,
+                bio_gross_kw / 1000.0,
+                parasitic_frac,
+                bio_gross_kw * parasitic_frac,
+                bio_net_kw,
+                bio_net_kw / 1000.0,
+                cal_hrs,
+                sched_hrs,
+                oh_hrs,
+                unp_hrs,
+                op_hrs,
+                ramp_frac,
+                cf_frac,
+                bio_gross_kwh,
+                bio_gross_kwh / 1000.0,
+                bio_net_kwh,
+                bio_net_kwh / 1000.0,
+                hr_kcal,
+                hr_kj,
+                lhv_kcal,
+                lhv_mj,
+                spec_fuel,
+                fuel_tons,
+                feed_rate,
+                _safe_float(t_row.get("pv_generation_kwh")),
+                _safe_float(t_row.get("diesel_generation_kwh")),
+                _safe_float(t_row.get("grid_import_kwh")),
+                _safe_float(t_row.get("grid_export_kwh")),
+                _safe_float(t_row.get("served_load_kwh")),
+            ]
+        _write_row(ws, row_i, vals, num_formats=num_fmt)
+        row_i += 1
+    ws.freeze_panes = "C4"
+    _autofit_columns(ws)
+
+
+def _append_pf_income_statement_sheet(
+    wb: Workbook,
+    *,
+    income_rows: list[dict[str, Any]],
+    curr: str,
+    is_en: bool,
+) -> None:
+    ws = wb.create_sheet("Income_Statement")
+    headers = [
+        "Year" if is_en else "Tahun",
+        "Period" if is_en else "Periode",
+        "Net Gen (kWh)" if is_en else "Generasi Neto (kWh)",
+        f"Revenue ({curr})" if is_en else f"Pendapatan ({curr})",
+        f"Fuel ({curr})" if is_en else f"Bahan Bakar ({curr})",
+        f"Fixed O&M ({curr})" if is_en else f"O&M Tetap ({curr})",
+        f"Variable O&M ({curr})" if is_en else f"O&M Variabel ({curr})",
+        f"Insurance ({curr})" if is_en else f"Asuransi ({curr})",
+        f"Non-Rec O&M VAT ({curr})" if is_en else f"PPN O&M Non-Kredit ({curr})",
+        f"Total OPEX ({curr})",
+        f"EBITDA ({curr})",
+        f"Dep Main ({curr})" if is_en else f"Penyusutan Utama ({curr})",
+        f"Dep Other ({curr})" if is_en else f"Penyusutan Lainnya ({curr})",
+        f"Total Dep ({curr})" if is_en else f"Total Penyusutan ({curr})",
+        f"EBIT ({curr})",
+        f"Senior Interest ({curr})" if is_en else f"Bunga Senior ({curr})",
+        f"Bridge Interest ({curr})" if is_en else f"Bunga Bridge ({curr})",
+        f"Grant Income ({curr})" if is_en else f"Pendapatan Hibah ({curr})",
+        f"EBT ({curr})",
+        "Eff Tax Rate" if is_en else "Tarif Pajak Efektif",
+        f"Income Tax ({curr})" if is_en else f"Pajak Penghasilan ({curr})",
+        f"Net Income EAT ({curr})" if is_en else f"Laba Bersih EAT ({curr})",
+        "ROE",
+    ]
+    _style_banner(
+        ws,
+        1,
+        f"Project Finance Income Statement ({curr})" if is_en else f"Laporan Laba Rugi Project Finance ({curr})",
+        len(headers),
+    )
+    _style_table_header(ws, 3, headers)
+    num_fmt = {
+        1: "0",
+        3: "#,##0.0",
+        **{c: "#,##0" for c in range(4, 20)},
+        20: "0.00%",
+        21: "#,##0",
+        22: "#,##0",
+        23: "0.00%",
+    }
+    totals = [0.0] * 19
+    row_i = 4
+    for r_item in income_rows:
+        yr = int(r_item.get("year", 0))
+        period_str = _period_label(r_item, is_en)
+        money_vals = [
+            _safe_float(r_item.get("net_generation_kwh")),
+            _safe_float(r_item.get("revenue")),
+            _safe_float(r_item.get("fuel_expense")),
+            _safe_float(r_item.get("fixed_om_expense")),
+            _safe_float(r_item.get("variable_om_expense")),
+            _safe_float(r_item.get("insurance_expense")),
+            _safe_float(r_item.get("non_recoverable_om_vat")),
+            _safe_float(r_item.get("total_opex")),
+            _safe_float(r_item.get("ebitda")),
+            _safe_float(r_item.get("depreciation_main")),
+            _safe_float(r_item.get("depreciation_other")),
+            _safe_float(r_item.get("total_depreciation")),
+            _safe_float(r_item.get("ebit")),
+            _safe_float(r_item.get("interest_expense")),
+            _safe_float(r_item.get("bridge_interest_expense")),
+            _safe_float(r_item.get("grant_income_recognized")),
+            _safe_float(r_item.get("ebt")),
+        ]
+        tax_rate = _safe_float(r_item.get("effective_tax_rate"))
+        inc_tax = _safe_float(r_item.get("income_tax"))
+        eat = _safe_float(r_item.get("net_income_eat"))
+        roe = _safe_float(r_item.get("roe"))
+        for idx, v in enumerate(money_vals):
+            totals[idx] += v
+        totals[17] += inc_tax
+        totals[18] += eat
+        _write_row(ws, row_i, [yr, period_str, *money_vals, tax_rate, inc_tax, eat, roe], num_formats=num_fmt)
+        row_i += 1
+    _write_row(
+        ws,
+        row_i,
+        ["Total", "", *totals[:17], "", totals[17], totals[18], ""],
+        num_formats=num_fmt,
+        is_total=True,
+    )
+    ws.freeze_panes = "C4"
+    _autofit_columns(ws)
+
+
+def _append_pf_debt_schedule_sheet(
+    wb: Workbook,
+    *,
+    pf_sum: dict[str, Any],
+    debt_rows: list[dict[str, Any]],
+    curr: str,
+    is_en: bool,
+) -> None:
+    ws = wb.create_sheet("Debt_Schedule")
+    headers = [
+        "Year" if is_en else "Tahun",
+        "Period" if is_en else "Periode",
+        f"Senior Drawdown ({curr})" if is_en else f"Penarikan Senior ({curr})",
+        f"Senior Opening ({curr})" if is_en else f"Saldo Awal Senior ({curr})",
+        f"Senior IDC ({curr})" if is_en else f"IDC Senior ({curr})",
+        f"Senior Interest ({curr})" if is_en else f"Bunga Senior ({curr})",
+        f"Senior Principal ({curr})" if is_en else f"Pokok Senior ({curr})",
+        f"Senior Closing ({curr})" if is_en else f"Saldo Akhir Senior ({curr})",
+        f"Debt Service ({curr})" if is_en else f"Layanan Utang ({curr})",
+        "DSCR",
+        f"Bridge Drawdown ({curr})" if is_en else f"Penarikan Bridge ({curr})",
+        f"Bridge Opening ({curr})" if is_en else f"Saldo Awal Bridge ({curr})",
+        f"Bridge IDC ({curr})" if is_en else f"IDC Bridge ({curr})",
+        f"Bridge Interest ({curr})" if is_en else f"Bunga Bridge ({curr})",
+        f"Bridge Principal ({curr})" if is_en else f"Pokok Bridge ({curr})",
+        f"Bridge Closing ({curr})" if is_en else f"Saldo Akhir Bridge ({curr})",
+    ]
+    _style_banner(
+        ws,
+        1,
+        f"Debt & Grant Bridge Schedule ({curr})" if is_en else f"Jadwal Utang Senior & Bridge Hibah ({curr})",
+        len(headers),
+    )
+    _style_table_header(ws, 3, headers)
+    num_fmt = {1: "0", **{c: "#,##0" for c in range(3, 17)}, 10: "#,##0.00"}
+    row_i = 4
+    for d_row in debt_rows:
+        dscr_val = d_row.get("dscr")
+        _write_row(
+            ws,
+            row_i,
+            [
+                int(d_row.get("year", 0)),
+                _period_label(d_row, is_en),
+                _safe_float(d_row.get("drawdown")),
+                _safe_float(d_row.get("opening_balance")),
+                _safe_float(d_row.get("idc")),
+                _safe_float(d_row.get("interest_expense")),
+                _safe_float(d_row.get("principal_repayment")),
+                _safe_float(d_row.get("closing_balance")),
+                _safe_float(d_row.get("debt_service")),
+                _safe_float(dscr_val) if dscr_val is not None else None,
+                _safe_float(d_row.get("bridge_drawdown")),
+                _safe_float(d_row.get("bridge_opening_balance")),
+                _safe_float(d_row.get("bridge_idc")),
+                _safe_float(d_row.get("bridge_interest_expense")),
+                _safe_float(d_row.get("bridge_principal_repayment")),
+                _safe_float(d_row.get("bridge_closing_balance")),
+            ],
+            num_formats=num_fmt,
+        )
+        row_i += 1
+
+    row_i += 1
+    ws.cell(row=row_i, column=1, value="Debt Summary" if is_en else "Ringkasan Utang").font = _SECTION_FONT
+    row_i += 1
+    _style_table_header(ws, row_i, ["Metric" if is_en else "Metrik", "Value" if is_en else "Nilai", "Unit" if is_en else "Satuan"])
+    row_i += 1
+    for label, val, unit, fmt in [
+        ("Senior Debt Facility" if is_en else "Fasilitas Utang Senior", _safe_float(pf_sum.get("debt_amount")), curr, "#,##0"),
+        ("Senior IDC", _safe_float(pf_sum.get("senior_idc")), curr, "#,##0"),
+        ("Bridge Loan Facility" if is_en else "Fasilitas Bridge Loan Hibah", _safe_float(pf_sum.get("bridge_loan_facility")), curr, "#,##0"),
+        ("Bridge IDC", _safe_float(pf_sum.get("bridge_idc")), curr, "#,##0"),
+        ("Min DSCR", pf_sum.get("min_dscr"), "x", "#,##0.00"),
+        ("Avg DSCR", pf_sum.get("avg_dscr"), "x", "#,##0.00"),
+    ]:
+        _write_row(ws, row_i, [label, val if val is not None else "-", unit], num_formats={2: fmt})
+        row_i += 1
+    ws.freeze_panes = "C4"
+    _autofit_columns(ws)
+
+
+def _append_pf_project_cf_sheet(
+    wb: Workbook,
+    *,
+    pf_sum: dict[str, Any],
+    eq_rows: list[dict[str, Any]],
+    curr: str,
+    is_en: bool,
+) -> None:
+    ws = wb.create_sheet("Project_CF")
+    headers = [
+        "Year" if is_en else "Tahun",
+        "Period" if is_en else "Periode",
+        f"CAPEX Excl IDC ({curr})",
+        f"NOPAT ({curr})",
+        f"Depreciation Add-back ({curr})" if is_en else f"Add-back Penyusutan ({curr})",
+        f"Working Capital ({curr})" if is_en else f"Modal Kerja ({curr})",
+        f"FCFF Gross CAPEX ({curr})",
+        f"Cumulative FCFF ({curr})" if is_en else f"FCFF Kumulatif ({curr})",
+        f"Grant Cash Received ({curr})" if is_en else f"Kas Hibah Diterima ({curr})",
+        f"Grant Tax Outflow ({curr})" if is_en else f"Pajak Hibah ({curr})",
+        f"FCFF Net-of-Grant ({curr})",
+        f"Cumulative FCFF Net-of-Grant ({curr})" if is_en else f"Kumulatif FCFF Net-of-Grant ({curr})",
+    ]
+    _style_banner(
+        ws,
+        1,
+        f"Unlevered Project Cash Flow (FCFF) ({curr})" if is_en else f"Arus Kas Proyek Unlevered (FCFF) ({curr})",
+        len(headers),
+    )
+    _style_table_header(ws, 3, headers)
+    num_fmt = {1: "0", **{c: "#,##0" for c in range(3, 13)}}
+    row_i = 4
+    for e_row in eq_rows:
+        _write_row(
+            ws,
+            row_i,
+            [
+                int(e_row.get("year", 0)),
+                _period_label(e_row, is_en),
+                _safe_float(e_row.get("capex_excl_idc_outflow")),
+                _safe_float(e_row.get("nopat")),
+                _safe_float(e_row.get("depreciation_addback")),
+                _safe_float(e_row.get("working_capital_outflow")),
+                _safe_float(e_row.get("fcff")),
+                _safe_float(e_row.get("cumulative_fcff")),
+                _safe_float(e_row.get("grant_cash_received")),
+                _safe_float(e_row.get("grant_tax_outflow")),
+                _safe_float(e_row.get("fcff_net_of_grant")),
+                _safe_float(e_row.get("cumulative_fcff_net_of_grant")),
+            ],
+            num_formats=num_fmt,
+        )
+        row_i += 1
+
+    row_i += 1
+    ws.cell(row=row_i, column=1, value="Project Return Summary" if is_en else "Ringkasan Return Proyek").font = _SECTION_FONT
+    row_i += 1
+    _style_table_header(ws, row_i, ["Metric" if is_en else "Metrik", "Value" if is_en else "Nilai", "Unit" if is_en else "Satuan"])
+    row_i += 1
+    for label, val, unit, fmt in [
+        ("Project IRR (Gross CAPEX)", pf_sum.get("project_irr"), "fraksi" if not is_en else "fraction", "0.00%"),
+        ("Project NPV @ WACC (Gross CAPEX)", _safe_float(pf_sum.get("project_npv_at_wacc")), curr, "#,##0"),
+        ("Project Payback (Gross CAPEX)", pf_sum.get("project_payback_years"), "tahun" if not is_en else "years", "#,##0.00"),
+        ("Project IRR (Net-of-Grant)", pf_sum.get("project_irr_net_of_grant"), "fraksi" if not is_en else "fraction", "0.00%"),
+        ("Project NPV @ WACC (Net-of-Grant)", _safe_float(pf_sum.get("project_npv_at_wacc_net_of_grant")), curr, "#,##0"),
+        ("Project Payback (Net-of-Grant)", pf_sum.get("project_payback_years_net_of_grant"), "tahun" if not is_en else "years", "#,##0.00"),
+        ("IRR Uplift from Grant", pf_sum.get("project_irr_uplift_from_grant"), "fraksi" if not is_en else "fraction", "0.00%"),
+        ("WACC Nominal", _safe_float(pf_sum.get("wacc_nominal")), "fraksi" if not is_en else "fraction", "0.00%"),
+        ("WACC Real", _safe_float(pf_sum.get("wacc_real")), "fraksi" if not is_en else "fraction", "0.00%"),
+    ]:
+        _write_row(ws, row_i, [label, val if val is not None else "-", unit], num_formats={2: fmt})
+        row_i += 1
+    ws.freeze_panes = "C4"
+    _autofit_columns(ws)
+
+
+def _append_pf_equity_cf_sheet(
+    wb: Workbook,
+    *,
+    pf_sum: dict[str, Any],
+    eq_rows: list[dict[str, Any]],
+    curr: str,
+    is_en: bool,
+) -> None:
+    ws = wb.create_sheet("Equity_CF")
+    headers = [
+        "Year" if is_en else "Tahun",
+        "Period" if is_en else "Periode",
+        f"Equity CAPEX & IDC ({curr})",
+        f"Working Capital ({curr})" if is_en else f"Modal Kerja ({curr})",
+        f"Net Income EAT ({curr})" if is_en else f"Laba Bersih EAT ({curr})",
+        f"Depreciation Add-back ({curr})" if is_en else f"Add-back Penyusutan ({curr})",
+        f"Senior Principal ({curr})" if is_en else f"Pokok Utang Senior ({curr})",
+        f"Grant Cash Received ({curr})" if is_en else f"Kas Hibah Diterima ({curr})",
+        f"Bridge Principal ({curr})" if is_en else f"Pokok Bridge ({curr})",
+        f"Grant Non-Cash Deduction ({curr})" if is_en else f"Koreksi Non-Kas Hibah ({curr})",
+        f"FCFE ({curr})",
+        f"Cumulative FCFE ({curr})" if is_en else f"FCFE Kumulatif ({curr})",
+    ]
+    _style_banner(
+        ws,
+        1,
+        f"Levered Equity Cash Flow (FCFE) ({curr})" if is_en else f"Arus Kas Ekuitas Levered (FCFE) ({curr})",
+        len(headers),
+    )
+    _style_table_header(ws, 3, headers)
+    num_fmt = {1: "0", **{c: "#,##0" for c in range(3, 13)}}
+    row_i = 4
+    for e_row in eq_rows:
+        _write_row(
+            ws,
+            row_i,
+            [
+                int(e_row.get("year", 0)),
+                _period_label(e_row, is_en),
+                _safe_float(e_row.get("equity_capex_and_idc")),
+                _safe_float(e_row.get("working_capital_outflow")),
+                _safe_float(e_row.get("net_income_eat")),
+                _safe_float(e_row.get("depreciation_addback")),
+                _safe_float(e_row.get("principal_repayment")),
+                _safe_float(e_row.get("grant_cash_received")),
+                _safe_float(e_row.get("bridge_principal_repayment")),
+                _safe_float(e_row.get("grant_income_non_cash_deduction")),
+                _safe_float(e_row.get("fcfe")),
+                _safe_float(e_row.get("cumulative_fcfe")),
+            ],
+            num_formats=num_fmt,
+        )
+        row_i += 1
+
+    row_i += 1
+    ws.cell(row=row_i, column=1, value="Equity Return Summary" if is_en else "Ringkasan Return Ekuitas").font = _SECTION_FONT
+    row_i += 1
+    _style_table_header(ws, row_i, ["Metric" if is_en else "Metrik", "Value" if is_en else "Nilai", "Unit" if is_en else "Satuan"])
+    row_i += 1
+    for label, val, unit, fmt in [
+        ("Equity IRR", pf_sum.get("equity_irr"), "fraksi" if not is_en else "fraction", "0.00%"),
+        ("Equity NPV @ CoE", _safe_float(pf_sum.get("equity_npv_at_coe")), curr, "#,##0"),
+        ("Equity Payback", pf_sum.get("equity_payback_years"), "tahun" if not is_en else "years", "#,##0.00"),
+        ("Average ROE (Operation)" if is_en else "Rata-rata ROE (Operasi)", _safe_float(pf_sum.get("average_roe_operation_years")), "fraksi" if not is_en else "fraction", "0.00%"),
+        ("Cost of Equity Nominal", _safe_float(pf_sum.get("cost_of_equity_nominal")), "fraksi" if not is_en else "fraction", "0.00%"),
+        ("Cost of Equity Real", _safe_float(pf_sum.get("cost_of_equity_real")), "fraksi" if not is_en else "fraction", "0.00%"),
+        ("Total Equity Commitment" if is_en else "Total Komitmen Ekuitas", _safe_float(pf_sum.get("total_equity_commitment")), curr, "#,##0"),
+    ]:
+        _write_row(ws, row_i, [label, val if val is not None else "-", unit], num_formats={2: fmt})
+        row_i += 1
+    ws.freeze_panes = "C4"
+    _autofit_columns(ws)
+
+
+def _append_pf_lcoe_sheet(
+    wb: Workbook,
+    *,
+    pf_sum: dict[str, Any],
+    income_rows: list[dict[str, Any]],
+    eq_rows: list[dict[str, Any]],
+    curr: str,
+    is_en: bool,
+) -> None:
+    ws = wb.create_sheet("LCOE_PF")
+    wacc_nom = _safe_float(pf_sum.get("wacc_nominal"))
+    headers = [
+        "Year" if is_en else "Tahun",
+        "Period" if is_en else "Periode",
+        "Discount Factor",
+        f"CAPEX Excl IDC ({curr})",
+        f"Total OPEX ({curr})",
+        f"Working Capital ({curr})" if is_en else f"Modal Kerja ({curr})",
+        f"Total Cost ({curr})" if is_en else f"Total Biaya ({curr})",
+        "Net Gen (kWh)" if is_en else "Energi Neto (kWh)",
+        "Net Gen (MWh)" if is_en else "Energi Neto (MWh)",
+        f"PV Cost ({curr})" if is_en else f"PV Biaya ({curr})",
+        "PV Energy (kWh)" if is_en else "PV Energi (kWh)",
+    ]
+    _style_banner(
+        ws,
+        1,
+        f"Project Finance LCOE Breakdown ({curr}/kWh)" if is_en else f"Perhitungan LCOE Project Finance ({curr}/kWh)",
+        len(headers),
+    )
+    _write_row(ws, 2, ["WACC Nominal", wacc_nom, "1 / (1 + WACC)^(year - 1)"], num_formats={2: "0.00%"})
+    _style_table_header(ws, 4, headers)
+    num_fmt = {
+        1: "0",
+        3: "0.000000",
+        4: "#,##0",
+        5: "#,##0",
+        6: "#,##0",
+        7: "#,##0",
+        8: "#,##0.0",
+        9: "#,##0.0",
+        10: "#,##0",
+        11: "#,##0.0",
+    }
+
+    total_pv_cost = 0.0
+    total_pv_energy = 0.0
+    row_i = 5
+    n_rows = max(len(income_rows), len(eq_rows))
+    for idx in range(n_rows):
+        inc = income_rows[idx] if idx < len(income_rows) else {}
+        eq = eq_rows[idx] if idx < len(eq_rows) else {}
+        yr = int(inc.get("year") or eq.get("year") or (idx + 1))
+        disc = 1.0 / ((1.0 + wacc_nom) ** max(yr - 1, 0))
+        capex_out = _safe_float(eq.get("capex_excl_idc_outflow"))
+        opex = _safe_float(inc.get("total_opex"))
+        wc = _safe_float(eq.get("working_capital_outflow"))
+        total_cost = capex_out + opex + wc
+        net_kwh = _safe_float(inc.get("net_generation_kwh"))
+        pv_cost = total_cost * disc
+        pv_energy = net_kwh * disc
+        total_pv_cost += pv_cost
+        total_pv_energy += pv_energy
+        _write_row(
+            ws,
+            row_i,
+            [
+                yr,
+                _period_label(inc or eq, is_en),
+                disc,
+                capex_out,
+                opex,
+                wc,
+                total_cost,
+                net_kwh,
+                net_kwh / 1000.0,
+                pv_cost,
+                pv_energy,
+            ],
+            num_formats=num_fmt,
+        )
+        row_i += 1
+
+    _write_row(
+        ws,
+        row_i,
+        ["Total", "", "", "", "", "", "", "", "", total_pv_cost, total_pv_energy],
+        num_formats=num_fmt,
+        is_total=True,
+    )
+    row_i += 2
+    lcoe_kwh = _safe_float(pf_sum.get("lcoe_project_finance"))
+    _style_table_header(ws, row_i, ["Metric" if is_en else "Metrik", "Value" if is_en else "Nilai", "Unit" if is_en else "Satuan"])
+    row_i += 1
+    _write_row(ws, row_i, ["LCOE Project Finance (kWh)", lcoe_kwh, f"{curr}/kWh"], num_formats={2: "#,##0.00"})
+    row_i += 1
+    _write_row(ws, row_i, ["LCOE Project Finance (MWh)", lcoe_kwh * 1000.0, f"{curr}/MWh"], num_formats={2: "#,##0.00"})
+    ws.freeze_panes = "C5"
+    _autofit_columns(ws)
+
+
+def _append_pf_sensitivity_sheet(
+    wb: Workbook,
+    *,
+    drv_sens: list[dict[str, Any]],
+    sub_sens: list[dict[str, Any]],
+    curr: str,
+    is_en: bool,
+) -> None:
+    ws = wb.create_sheet("Sensitivitas_PF")
+    drv_headers = [
+        "Variable" if is_en else "Variabel",
+        "Shift" if is_en else "Pergeseran",
+        "Input Value" if is_en else "Nilai Input",
+        "Project IRR",
+        f"Project NPV ({curr})",
+        "Project IRR (Net-of-Grant)",
+        f"Project NPV Net-of-Grant ({curr})",
+        "Equity IRR",
+        f"Equity NPV ({curr})",
+        "Min DSCR",
+        "Avg DSCR",
+        f"LCOE PF ({curr}/kWh)",
+    ]
+    _style_banner(
+        ws,
+        1,
+        "Project Finance Sensitivity Analysis" if is_en else "Analisis Sensitivitas Project Finance",
+        max(len(drv_headers), 13),
+    )
+    row_i = 3
+    ws.cell(row=row_i, column=1, value="1-Way Driver Sensitivity" if is_en else "Sensitivitas Driver 1-Arah").font = _SECTION_FONT
+    row_i += 1
+    _style_table_header(ws, row_i, drv_headers)
+    row_i += 1
+    drv_fmt = {2: "0.0%", 3: "#,##0.00", 4: "0.00%", 5: "#,##0", 6: "0.00%", 7: "#,##0", 8: "0.00%", 9: "#,##0", 10: "#,##0.00", 11: "#,##0.00", 12: "#,##0.00"}
+    if drv_sens:
+        for d in drv_sens:
+            _write_row(
+                ws,
+                row_i,
+                [
+                    str(d.get("variable", "")),
+                    _safe_float(d.get("shift")),
+                    _safe_float(d.get("input_value")),
+                    d.get("project_irr"),
+                    _safe_float(d.get("project_npv_at_wacc")),
+                    d.get("project_irr_net_of_grant"),
+                    _safe_float(d.get("project_npv_at_wacc_net_of_grant")),
+                    d.get("equity_irr"),
+                    _safe_float(d.get("equity_npv_at_coe")),
+                    d.get("min_dscr"),
+                    d.get("avg_dscr"),
+                    _safe_float(d.get("lcoe_project_finance")),
+                ],
+                num_formats=drv_fmt,
+            )
+            row_i += 1
+    else:
+        _write_row(
+            ws,
+            row_i,
+            [
+                "Driver sensitivity data not available in this saved result."
+                if is_en
+                else "Data sensitivitas driver belum tersedia pada hasil simulasi tersimpan ini."
+            ],
+        )
+        row_i += 1
+
+    row_i += 1
+    ws.cell(row=row_i, column=1, value="Grant / Subsidy Structure Sensitivity (5 Scenarios)" if is_en else "Sensitivitas Struktur Hibah / Subsidi (5 Skenario)").font = _SECTION_FONT
+    row_i += 1
+    sub_headers = [
+        "Scenario" if is_en else "Skenario",
+        "Subsidy Ratio" if is_en else "Rasio Hibah",
+        "Debt Ratio" if is_en else "Rasio Utang",
+        "Equity Ratio" if is_en else "Rasio Ekuitas",
+        "Project IRR",
+        f"Project NPV ({curr})",
+        "Project IRR (Net-of-Grant)",
+        f"Project NPV Net-of-Grant ({curr})",
+        "Equity IRR",
+        f"Equity NPV ({curr})",
+        "Min DSCR",
+        "Avg DSCR",
+        "Equity Payback (yr)" if is_en else "Payback Ekuitas (thn)",
+    ]
+    _style_table_header(ws, row_i, sub_headers)
+    row_i += 1
+    sub_fmt = {2: "0.0%", 3: "0.0%", 4: "0.0%", 5: "0.00%", 6: "#,##0", 7: "0.00%", 8: "#,##0", 9: "0.00%", 10: "#,##0", 11: "#,##0.00", 12: "#,##0.00", 13: "#,##0.00"}
+    for s in sub_sens:
+        _write_row(
+            ws,
+            row_i,
+            [
+                str(s.get("label", "")),
+                _safe_float(s.get("subsidy_ratio")),
+                _safe_float(s.get("debt_ratio")),
+                _safe_float(s.get("equity_ratio")),
+                s.get("project_irr"),
+                _safe_float(s.get("project_npv_at_wacc")),
+                s.get("project_irr_net_of_grant"),
+                _safe_float(s.get("project_npv_at_wacc_net_of_grant")),
+                s.get("equity_irr"),
+                _safe_float(s.get("equity_npv_at_coe")),
+                s.get("min_dscr"),
+                s.get("avg_dscr"),
+                s.get("equity_payback_years"),
+            ],
+            num_formats=sub_fmt,
+        )
+        row_i += 1
+    ws.freeze_panes = "B3"
+    _autofit_columns(ws)
+
+
+def _append_pf_assumptions_sheet(
+    wb: Workbook,
+    *,
+    project_config: dict[str, Any],
+    curr: str,
+    is_en: bool,
+) -> None:
+    ws = wb.create_sheet("Asumsi_Keuangan")
+    headers = [
+        "Parameter",
+        "Value" if is_en else "Nilai",
+        "Unit" if is_en else "Satuan",
+        "Value Source" if is_en else "Sumber Nilai",
+    ]
+    _style_banner(
+        ws,
+        1,
+        "Project Finance & Technical Assumptions" if is_en else "Asumsi Keuangan & Teknis Project Finance",
+        len(headers),
+    )
+    _style_table_header(ws, 3, headers)
+
+    fin_cfg = project_config.get("finance") or {}
+    bio_cfg = ((project_config.get("components") or {}).get("biomass")) or {}
+    src_user = "User Input" if is_en else "Input Pengguna"
+    src_default = "System Default" if is_en else "Default Sistem"
+
+    def _source_of(cfg: dict[str, Any], key: str) -> str:
+        return src_user if key in cfg and cfg[key] is not None else src_default
+
+    rows: list[tuple[str, Any, str, str]] = [
+        ("finance.finance_mode", fin_cfg.get("finance_mode", "project_finance"), "-", _source_of(fin_cfg, "finance_mode")),
+        ("finance.construction_years", fin_cfg.get("construction_years", 0), "tahun" if not is_en else "years", _source_of(fin_cfg, "construction_years")),
+        ("finance.operation_years", fin_cfg.get("operation_years", 20), "tahun" if not is_en else "years", _source_of(fin_cfg, "operation_years")),
+        ("finance.equity_ratio", fin_cfg.get("equity_ratio", 0.3), "fraksi" if not is_en else "fraction", _source_of(fin_cfg, "equity_ratio")),
+        ("finance.debt_interest_rate", fin_cfg.get("debt_interest_rate", 0.08), "fraksi/thn" if not is_en else "fraction/yr", _source_of(fin_cfg, "debt_interest_rate")),
+        ("finance.loan_tenor_years", fin_cfg.get("loan_tenor_years", 10), "tahun" if not is_en else "years", _source_of(fin_cfg, "loan_tenor_years")),
+        ("finance.cost_of_equity", fin_cfg.get("cost_of_equity", 0.14), "fraksi/thn" if not is_en else "fraction/yr", _source_of(fin_cfg, "cost_of_equity")),
+        ("finance.vat_rate", fin_cfg.get("vat_rate", 0.11), "fraksi" if not is_en else "fraction", _source_of(fin_cfg, "vat_rate")),
+        ("finance.corporate_tax_rate", fin_cfg.get("corporate_tax_rate", 0.22), "fraksi" if not is_en else "fraction", _source_of(fin_cfg, "corporate_tax_rate")),
+        ("finance.jcm_grant_ratio", fin_cfg.get("jcm_grant_ratio", 0.0), "fraksi" if not is_en else "fraction", _source_of(fin_cfg, "jcm_grant_ratio")),
+        ("finance.electricity_tariff_per_kwh", fin_cfg.get("electricity_tariff_per_kwh", 0.0), f"{curr}/kWh", _source_of(fin_cfg, "electricity_tariff_per_kwh")),
+    ]
+
+    grant_cfg = fin_cfg.get("grant")
+    if isinstance(grant_cfg, dict):
+        for g_key in ("program", "grant_ratio", "timing_mode", "receipt_year", "accounting_mode", "bridge_loan_enabled", "bridge_interest_rate"):
+            rows.append((f"finance.grant.{g_key}", grant_cfg.get(g_key, "-"), "-", _source_of(grant_cfg, g_key)))
+
+    if bio_cfg:
+        for b_key, b_unit in [
+            ("rated_capacity_kw", "kW"),
+            ("parasitic_load_fraction", "fraksi" if not is_en else "fraction"),
+            ("efficiency_nominal", "fraksi" if not is_en else "fraction"),
+            ("fuel_lhv_mj_per_kg", "MJ/kg"),
+            ("overhaul_mode", "-"),
+            ("scheduled_maintenance_hours_per_year", "jam/thn" if not is_en else "hrs/yr"),
+        ]:
+            rows.append((f"components.biomass.{b_key}", bio_cfg.get(b_key, "-"), b_unit, _source_of(bio_cfg, b_key)))
+
+    row_i = 4
+    for param, val, unit, src in rows:
+        _write_row(ws, row_i, [param, val if val is not None else "-", unit, src])
+        row_i += 1
+
+    row_i += 1
+    disclaimer = (
+        "Note: Initial Project Finance outputs are indicative only and do not constitute a final lender-grade feasibility study."
+        if is_en
+        else "Catatan: Hasil awal Project Finance ini bersifat indikatif dan bukan studi kelayakan final untuk keputusan pendanaan."
+    )
+    _write_row(ws, row_i, [disclaimer, "", "", src_default])
+    ws.freeze_panes = "A4"
+    _autofit_columns(ws)
+
+
+def _append_project_finance_audit_sheets(
+    wb: Workbook,
+    *,
+    project_config: dict[str, Any],
+    simulation_result: dict[str, Any],
+    curr: str,
+    is_en: bool,
+) -> None:
+    fin_block = simulation_result.get("finance") if isinstance(simulation_result.get("finance"), dict) else {}
+    pf_sum = fin_block.get("project_finance_summary") or simulation_result.get("project_finance_summary")
+    if not isinstance(pf_sum, dict):
+        return
+
+    income_rows = fin_block.get("income_statement_schedule") or simulation_result.get("income_statement_schedule") or []
+    debt_rows = fin_block.get("debt_schedule") or simulation_result.get("debt_schedule") or []
+    eq_rows = fin_block.get("equity_cashflow_schedule") or simulation_result.get("equity_cashflow_schedule") or []
+    sub_sens = fin_block.get("subsidy_sensitivity") or simulation_result.get("subsidy_sensitivity") or []
+    drv_sens = fin_block.get("driver_sensitivity") or simulation_result.get("driver_sensitivity") or []
+
+    _append_pf_operations_sheet(
+        wb,
+        project_config=project_config,
+        simulation_result=simulation_result,
+        pf_sum=pf_sum,
+        income_rows=income_rows,
+        is_en=is_en,
+    )
+    _append_pf_income_statement_sheet(wb, income_rows=income_rows, curr=curr, is_en=is_en)
+    _append_pf_debt_schedule_sheet(wb, pf_sum=pf_sum, debt_rows=debt_rows, curr=curr, is_en=is_en)
+    _append_pf_project_cf_sheet(wb, pf_sum=pf_sum, eq_rows=eq_rows, curr=curr, is_en=is_en)
+    _append_pf_equity_cf_sheet(wb, pf_sum=pf_sum, eq_rows=eq_rows, curr=curr, is_en=is_en)
+    _append_pf_lcoe_sheet(wb, pf_sum=pf_sum, income_rows=income_rows, eq_rows=eq_rows, curr=curr, is_en=is_en)
+    _append_pf_sensitivity_sheet(wb, drv_sens=drv_sens, sub_sens=sub_sens, curr=curr, is_en=is_en)
+    _append_pf_assumptions_sheet(wb, project_config=project_config, curr=curr, is_en=is_en)
