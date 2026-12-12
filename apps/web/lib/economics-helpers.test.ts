@@ -3,6 +3,7 @@ import {
   buildFundingPresetPatch,
   computeActiveCapexBreakdown,
   computeCapexPreIdcPreview,
+  computeEffectiveGrantRatio,
   deriveDebtRatio,
   ESDM_GRID_REGIONS,
   formatYearlyProjectionRow,
@@ -186,5 +187,63 @@ describe("economics-helpers", () => {
     const mergedEq = { ...mergedDebt, ...eqPreset };
     expect(deriveDebtRatio(mergedEq)).toBeCloseTo(0);
     expect(fundingRatioError(mergedEq)).toBeNull();
+  });
+
+  it("menghitung rasio hibah efektif dengan eligible_share, max_rate, dan cap_amount", () => {
+    const project = buildSampleProject("grant-ratio-id");
+    project.finance.finance_mode = "project_finance";
+    project.finance.grant = {
+      program: "jcm",
+      program_label: null,
+      target_ratio: 0.5,
+      eligible_share: 0.8,
+      max_rate: 0.5,
+      cap_amount: 0,
+      timing: "construction",
+      reimbursement_years_after_cod: 1,
+      advance_fraction: 0,
+      bridge_loan_interest_rate: 0,
+      accounting_mode: "none",
+    };
+    expect(computeEffectiveGrantRatio(project.finance)).toBeCloseTo(0.4);
+
+    project.finance.grant.cap_amount = 50_000_000_000;
+    expect(computeEffectiveGrantRatio(project.finance, 400_000_000_000)).toBeCloseTo(0.125);
+  });
+
+  it("menolak campuran pendanaan ketika effectiveGrant + equity_ratio > 1", () => {
+    const project = buildSampleProject("grant-err-id");
+    project.finance.finance_mode = "project_finance";
+    project.finance.equity_ratio = 0.7;
+    project.finance.loan_tenor_years = 10;
+    project.finance.grant = {
+      program: "nedo",
+      program_label: null,
+      target_ratio: 0.5,
+      eligible_share: 0.8,
+      max_rate: 0.5,
+      cap_amount: 0,
+      timing: "reimbursement",
+      reimbursement_years_after_cod: 1,
+      advance_fraction: 0,
+      bridge_loan_interest_rate: 0.08,
+      accounting_mode: "reduce_depreciable_base",
+    };
+    expect(deriveDebtRatio(project.finance)).toBeCloseTo(-0.1);
+    const err = fundingRatioError(project.finance);
+    expect(err).not.toBeNull();
+    expect(err).toContain("negatif");
+  });
+
+  it("menjaga kompatibilitas mundur proyek lama tanpa objek grant (hanya jcm_grant_ratio)", () => {
+    const project = buildSampleProject("legacy-grant-id");
+    project.finance.finance_mode = "project_finance";
+    delete (project.finance as Record<string, unknown>).grant;
+    project.finance.jcm_grant_ratio = 0.2;
+    project.finance.equity_ratio = 0.3;
+    project.finance.loan_tenor_years = 10;
+    expect(computeEffectiveGrantRatio(project.finance)).toBeCloseTo(0.2);
+    expect(deriveDebtRatio(project.finance)).toBeCloseTo(0.5);
+    expect(fundingRatioError(project.finance)).toBeNull();
   });
 });

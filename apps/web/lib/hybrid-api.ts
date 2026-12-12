@@ -158,8 +158,22 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
         ...(biomass.lhv_mj_per_kg != null ? { lhv_mj_per_kg: biomass.lhv_mj_per_kg } : {}),
         fixed_om_per_kw_year: biomass.fixed_om_per_kw_year,
         variable_om_per_kwh: biomass.variable_om_per_kwh,
+        overhaul_schedule_mode: biomass.overhaul_schedule_mode ?? "operating_hours",
         overhaul_interval_operating_hours: biomass.overhaul_interval_operating_hours,
+        ...(biomass.overhaul_schedule_mode === "fixed_years"
+          ? {
+              overhaul_interval_years: biomass.overhaul_interval_years ?? 5,
+              overhaul_first_year: biomass.overhaul_first_year ?? biomass.overhaul_interval_years ?? 5,
+              overhaul_start_day: biomass.overhaul_start_day ?? 1,
+            }
+          : {}),
+        overhaul_downtime_days: biomass.overhaul_downtime_days ?? 0,
         overhaul_cost: biomass.overhaul_cost,
+        ...(Array.isArray(biomass.scheduled_outage_windows) && biomass.scheduled_outage_windows.length > 0
+          ? { scheduled_outage_windows: biomass.scheduled_outage_windows }
+          : {}),
+        unplanned_outage_rate: biomass.unplanned_outage_rate ?? 0,
+        mean_time_to_repair_hours: biomass.mean_time_to_repair_hours ?? 0,
       }
     : { enabled: false };
 
@@ -377,7 +391,10 @@ export function buildHybridSimulatePayload(cfg: HybridProjectConfig): Record<str
       vat_rate: cfg.finance.vat_rate ?? 0.0,
       capex_vat_creditable_fraction: cfg.finance.capex_vat_creditable_fraction ?? 1.0,
       working_capital_months_of_yr1_opex: cfg.finance.working_capital_months_of_yr1_opex ?? 0.0,
-      jcm_grant_ratio: cfg.finance.jcm_grant_ratio ?? 0.0,
+      jcm_grant_ratio: cfg.finance.grant
+        ? cfg.finance.grant.target_ratio
+        : (cfg.finance.jcm_grant_ratio ?? 0.0),
+      ...(cfg.finance.grant != null ? { grant: cfg.finance.grant } : {}),
       equity_ratio: cfg.finance.equity_ratio ?? 1.0,
       debt_ratio: cfg.finance.debt_ratio ?? null,
       debt_interest_rate: cfg.finance.debt_interest_rate ?? 0.0,

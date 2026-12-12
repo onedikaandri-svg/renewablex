@@ -1,5 +1,25 @@
 import { getActiveComponents } from "@/lib/active-components";
-import type { CapexWarning, FinanceMode, HybridProjectConfig, YearlyProjectionRow } from "@/lib/hybrid-types";
+import type {
+  CapexWarning,
+  FinanceMode,
+  GrantConfigInput,
+  HybridProjectConfig,
+  YearlyProjectionRow,
+} from "@/lib/hybrid-types";
+
+export const DEFAULT_GRANT_CONFIG: GrantConfigInput = {
+  program: "jcm",
+  program_label: null,
+  target_ratio: 0,
+  eligible_share: 1,
+  max_rate: 1,
+  cap_amount: 0,
+  timing: "construction",
+  reimbursement_years_after_cod: 1,
+  advance_fraction: 0,
+  bridge_loan_interest_rate: 0,
+  accounting_mode: "none",
+};
 
 export const FINANCE_CURRENCIES = ["IDR", "USD", "JPY"] as const;
 
@@ -231,26 +251,48 @@ export function computeCapexPreIdcPreview(project: HybridProjectConfig): number 
   );
 }
 
-export function deriveDebtRatio(finance: HybridProjectConfig["finance"]): number {
-  if (finance.debt_ratio != null) return finance.debt_ratio;
-  return 1 - finance.jcm_grant_ratio - finance.equity_ratio;
+export function computeEffectiveGrantRatio(
+  finance: HybridProjectConfig["finance"],
+  capexExclIdc?: number,
+): number {
+  if (finance.grant) {
+    const target = Math.max(0, finance.grant.target_ratio);
+    const eligibleMax = Math.max(0, finance.grant.eligible_share * finance.grant.max_rate);
+    if (capexExclIdc && capexExclIdc > 0 && finance.grant.cap_amount > 0) {
+      return Math.min(target, eligibleMax, finance.grant.cap_amount / capexExclIdc);
+    }
+    return Math.min(target, eligibleMax);
+  }
+  return finance.jcm_grant_ratio ?? 0;
 }
 
-export function fundingRatioError(finance: HybridProjectConfig["finance"]): string | null {
-  const debt = deriveDebtRatio(finance);
-  if (finance.jcm_grant_ratio < 0 || finance.jcm_grant_ratio > 1) {
+export function deriveDebtRatio(
+  finance: HybridProjectConfig["finance"],
+  capexExclIdc?: number,
+): number {
+  if (finance.debt_ratio != null) return finance.debt_ratio;
+  return 1 - computeEffectiveGrantRatio(finance, capexExclIdc) - finance.equity_ratio;
+}
+
+export function fundingRatioError(
+  finance: HybridProjectConfig["finance"],
+  capexExclIdc?: number,
+): string | null {
+  const effectiveGrant = computeEffectiveGrantRatio(finance, capexExclIdc);
+  const debt = deriveDebtRatio(finance, capexExclIdc);
+  if (effectiveGrant < 0 || effectiveGrant > 1) {
     return "Rasio hibah harus berada pada rentang 0 sampai 100 persen.";
   }
   if (finance.equity_ratio < 0 || finance.equity_ratio > 1) {
     return "Rasio ekuitas harus berada pada rentang 0 sampai 100 persen.";
   }
-  if (debt < -1e-9) {
+  if (debt < -1e-6) {
     return "Total hibah dan ekuitas melebihi 100 persen, sehingga sisa utang menjadi negatif.";
   }
-  if (debt > 1 + 1e-9) {
+  if (debt > 1 + 1e-6) {
     return "Sisa utang melebihi 100 persen. Periksa rasio hibah dan ekuitas.";
   }
-  if (finance.finance_mode === "project_finance" && debt > 0 && finance.loan_tenor_years < 1) {
+  if (finance.finance_mode === "project_finance" && debt > 1e-6 && finance.loan_tenor_years < 1) {
     return "Tenor utang wajib diisi minimal 1 tahun bila proyek memakai utang.";
   }
   return null;
@@ -390,12 +432,20 @@ export function buildFundingPresetPatch(
   presetId: FundingPresetId,
   currentFinance: Pick<
     HybridProjectConfig["finance"],
-    "loan_tenor_years" | "debt_interest_rate"
+    "loan_tenor_years" | "debt_interest_rate" | "grant"
   >,
 ): Partial<HybridProjectConfig["finance"]> {
+  const withGrantTarget = (targetRatio: number): Partial<HybridProjectConfig["finance"]> =>
+    currentFinance.grant
+      ? {
+          jcm_grant_ratio: targetRatio,
+          grant: { ...currentFinance.grant, target_ratio: targetRatio },
+        }
+      : { jcm_grant_ratio: targetRatio };
+
   if (presetId === "equity_only") {
     return {
-      jcm_grant_ratio: 0,
+      ...withGrantTarget(0),
       equity_ratio: 1,
       debt_ratio: null,
     };
@@ -404,7 +454,7 @@ export function buildFundingPresetPatch(
   const safeRate = currentFinance.debt_interest_rate > 0 ? currentFinance.debt_interest_rate : 0.085;
   if (presetId === "debt_70_equity_30") {
     return {
-      jcm_grant_ratio: 0,
+      ...withGrantTarget(0),
       equity_ratio: 0.3,
       debt_ratio: null,
       loan_tenor_years: safeTenor,
@@ -412,7 +462,7 @@ export function buildFundingPresetPatch(
     };
   }
   return {
-    jcm_grant_ratio: 0.3,
+    ...withGrantTarget(0.3),
     equity_ratio: 0.2,
     debt_ratio: null,
     loan_tenor_years: safeTenor,
