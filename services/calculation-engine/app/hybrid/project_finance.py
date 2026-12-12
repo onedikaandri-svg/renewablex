@@ -1229,6 +1229,8 @@ def run_project_finance_analysis(
 
     eq_ratio = float(fc.equity_ratio)
     debt_ratio = (1.0 - eff_grant_ratio - eq_ratio) if fc.debt_ratio is None else float(fc.debt_ratio)
+    if fc.debt_ratio is None and -1e-6 <= debt_ratio < 0.0:
+        debt_ratio = 0.0
     if (
         not (0.0 <= eff_grant_ratio <= 1.0)
         or not (0.0 <= eq_ratio <= 1.0)

@@ -121,6 +121,102 @@ def test_excel_export_includes_8_pf_audit_sheets() -> None:
         debt_nums = _sheet_numbers("Debt_Schedule")
         assert any(abs(v - pf_sum["min_dscr"]) < 1e-4 for v in debt_nums)
 
+    # Pastikan driver_sensitivity dikirim oleh /v1/hybrid/simulate dan dirender di Sensitivitas_PF
+    drv_sens = sim_data.get("driver_sensitivity")
+    assert isinstance(drv_sens, list) and len(drv_sens) > 0
+    sens_ws = wb["Sensitivitas_PF"]
+    sens_texts = [
+        str(sens_ws.cell(row=r, column=c).value)
+        for r in range(1, sens_ws.max_row + 1)
+        for c in range(1, sens_ws.max_column + 1)
+        if sens_ws.cell(row=r, column=c).value is not None
+    ]
+    assert not any("belum tersedia" in t.lower() or "not available" in t.lower() for t in sens_texts)
+    assert any(str(drv_sens[0]["variable"]) in t for t in sens_texts)
+
+
+def test_excel_export_pf_operations_aux_and_assumptions_grant_biomass() -> None:
+    payload = _sample_simulate_payload()
+    payload["contract_version"] = "0.8"
+    payload["simulation"]["project_lifetime_years"] = 5
+    payload["components"]["biomass"].update(
+        {
+            "enabled": True,
+            "rated_capacity_kw": 500.0,
+            "auxiliary_consumption_fraction": 0.08,
+            "overhaul_schedule_mode": "fixed_years",
+            "overhaul_interval_years": 3,
+        }
+    )
+    payload["finance"]["inverter_replacement_year"] = None
+    payload["finance"].update(
+        {
+            "finance_mode": "project_finance",
+            "construction_years": 1,
+            "operation_years": 5,
+            "equity_ratio": 0.3,
+            "debt_interest_rate": 0.07,
+            "loan_tenor_years": 4,
+            "cost_of_equity": 0.14,
+            "grant": {
+                "program": "jcm",
+                "target_ratio": 0.25,
+                "eligible_share": 1.0,
+                "max_rate": 0.5,
+                "cap_amount": 0.0,
+                "timing": "reimbursement",
+                "reimbursement_years_after_cod": 1,
+                "advance_fraction": 0.2,
+                "bridge_loan_interest_rate": 0.06,
+                "accounting_mode": "deferred_income",
+            },
+        }
+    )
+    with patch("app.api.hybrid._weather_provider.get_weather", return_value=_make_synthetic_weather()):
+        res = client.post("/v1/hybrid/simulate", json=payload)
+    assert res.status_code == 200
+    sim_data = res.json()
+
+    xlsx_bytes = build_hybrid_excel_bytes(
+        project_config=payload,
+        simulation_result=sim_data,
+        language="id",
+    )
+    wb = load_workbook(BytesIO(xlsx_bytes), data_only=False)
+
+    # Operations: bio_net_kw < bio_gross_kw saat auxiliary_consumption_fraction > 0
+    ops_ws = wb["Operations"]
+    # Baris 4 adalah Konstruksi (0), Baris 5 adalah Operasi Thn 1
+    gross_kw = float(ops_ws.cell(row=5, column=3).value)
+    aux_frac = float(ops_ws.cell(row=5, column=5).value)
+    net_kw = float(ops_ws.cell(row=5, column=7).value)
+    assert gross_kw == 500.0
+    assert abs(aux_frac - 0.08) < 1e-6
+    assert net_kw < gross_kw
+    assert abs(net_kw - 460.0) < 1e-4
+
+    # Asumsi_Keuangan: grant & biomass menggunakan key model aktual dan bukan "-"
+    assump_ws = wb["Asumsi_Keuangan"]
+    param_map = {
+        str(assump_ws.cell(row=r, column=1).value): (
+            assump_ws.cell(row=r, column=2).value,
+            assump_ws.cell(row=r, column=4).value,
+        )
+        for r in range(4, assump_ws.max_row + 1)
+        if assump_ws.cell(row=r, column=1).value is not None
+    }
+    assert param_map["finance.grant.target_ratio"][0] == 0.25
+    assert param_map["finance.grant.timing"][0] == "reimbursement"
+    assert param_map["finance.grant.bridge_loan_interest_rate"][0] == 0.06
+    assert param_map["finance.grant.accounting_mode"][0] == "deferred_income"
+    assert param_map["components.biomass.auxiliary_consumption_fraction"][0] == 0.08
+    assert param_map["components.biomass.overhaul_schedule_mode"][0] == "fixed_years"
+
+    # Baris disclaimer tidak boleh mengisi Sumber Nilai dengan "Default Sistem"
+    last_row = assump_ws.max_row
+    assert "indikatif" in str(assump_ws.cell(row=last_row, column=1).value).lower()
+    assert assump_ws.cell(row=last_row, column=4).value in (None, "")
+
 
 def test_excel_export_pf_handles_legacy_simulation_result_safely() -> None:
     payload, sim_data = _run_pf_simulation()

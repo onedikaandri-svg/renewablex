@@ -527,7 +527,10 @@ def _append_pf_operations_sheet(
     fin_cfg = project_config.get("finance") or {}
     bio_enabled = bool(bio_cfg.get("enabled", True)) and _safe_float(bio_cfg.get("rated_capacity_kw")) > 0.0
     bio_gross_kw = _safe_float(bio_cfg.get("rated_capacity_kw")) if bio_enabled else 0.0
-    parasitic_frac = _safe_float(bio_cfg.get("parasitic_load_fraction")) if bio_enabled else 0.0
+    raw_aux_frac = bio_cfg.get("auxiliary_consumption_fraction")
+    if raw_aux_frac is None:
+        raw_aux_frac = bio_cfg.get("aux_consumption_fraction")
+    parasitic_frac = _safe_float(raw_aux_frac, 0.0) if bio_enabled else 0.0
     bio_net_kw = bio_gross_kw * max(0.0, 1.0 - parasitic_frac)
     ramp_yr1_frac = _safe_float(fin_cfg.get("year_1_ramp_up_fraction"), 1.0)
 
@@ -1273,23 +1276,44 @@ def _append_pf_assumptions_sheet(
 
     grant_cfg = fin_cfg.get("grant")
     if isinstance(grant_cfg, dict):
-        for g_key in ("program", "grant_ratio", "timing_mode", "receipt_year", "accounting_mode", "bridge_loan_enabled", "bridge_interest_rate"):
-            rows.append((f"finance.grant.{g_key}", grant_cfg.get(g_key, "-"), "-", _source_of(grant_cfg, g_key)))
+        for g_key, g_unit in [
+            ("program", "-"),
+            ("program_label", "-"),
+            ("target_ratio", "fraksi" if not is_en else "fraction"),
+            ("eligible_share", "fraksi" if not is_en else "fraction"),
+            ("max_rate", "fraksi" if not is_en else "fraction"),
+            ("cap_amount", curr),
+            ("timing", "-"),
+            ("reimbursement_years_after_cod", "tahun" if not is_en else "years"),
+            ("advance_fraction", "fraksi" if not is_en else "fraction"),
+            ("bridge_loan_interest_rate", "fraksi/thn" if not is_en else "fraction/yr"),
+            ("accounting_mode", "-"),
+        ]:
+            rows.append((f"finance.grant.{g_key}", grant_cfg.get(g_key, "-"), g_unit, _source_of(grant_cfg, g_key)))
 
     if bio_cfg:
         for b_key, b_unit in [
             ("rated_capacity_kw", "kW"),
-            ("parasitic_load_fraction", "fraksi" if not is_en else "fraction"),
-            ("efficiency_nominal", "fraksi" if not is_en else "fraction"),
-            ("fuel_lhv_mj_per_kg", "MJ/kg"),
-            ("overhaul_mode", "-"),
-            ("scheduled_maintenance_hours_per_year", "jam/thn" if not is_en else "hrs/yr"),
+            ("auxiliary_consumption_fraction", "fraksi" if not is_en else "fraction"),
+            ("plant_heat_rate_kj_per_kwh", "kJ/kWh"),
+            ("lhv_mj_per_kg", "MJ/kg"),
+            ("overhaul_schedule_mode", "-"),
+            ("overhaul_interval_operating_hours", "jam" if not is_en else "hrs"),
+            ("overhaul_interval_years", "tahun" if not is_en else "years"),
+            ("overhaul_first_year", "tahun" if not is_en else "year"),
+            ("overhaul_start_day", "hari" if not is_en else "day"),
+            ("overhaul_downtime_days", "hari" if not is_en else "days"),
+            ("overhaul_cost", curr),
+            ("scheduled_outage_windows", "-"),
+            ("unplanned_outage_rate", "fraksi" if not is_en else "fraction"),
+            ("mean_time_to_repair_hours", "jam" if not is_en else "hrs"),
         ]:
             rows.append((f"components.biomass.{b_key}", bio_cfg.get(b_key, "-"), b_unit, _source_of(bio_cfg, b_key)))
 
     row_i = 4
     for param, val, unit, src in rows:
-        _write_row(ws, row_i, [param, val if val is not None else "-", unit, src])
+        cell_val = str(val) if isinstance(val, (list, dict)) else (val if val is not None else "-")
+        _write_row(ws, row_i, [param, cell_val, unit, src])
         row_i += 1
 
     row_i += 1
@@ -1298,7 +1322,7 @@ def _append_pf_assumptions_sheet(
         if is_en
         else "Catatan: Hasil awal Project Finance ini bersifat indikatif dan bukan studi kelayakan final untuk keputusan pendanaan."
     )
-    _write_row(ws, row_i, [disclaimer, "", "", src_default])
+    _write_row(ws, row_i, [disclaimer, "", "", ""])
     ws.freeze_panes = "A4"
     _autofit_columns(ws)
 
