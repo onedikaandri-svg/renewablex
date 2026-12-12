@@ -219,6 +219,35 @@ export type FinanceMode = "simple" | "project_finance";
 export type HybridCurrencyCode = "IDR" | "USD" | "JPY";
 export type IrrStatus = "ok" | "no_sign_change" | "ambiguous" | "not_found";
 
+export type GrantProgramId = "jcm" | "global_south" | "nedo" | "custom";
+export type GrantTiming = "construction" | "reimbursement";
+export type GrantAccountingMode =
+  | "none"
+  | "reduce_depreciable_base"
+  | "deferred_income"
+  | "income_at_receipt";
+
+export interface GrantConfigInput {
+  program: GrantProgramId;
+  program_label?: string | null;
+  target_ratio: number;
+  eligible_share: number;
+  max_rate: number;
+  cap_amount: number;
+  timing: GrantTiming;
+  reimbursement_years_after_cod: number;
+  advance_fraction: number;
+  bridge_loan_interest_rate: number;
+  accounting_mode: GrantAccountingMode;
+}
+
+export interface ScheduledOutageWindowInput {
+  start_day?: number | null;
+  end_day?: number | null;
+  start_hour_of_year?: number | null;
+  end_hour_of_year?: number | null;
+}
+
 export type MultiYearMode = "scaled_year_1" | "full_hourly";
 export type BiomassPresetId = "efb" | "wood_pellet" | "pks" | "woodchip" | "rice_husk";
 export type BiomassPlantSampleId = "sample_gasifier_250kw" | "sample_steam_turbine_1000kw";
@@ -662,8 +691,16 @@ export interface HybridProjectConfig {
       lhv_mj_per_kg: number | null;
       fixed_om_per_kw_year: number;
       variable_om_per_kwh: number;
+      overhaul_schedule_mode?: "operating_hours" | "fixed_years";
       overhaul_interval_operating_hours: number;
+      overhaul_interval_years?: number | null;
+      overhaul_first_year?: number | null;
+      overhaul_start_day?: number;
+      overhaul_downtime_days?: number;
       overhaul_cost: number;
+      scheduled_outage_windows?: ScheduledOutageWindowInput[];
+      unplanned_outage_rate?: number;
+      mean_time_to_repair_hours?: number;
     };
     diesel: HybridDieselComponentConfig;
   };
@@ -720,6 +757,7 @@ export interface HybridProjectConfig {
     capex_vat_creditable_fraction: number;
     working_capital_months_of_yr1_opex: number;
     jcm_grant_ratio: number;
+    grant?: GrantConfigInput | null;
     equity_ratio: number;
     debt_ratio: number | null;
     debt_interest_rate: number;

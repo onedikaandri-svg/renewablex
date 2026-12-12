@@ -1,6 +1,6 @@
 """Mesin analisis Project Finance lengkap (konstruksi, IDC, Debt Schedule, DSCR, Income Statement, dan Equity IRR)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Any, Literal
 
@@ -10,6 +10,50 @@ from app.hybrid.lifetime import YearlyTechnicalResult
 PeriodType = Literal["construction", "operation"]
 IRRStatus = Literal["ok", "no_sign_change", "ambiguous", "not_found"]
 PaybackStatus = Literal["recovered", "not_recovered"]
+GrantProgram = Literal["jcm", "global_south", "nedo", "custom"]
+GrantTiming = Literal["construction", "reimbursement"]
+GrantAccountingMode = Literal[
+    "none",
+    "reduce_depreciable_base",
+    "deferred_income",
+    "income_at_receipt",
+]
+CapexSensitivityMode = Literal["scale_with_capex", "hold_financing_constant"]
+
+
+@dataclass(frozen=True)
+class GrantConfig:
+    """Konfigurasi instrumen hibah generik (JCM, Global South, NEDO, atau custom)."""
+
+    program: GrantProgram = "jcm"
+    program_label: str | None = None
+    target_ratio: float = 0.0
+    eligible_share: float = 1.0
+    max_rate: float = 1.0
+    cap_amount: float = 0.0
+    timing: GrantTiming = "construction"
+    reimbursement_years_after_cod: int = 1
+    advance_fraction: float = 0.0
+    bridge_loan_interest_rate: float = 0.0
+    accounting_mode: GrantAccountingMode = "none"
+
+
+def compute_grant_amount(
+    total_capex_excl_idc: float,
+    grant_cfg: GrantConfig,
+) -> tuple[float, float]:
+    """Menghitung nominal hibah efektif dan rasio efektifnya terhadap CAPEX pre-IDC."""
+    if total_capex_excl_idc <= 0.0:
+        return 0.0, 0.0
+    candidates = [
+        total_capex_excl_idc * float(grant_cfg.target_ratio),
+        total_capex_excl_idc * float(grant_cfg.eligible_share) * float(grant_cfg.max_rate),
+    ]
+    if float(grant_cfg.cap_amount) > 0.0:
+        candidates.append(float(grant_cfg.cap_amount))
+    grant_amount = max(min(candidates), 0.0)
+    effective_ratio = grant_amount / total_capex_excl_idc
+    return grant_amount, effective_ratio
 
 
 def _compute_npv_t0(discount_rate: float, flows: list[float]) -> float:
@@ -115,6 +159,22 @@ class ProjectFinanceSummary:
     avg_dscr: float | None
     lcoe_project_finance: float
     capex_breakdown: ProjectFinanceCapexBreakdown
+    grant_program: str = "jcm"
+    grant_program_label: str | None = None
+    grant_effective_ratio: float = 0.0
+    grant_amount: float = 0.0
+    grant_cash_during_construction: float = 0.0
+    grant_reimbursement_at_receipt: float = 0.0
+    grant_receipt_year: int | None = None
+    bridge_loan_facility: float = 0.0
+    senior_idc: float = 0.0
+    bridge_idc: float = 0.0
+    depreciable_base: float = 0.0
+    project_irr_net_of_grant: float | None = None
+    project_irr_net_of_grant_status: IRRStatus = "no_sign_change"
+    project_npv_at_wacc_net_of_grant: float = 0.0
+    project_payback_years_net_of_grant: float | None = None
+    project_irr_uplift_from_grant: float | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +203,8 @@ class IncomeStatementRow:
     income_tax: float
     net_income_eat: float
     roe: float
+    bridge_interest_expense: float = 0.0
+    grant_income_recognized: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -160,6 +222,12 @@ class DebtScheduleRow:
     closing_balance: float
     debt_service: float
     dscr: float | None
+    bridge_drawdown: float = 0.0
+    bridge_opening_balance: float = 0.0
+    bridge_idc: float = 0.0
+    bridge_interest_expense: float = 0.0
+    bridge_principal_repayment: float = 0.0
+    bridge_closing_balance: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -180,6 +248,12 @@ class EquityCashFlowRow:
     principal_repayment: float
     fcfe: float
     cumulative_fcfe: float
+    grant_cash_received: float = 0.0
+    grant_tax_outflow: float = 0.0
+    fcff_net_of_grant: float = 0.0
+    cumulative_fcff_net_of_grant: float = 0.0
+    bridge_principal_repayment: float = 0.0
+    grant_income_non_cash_deduction: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -197,6 +271,26 @@ class SubsidySensitivityScenario:
     min_dscr: float | None
     avg_dscr: float | None
     equity_payback_years: float | None
+    project_irr_net_of_grant: float | None = None
+    project_npv_at_wacc_net_of_grant: float = 0.0
+
+
+@dataclass(frozen=True)
+class DriverSensitivityPoint:
+    """Satu titik hasil analisis sensitivitas driver Project Finance (Tarif, Bahan Bakar, CAPEX)."""
+
+    variable: str
+    shift: float
+    input_value: float
+    project_irr: float | None
+    project_npv_at_wacc: float
+    project_irr_net_of_grant: float | None
+    project_npv_at_wacc_net_of_grant: float
+    equity_irr: float | None
+    equity_npv_at_coe: float
+    min_dscr: float | None
+    avg_dscr: float | None
+    lcoe_project_finance: float
 
 
 @dataclass(frozen=True)
@@ -208,6 +302,7 @@ class ProjectFinanceResult:
     debt_schedule: tuple[DebtScheduleRow, ...]
     equity_cashflow_schedule: tuple[EquityCashFlowRow, ...]
     subsidy_sensitivity: tuple[SubsidySensitivityScenario, ...]
+    driver_sensitivity: tuple[DriverSensitivityPoint, ...] = ()
 
 
 def _effective_tax_rate(
@@ -282,6 +377,10 @@ def _simulate_project_finance_scenario(
     electrical_capex: float = 0.0,
     electrical_om_annual: float = 0.0,
     operating_capex_incl_idc_override: float | None = None,
+    grant_config: GrantConfig | None = None,
+    depreciable_base_override: float | None = None,
+    grant_amount_override: float | None = None,
+    working_capital_amount_override: float | None = None,
 ) -> tuple[
     ProjectFinanceSummary,
     tuple[IncomeStatementRow, ...],
@@ -289,11 +388,51 @@ def _simulate_project_finance_scenario(
     tuple[EquityCashFlowRow, ...],
 ]:
     total_years = construction_years + operation_years
-    jcm_grant_amount = total_capex_excl_idc * jcm_grant_ratio
+    active_grant = (
+        grant_config
+        if grant_config is not None
+        else GrantConfig(
+            program="jcm",
+            target_ratio=jcm_grant_ratio,
+            eligible_share=1.0,
+            max_rate=1.0,
+            cap_amount=0.0,
+            timing="construction",
+            reimbursement_years_after_cod=0,
+            advance_fraction=0.0,
+            bridge_loan_interest_rate=0.0,
+            accounting_mode="none",
+        )
+    )
+    if grant_amount_override is not None:
+        grant_amount = max(float(grant_amount_override), 0.0)
+        grant_effective_ratio = (grant_amount / total_capex_excl_idc) if total_capex_excl_idc > 0.0 else 0.0
+    else:
+        grant_amount, grant_effective_ratio = compute_grant_amount(total_capex_excl_idc, active_grant)
+    jcm_grant_amount = grant_amount
     debt_amount = total_capex_excl_idc * debt_ratio
     equity_capex_amount = total_capex_excl_idc * equity_ratio
 
-    # Tahap 1: Penarikan utang konstruksi, IDC, dan jadwal pembayaran pokok pinjaman.
+    if active_grant.timing == "reimbursement":
+        grant_cash_during_construction = grant_amount * float(active_grant.advance_fraction)
+        grant_reimbursement_at_receipt = grant_amount * (1.0 - float(active_grant.advance_fraction))
+        if construction_years == 0 and int(active_grant.reimbursement_years_after_cod) == 0:
+            bridge_facility = 0.0
+            receipt_year: int | None = 1 if total_years > 0 else None
+        else:
+            bridge_facility = grant_reimbursement_at_receipt
+            receipt_year = (
+                min(construction_years + int(active_grant.reimbursement_years_after_cod), total_years)
+                if total_years > 0
+                else None
+            )
+    else:
+        grant_cash_during_construction = grant_amount
+        grant_reimbursement_at_receipt = 0.0
+        bridge_facility = 0.0
+        receipt_year = None
+
+    # Tahap 1: Penarikan utang konstruksi, IDC (senior + bridge), dan jadwal pembayaran pokok.
     debt_drawdowns: list[float] = []
     debt_openings: list[float] = []
     debt_idcs: list[float] = []
@@ -301,18 +440,27 @@ def _simulate_project_finance_scenario(
     debt_principals: list[float] = []
     debt_closings: list[float] = []
 
+    bridge_drawdowns: list[float] = []
+    bridge_openings: list[float] = []
+    bridge_idcs: list[float] = []
+    bridge_interests: list[float] = []
+    bridge_principals: list[float] = []
+    bridge_closings: list[float] = []
+
     principal_per_year = (debt_amount / loan_tenor_years) if (debt_amount > 0.0 and loan_tenor_years > 0) else 0.0
     repay_start_year = max(grace_period_years, construction_years) + 1
 
     balance = 0.0
-    total_idc = 0.0
+    senior_idc_total = 0.0
+    bridge_balance = 0.0
+    bridge_idc_total = 0.0
     for y in range(1, total_years + 1):
         opening = balance
         if y <= construction_years and construction_years > 0:
             drawdown = debt_amount / construction_years
             bal_after_draw = opening + drawdown
             idc = bal_after_draw * debt_interest_rate
-            total_idc += idc
+            senior_idc_total += idc
             interest = 0.0
             principal = 0.0
             closing = bal_after_draw
@@ -344,16 +492,59 @@ def _simulate_project_finance_scenario(
         debt_principals.append(principal)
         debt_closings.append(closing)
 
+        b_opening = bridge_balance
+        if y <= construction_years and construction_years > 0:
+            b_draw = bridge_facility / construction_years
+            b_after_draw = b_opening + b_draw
+            b_idc = b_after_draw * float(active_grant.bridge_loan_interest_rate)
+            bridge_idc_total += b_idc
+            b_interest = 0.0
+        else:
+            if construction_years == 0 and y == 1:
+                b_draw = bridge_facility
+                b_after_draw = b_opening + b_draw
+            else:
+                b_draw = 0.0
+                b_after_draw = b_opening
+            b_idc = 0.0
+            b_interest = b_after_draw * float(active_grant.bridge_loan_interest_rate)
+        if receipt_year is not None and y == receipt_year and bridge_facility > 0.0:
+            b_principal = b_after_draw
+        else:
+            b_principal = 0.0
+        b_closing = max(b_after_draw - b_principal, 0.0)
+        if b_closing <= 1e-6 * max(bridge_facility, 1.0):
+            b_closing = 0.0
+
+        bridge_balance = b_closing
+        bridge_drawdowns.append(b_draw)
+        bridge_openings.append(b_opening)
+        bridge_idcs.append(b_idc)
+        bridge_interests.append(b_interest)
+        bridge_principals.append(b_principal)
+        bridge_closings.append(b_closing)
+
+    total_idc = senior_idc_total + bridge_idc_total
     total_capex_incl_idc = total_capex_excl_idc + total_idc
     total_equity_commitment = equity_capex_amount + total_idc
 
-    op_capex_base = (
+    insurance_base = (
         operating_capex_incl_idc_override
         if operating_capex_incl_idc_override is not None
         else total_capex_incl_idc
     )
-    main_capex_base = op_capex_base * main_equipment_capex_share
-    other_capex_base = op_capex_base * (1.0 - main_equipment_capex_share)
+    default_depreciable_base = (
+        max(total_capex_incl_idc - grant_amount, 0.0)
+        if active_grant.accounting_mode == "reduce_depreciable_base"
+        else total_capex_incl_idc
+    )
+    depreciable_base = (
+        depreciable_base_override
+        if depreciable_base_override is not None
+        else default_depreciable_base
+    )
+    main_capex_base = depreciable_base * main_equipment_capex_share
+    other_capex_base = depreciable_base * (1.0 - main_equipment_capex_share)
     annual_dep_main = main_capex_base / main_equipment_useful_life_years
     annual_dep_other = other_capex_base / other_assets_useful_life_years
 
@@ -363,11 +554,13 @@ def _simulate_project_finance_scenario(
     eq_rows: list[EquityCashFlowRow] = []
 
     fcff_list: list[float] = []
+    fcff_net_list: list[float] = []
     fcfe_list: list[float] = []
     lcoe_cost_pv = 0.0
     lcoe_energy_pv = 0.0
     working_capital_amount = 0.0
     cum_fcff = 0.0
+    cum_fcff_net = 0.0
     cum_fcfe = 0.0
     op_roes: list[float] = []
     dscrs: list[float] = []
@@ -378,12 +571,21 @@ def _simulate_project_finance_scenario(
 
         if y <= construction_years:
             capex_out = (total_capex_excl_idc / construction_years) if construction_years > 0 else 0.0
-            eq_capex_out = (equity_capex_amount / construction_years) + debt_idcs[idx]
+            eq_capex_out = (equity_capex_amount / construction_years) + debt_idcs[idx] + bridge_idcs[idx]
+            grant_reimb_in_fcfe = bridge_facility if (receipt_year is not None and y == receipt_year and bridge_facility > 0.0) else 0.0
+            b_prin = bridge_principals[idx]
+            grant_cash_rec = (
+                (grant_cash_during_construction / construction_years)
+                + (grant_reimbursement_at_receipt if (receipt_year is not None and y == receipt_year) else 0.0)
+            )
             fcff = -capex_out
-            fcfe = -eq_capex_out
+            fcff_net = fcff + grant_cash_rec
+            fcfe = -eq_capex_out + grant_reimb_in_fcfe - b_prin
             cum_fcff += fcff
+            cum_fcff_net += fcff_net
             cum_fcfe += fcfe
             fcff_list.append(fcff)
+            fcff_net_list.append(fcff_net)
             fcfe_list.append(fcfe)
 
             lcoe_cost_pv += capex_out * disc_wacc
@@ -412,6 +614,8 @@ def _simulate_project_finance_scenario(
                     income_tax=0.0,
                     net_income_eat=0.0,
                     roe=0.0,
+                    bridge_interest_expense=0.0,
+                    grant_income_recognized=0.0,
                 )
             )
             debt_rows.append(
@@ -427,6 +631,12 @@ def _simulate_project_finance_scenario(
                     closing_balance=debt_closings[idx],
                     debt_service=0.0,
                     dscr=None,
+                    bridge_drawdown=bridge_drawdowns[idx],
+                    bridge_opening_balance=bridge_openings[idx],
+                    bridge_idc=bridge_idcs[idx],
+                    bridge_interest_expense=0.0,
+                    bridge_principal_repayment=b_prin,
+                    bridge_closing_balance=bridge_closings[idx],
                 )
             )
             eq_rows.append(
@@ -445,6 +655,12 @@ def _simulate_project_finance_scenario(
                     principal_repayment=0.0,
                     fcfe=fcfe,
                     cumulative_fcfe=cum_fcfe,
+                    grant_cash_received=grant_cash_rec,
+                    grant_tax_outflow=0.0,
+                    fcff_net_of_grant=fcff_net,
+                    cumulative_fcff_net_of_grant=cum_fcff_net,
+                    bridge_principal_repayment=b_prin,
+                    grant_income_non_cash_deduction=0.0,
                 )
             )
             continue
@@ -489,7 +705,7 @@ def _simulate_project_finance_scenario(
         grid_imp_exp = tech.grid_import_kwh * ramp * grid_import_tariff_per_kwh * tariff_esc
         unmet_pen_exp = tech.unmet_load_kwh * ramp * unmet_load_penalty_per_kwh * tariff_esc
         repl_exp = sum(ev.cost_amount for ev in tech.lifecycle_events) * repl_esc
-        insurance_exp = op_capex_base * insurance_fraction_of_capex_incl_idc
+        insurance_exp = insurance_base * insurance_fraction_of_capex_incl_idc
 
         vatable_om_base = fuel_exp + fixed_om_exp + var_om_exp + insurance_exp
         non_rec_om_vat = vatable_om_base * vat_rate * (1.0 - om_vat_creditable_fraction)
@@ -504,7 +720,22 @@ def _simulate_project_finance_scenario(
 
         interest_exp = debt_interests[idx]
         principal_rep = debt_principals[idx]
-        ebt = ebit - interest_exp
+        bridge_int_exp = bridge_interests[idx]
+        b_prin = bridge_principals[idx]
+
+        if active_grant.accounting_mode == "deferred_income":
+            grant_income_pnl = (
+                (grant_amount / main_equipment_useful_life_years)
+                if op_y <= main_equipment_useful_life_years
+                else 0.0
+            )
+        elif active_grant.accounting_mode == "income_at_receipt":
+            rec_yr = max(receipt_year if receipt_year is not None else 1, construction_years + 1)
+            grant_income_pnl = grant_amount if y == rec_yr else 0.0
+        else:
+            grant_income_pnl = 0.0
+
+        ebt = ebit - interest_exp - bridge_int_exp + grant_income_pnl
 
         eff_tax_rate = _effective_tax_rate(
             op_year=op_y,
@@ -526,23 +757,61 @@ def _simulate_project_finance_scenario(
 
         if op_y == 1:
             working_capital_amount = (
-                (fuel_exp + fixed_om_exp + var_om_exp + insurance_exp) / 12.0
-            ) * working_capital_months_of_yr1_opex
+                float(working_capital_amount_override)
+                if working_capital_amount_override is not None
+                else ((fuel_exp + fixed_om_exp + var_om_exp + insurance_exp) / 12.0) * working_capital_months_of_yr1_opex
+            )
             wc_outflow = working_capital_amount
         else:
             wc_outflow = 0.0
 
         capex_year0 = total_capex_excl_idc if (construction_years == 0 and op_y == 1) else 0.0
-        eq_year0 = (equity_capex_amount + debt_idcs[idx]) if (construction_years == 0 and op_y == 1) else 0.0
+        eq_year0 = (
+            (equity_capex_amount + debt_idcs[idx] + bridge_idcs[idx])
+            if (construction_years == 0 and op_y == 1)
+            else 0.0
+        )
 
         notional_tax = max(ebit, 0.0) * eff_tax_rate
         nopat = ebit - notional_tax
         fcff = nopat + total_dep - wc_outflow - capex_year0
-        fcfe = eat + total_dep - principal_rep - wc_outflow - eq_year0
+
+        grant_cash_rec = (
+            (grant_cash_during_construction if (construction_years == 0 and op_y == 1) else 0.0)
+            + (
+                grant_reimbursement_at_receipt
+                if (
+                    (receipt_year is not None and y == receipt_year)
+                    or (
+                        active_grant.timing == "reimbursement"
+                        and construction_years == 0
+                        and int(active_grant.reimbursement_years_after_cod) == 0
+                        and op_y == 1
+                    )
+                )
+                else 0.0
+            )
+        )
+        grant_tax_out = grant_income_pnl * eff_tax_rate
+        fcff_net = fcff + grant_cash_rec - grant_tax_out
+
+        grant_reimb_in_fcfe = bridge_facility if (receipt_year is not None and y == receipt_year and bridge_facility > 0.0) else 0.0
+        fcfe = (
+            eat
+            + total_dep
+            - principal_rep
+            - wc_outflow
+            - eq_year0
+            + grant_reimb_in_fcfe
+            - b_prin
+            - grant_income_pnl
+        )
 
         cum_fcff += fcff
+        cum_fcff_net += fcff_net
         cum_fcfe += fcfe
         fcff_list.append(fcff)
+        fcff_net_list.append(fcff_net)
         fcfe_list.append(fcfe)
 
         lcoe_cost_pv += (capex_year0 + total_opex + wc_outflow) * disc_wacc
@@ -572,6 +841,8 @@ def _simulate_project_finance_scenario(
                 income_tax=income_tax,
                 net_income_eat=eat,
                 roe=roe,
+                bridge_interest_expense=bridge_int_exp,
+                grant_income_recognized=grant_income_pnl,
             )
         )
         debt_rows.append(
@@ -587,6 +858,12 @@ def _simulate_project_finance_scenario(
                 closing_balance=debt_closings[idx],
                 debt_service=debt_service,
                 dscr=dscr,
+                bridge_drawdown=bridge_drawdowns[idx],
+                bridge_opening_balance=bridge_openings[idx],
+                bridge_idc=0.0,
+                bridge_interest_expense=bridge_int_exp,
+                bridge_principal_repayment=b_prin,
+                bridge_closing_balance=bridge_closings[idx],
             )
         )
         eq_rows.append(
@@ -605,15 +882,30 @@ def _simulate_project_finance_scenario(
                 principal_repayment=principal_rep,
                 fcfe=fcfe,
                 cumulative_fcfe=cum_fcfe,
+                grant_cash_received=grant_cash_rec,
+                grant_tax_outflow=grant_tax_out,
+                fcff_net_of_grant=fcff_net,
+                cumulative_fcff_net_of_grant=cum_fcff_net,
+                bridge_principal_repayment=b_prin,
+                grant_income_non_cash_deduction=grant_income_pnl,
             )
         )
 
     if total_capex_excl_idc <= 0.0:
         project_irr, project_irr_status = None, "no_sign_change"
+        project_irr_net, project_irr_net_status = None, "no_sign_change"
     else:
         project_irr, project_irr_status = _compute_irr(fcff_list)
+        project_irr_net, project_irr_net_status = _compute_irr(fcff_net_list)
     project_npv = _compute_npv_t0(wacc_nominal, fcff_list)
     project_payback, _ = _compute_payback_from_start(fcff_list)
+    project_npv_net = _compute_npv_t0(wacc_nominal, fcff_net_list)
+    project_payback_net, _ = _compute_payback_from_start(fcff_net_list)
+    project_irr_uplift = (
+        (project_irr_net - project_irr)
+        if (project_irr_net is not None and project_irr is not None)
+        else None
+    )
 
     if total_equity_commitment <= 0.0:
         equity_irr, equity_irr_status = None, "no_sign_change"
@@ -673,8 +965,184 @@ def _simulate_project_finance_scenario(
             idc=total_idc,
             electrical=electrical_capex,
         ),
+        grant_program=active_grant.program,
+        grant_program_label=active_grant.program_label,
+        grant_effective_ratio=grant_effective_ratio,
+        grant_amount=grant_amount,
+        grant_cash_during_construction=grant_cash_during_construction,
+        grant_reimbursement_at_receipt=grant_reimbursement_at_receipt,
+        grant_receipt_year=receipt_year,
+        bridge_loan_facility=bridge_facility,
+        senior_idc=senior_idc_total,
+        bridge_idc=bridge_idc_total,
+        depreciable_base=depreciable_base,
+        project_irr_net_of_grant=project_irr_net,
+        project_irr_net_of_grant_status=project_irr_net_status,
+        project_npv_at_wacc_net_of_grant=project_npv_net,
+        project_payback_years_net_of_grant=project_payback_net,
+        project_irr_uplift_from_grant=project_irr_uplift,
     )
     return summary, tuple(income_rows), tuple(debt_rows), tuple(eq_rows)
+
+
+def compute_pf_driver_sensitivity(
+    *,
+    common_kwargs: dict[str, Any],
+    base_summary: ProjectFinanceSummary,
+    active_grant: GrantConfig,
+    eff_grant_ratio: float,
+    debt_ratio: float,
+    eq_ratio: float,
+    debt_ratio_is_residual: bool,
+    capex_sensitivity_mode: CapexSensitivityMode = "scale_with_capex",
+    shifts: tuple[float, ...] = (-0.10, -0.05, 0.0, 0.05, 0.10),
+) -> tuple[DriverSensitivityPoint, ...]:
+    """Menghitung sensitivitas 1-arah Project Finance untuk tarif, bahan bakar, dan CAPEX."""
+    yearly_list = list(common_kwargs["yearly"])
+    points: list[DriverSensitivityPoint] = []
+
+    def _append_point(variable: str, sh: float, input_val: float, scen_sum: ProjectFinanceSummary) -> None:
+        points.append(
+            DriverSensitivityPoint(
+                variable=variable,
+                shift=sh,
+                input_value=input_val,
+                project_irr=scen_sum.project_irr,
+                project_npv_at_wacc=scen_sum.project_npv_at_wacc,
+                project_irr_net_of_grant=scen_sum.project_irr_net_of_grant,
+                project_npv_at_wacc_net_of_grant=scen_sum.project_npv_at_wacc_net_of_grant,
+                equity_irr=scen_sum.equity_irr,
+                equity_npv_at_coe=scen_sum.equity_npv_at_coe,
+                min_dscr=scen_sum.min_dscr,
+                avg_dscr=scen_sum.avg_dscr,
+                lcoe_project_finance=scen_sum.lcoe_project_finance,
+            )
+        )
+
+    # 1. Tarif listrik PPA
+    base_tariff = float(common_kwargs["electricity_tariff_per_kwh"])
+    for sh in shifts:
+        factor = 1.0 + sh
+        scen_kwargs = {**common_kwargs, "electricity_tariff_per_kwh": base_tariff * factor}
+        scen_sum, _, _, _ = _simulate_project_finance_scenario(
+            **scen_kwargs,
+            jcm_grant_ratio=eff_grant_ratio,
+            debt_ratio=debt_ratio,
+            equity_ratio=eq_ratio,
+            grant_config=active_grant,
+        )
+        _append_point("electricity_tariff", sh, base_tariff * factor, scen_sum)
+
+    # 2. Harga bahan bakar biomass (fuel + logistics) bila aktif
+    bio_rows = [r for r in yearly_list if (r.biomass_fuel_cost + r.biomass_logistics_cost) > 0.0]
+    if bio_rows:
+        r0 = bio_rows[0]
+        base_bio_fuel_price = (
+            (r0.biomass_fuel_cost + r0.biomass_logistics_cost) / r0.biomass_fuel_tons
+            if r0.biomass_fuel_tons > 0.0
+            else (r0.biomass_fuel_cost + r0.biomass_logistics_cost)
+        )
+        for sh in shifts:
+            factor = 1.0 + sh
+            shifted_yearly = tuple(
+                replace(
+                    row,
+                    biomass_fuel_cost=row.biomass_fuel_cost * factor,
+                    biomass_logistics_cost=row.biomass_logistics_cost * factor,
+                )
+                for row in yearly_list
+            )
+            scen_kwargs = {**common_kwargs, "yearly": shifted_yearly}
+            scen_sum, _, _, _ = _simulate_project_finance_scenario(
+                **scen_kwargs,
+                jcm_grant_ratio=eff_grant_ratio,
+                debt_ratio=debt_ratio,
+                equity_ratio=eq_ratio,
+                grant_config=active_grant,
+                working_capital_amount_override=base_summary.working_capital_amount,
+            )
+            _append_point("biomass_fuel_price", sh, base_bio_fuel_price * factor, scen_sum)
+
+    # 3. Harga bahan bakar diesel bila aktif
+    diesel_rows = [r for r in yearly_list if r.diesel_fuel_cost > 0.0]
+    if diesel_rows:
+        d0 = diesel_rows[0]
+        liters = getattr(d0, "diesel_fuel_liters", 0.0)
+        base_diesel_price = (d0.diesel_fuel_cost / liters) if liters > 0.0 else d0.diesel_fuel_cost
+        for sh in shifts:
+            factor = 1.0 + sh
+            shifted_yearly = tuple(
+                replace(row, diesel_fuel_cost=row.diesel_fuel_cost * factor)
+                for row in yearly_list
+            )
+            scen_kwargs = {**common_kwargs, "yearly": shifted_yearly}
+            scen_sum, _, _, _ = _simulate_project_finance_scenario(
+                **scen_kwargs,
+                jcm_grant_ratio=eff_grant_ratio,
+                debt_ratio=debt_ratio,
+                equity_ratio=eq_ratio,
+                grant_config=active_grant,
+                working_capital_amount_override=base_summary.working_capital_amount,
+            )
+            _append_point("diesel_fuel_price", sh, base_diesel_price * factor, scen_sum)
+
+    # 4. Total CAPEX pre-IDC
+    base_capex = float(common_kwargs["total_capex_excl_idc"])
+    capex_keys = (
+        "pv_capex",
+        "bess_capex",
+        "biomass_capex",
+        "diesel_capex",
+        "electrical_capex",
+        "land_and_site_capex",
+        "development_and_consultancy_capex",
+        "bos_and_other_capex",
+        "contingency_amount",
+        "non_recoverable_capex_vat",
+        "total_capex_excl_idc",
+    )
+    for sh in shifts:
+        factor = 1.0 + sh
+        scaled_capex = base_capex * factor
+        scen_kwargs = dict(common_kwargs)
+        for k in capex_keys:
+            scen_kwargs[k] = float(common_kwargs[k]) * factor
+
+        if capex_sensitivity_mode == "hold_financing_constant" and scaled_capex > 0.0:
+            scen_grant_amt = base_summary.grant_amount
+            scen_debt_amt = base_summary.debt_amount
+            scen_eq_amt = scaled_capex - scen_debt_amt - scen_grant_amt
+            scen_eff_grant = scen_grant_amt / scaled_capex
+            scen_debt_r = scen_debt_amt / scaled_capex
+            scen_eq_r = scen_eq_amt / scaled_capex
+            scen_sum, _, _, _ = _simulate_project_finance_scenario(
+                **scen_kwargs,
+                jcm_grant_ratio=scen_eff_grant,
+                debt_ratio=scen_debt_r,
+                equity_ratio=scen_eq_r,
+                grant_config=active_grant,
+                grant_amount_override=scen_grant_amt,
+                operating_capex_incl_idc_override=base_summary.total_capex_incl_idc,
+                depreciable_base_override=base_summary.depreciable_base,
+                working_capital_amount_override=base_summary.working_capital_amount,
+            )
+        else:
+            if scaled_capex > 0.0:
+                _, scen_eff_grant = compute_grant_amount(scaled_capex, active_grant)
+            else:
+                scen_eff_grant = eff_grant_ratio
+            scen_debt_r = max(1.0 - scen_eff_grant - eq_ratio, 0.0) if debt_ratio_is_residual else debt_ratio
+            scen_sum, _, _, _ = _simulate_project_finance_scenario(
+                **scen_kwargs,
+                jcm_grant_ratio=scen_eff_grant,
+                debt_ratio=scen_debt_r,
+                equity_ratio=eq_ratio,
+                grant_config=active_grant,
+                working_capital_amount_override=base_summary.working_capital_amount,
+            )
+        _append_point("capex_total", sh, scaled_capex, scen_sum)
+
+    return tuple(points)
 
 
 def run_project_finance_analysis(
@@ -693,6 +1161,7 @@ def run_project_finance_analysis(
     land_and_site_capex_override: float | None = None,
     development_and_consultancy_capex_override: float | None = None,
     bos_and_other_capex_override: float | None = None,
+    capex_sensitivity_mode: CapexSensitivityMode = "scale_with_capex",
 ) -> ProjectFinanceResult:
     """Menjalankan analisis Project Finance lengkap beserta 5 skenario sensitivitas subsidi."""
     fc = finance_config
@@ -703,33 +1172,6 @@ def run_project_finance_analysis(
             "invalid_finance_config",
             "Total umur proyek (construction_years + operation_years) harus antara 1 sampai 40 tahun.",
         )
-
-    jcm_ratio = float(fc.jcm_grant_ratio)
-    eq_ratio = float(fc.equity_ratio)
-    debt_ratio = (1.0 - jcm_ratio - eq_ratio) if fc.debt_ratio is None else float(fc.debt_ratio)
-    if (
-        not (0.0 <= jcm_ratio <= 1.0)
-        or not (0.0 <= eq_ratio <= 1.0)
-        or not (0.0 <= debt_ratio <= 1.0)
-        or abs((jcm_ratio + eq_ratio + debt_ratio) - 1.0) > 1e-6
-    ):
-        raise EngineError(
-            "invalid_finance_config",
-            "Total rasio pendanaan (JCM/Grant + Debt + Equity) harus tepat 100% (1.0).",
-        )
-    if debt_ratio > 1e-9 and fc.loan_tenor_years <= 0:
-        raise EngineError(
-            "invalid_finance_config",
-            "loan_tenor_years wajib >= 1 jika porsi utang (debt_ratio) lebih besar dari 0.",
-        )
-
-    coe = float(fc.cost_of_equity) if fc.cost_of_equity is not None else float(fc.discount_rate)
-    wacc = (
-        float(fc.wacc_override)
-        if fc.wacc_override is not None
-        else (debt_ratio * float(fc.debt_interest_rate) + eq_ratio * coe)
-    )
-    grace = fc.grace_period_years if fc.grace_period_years is not None else fc.construction_years
 
     effective_electrical_capex = float(electrical_capex) + float(epc_other_capex)
     effective_land_capex = (
@@ -759,6 +1201,59 @@ def run_project_finance_analysis(
     )
     non_recoverable_capex_vat = subtotal_pre_vat * float(fc.vat_rate) * (1.0 - float(fc.capex_vat_creditable_fraction))
     total_capex_excl_idc = subtotal_pre_vat + non_recoverable_capex_vat
+
+    fc_grant: GrantConfig | None = getattr(fc, "grant", None)
+    if fc_grant is not None:
+        active_grant = fc_grant
+    else:
+        active_grant = GrantConfig(
+            program="jcm",
+            target_ratio=float(fc.jcm_grant_ratio),
+            eligible_share=1.0,
+            max_rate=1.0,
+            cap_amount=0.0,
+            timing="construction",
+            reimbursement_years_after_cod=0,
+            advance_fraction=0.0,
+            bridge_loan_interest_rate=0.0,
+            accounting_mode="none",
+        )
+
+    if total_capex_excl_idc > 0.0:
+        _, eff_grant_ratio = compute_grant_amount(total_capex_excl_idc, active_grant)
+    else:
+        eff_grant_ratio = min(
+            float(active_grant.target_ratio),
+            float(active_grant.eligible_share) * float(active_grant.max_rate),
+        )
+
+    eq_ratio = float(fc.equity_ratio)
+    debt_ratio = (1.0 - eff_grant_ratio - eq_ratio) if fc.debt_ratio is None else float(fc.debt_ratio)
+    if fc.debt_ratio is None and -1e-6 <= debt_ratio < 0.0:
+        debt_ratio = 0.0
+    if (
+        not (0.0 <= eff_grant_ratio <= 1.0)
+        or not (0.0 <= eq_ratio <= 1.0)
+        or not (0.0 <= debt_ratio <= 1.0)
+        or abs((eff_grant_ratio + eq_ratio + debt_ratio) - 1.0) > 1e-6
+    ):
+        raise EngineError(
+            "invalid_finance_config",
+            "Total rasio pendanaan (JCM/Grant + Debt + Equity) harus tepat 100% (1.0).",
+        )
+    if debt_ratio > 1e-9 and fc.loan_tenor_years <= 0:
+        raise EngineError(
+            "invalid_finance_config",
+            "loan_tenor_years wajib >= 1 jika porsi utang (debt_ratio) lebih besar dari 0.",
+        )
+
+    coe = float(fc.cost_of_equity) if fc.cost_of_equity is not None else float(fc.discount_rate)
+    wacc = (
+        float(fc.wacc_override)
+        if fc.wacc_override is not None
+        else (debt_ratio * float(fc.debt_interest_rate) + eq_ratio * coe)
+    )
+    grace = fc.grace_period_years if fc.grace_period_years is not None else fc.construction_years
 
     common_kwargs: dict[str, Any] = {
         "yearly": yearly,
@@ -814,9 +1309,10 @@ def run_project_finance_analysis(
 
     summary, income_rows, debt_rows, eq_rows = _simulate_project_finance_scenario(
         **common_kwargs,
-        jcm_grant_ratio=jcm_ratio,
+        jcm_grant_ratio=eff_grant_ratio,
         debt_ratio=debt_ratio,
         equity_ratio=eq_ratio,
+        grant_config=active_grant,
     )
 
     # Skenario sensitivitas subsidi (Ekuitas tetap, Utang sebagai residual, WACC/CoE baseline).
@@ -828,21 +1324,47 @@ def run_project_finance_analysis(
         ("Subsidi 30%", 0.30),
         ("Subsidi 40%", 0.40),
     )
+    use_v14_depreciable_per_scenario = (
+        fc_grant is not None
+        or active_grant.accounting_mode != "none"
+        or active_grant.timing != "construction"
+    )
     for label, sub_r in candidate_ratios:
-        if sub_r + eq_ratio > 1.0 + 1e-9:
+        scen_grant = GrantConfig(
+            program=active_grant.program,
+            program_label=active_grant.program_label,
+            target_ratio=sub_r,
+            eligible_share=active_grant.eligible_share,
+            max_rate=active_grant.max_rate,
+            cap_amount=active_grant.cap_amount,
+            timing=active_grant.timing,
+            reimbursement_years_after_cod=active_grant.reimbursement_years_after_cod,
+            advance_fraction=active_grant.advance_fraction,
+            bridge_loan_interest_rate=active_grant.bridge_loan_interest_rate,
+            accounting_mode=active_grant.accounting_mode,
+        )
+        if total_capex_excl_idc > 0.0:
+            _, scen_eff_r = compute_grant_amount(total_capex_excl_idc, scen_grant)
+        else:
+            scen_eff_r = min(sub_r, float(scen_grant.eligible_share) * float(scen_grant.max_rate))
+        if scen_eff_r + eq_ratio > 1.0 + 1e-9:
             continue
-        scen_debt_r = max(1.0 - sub_r - eq_ratio, 0.0)
+        scen_debt_r = max(1.0 - scen_eff_r - eq_ratio, 0.0)
         scen_sum, _, _, _ = _simulate_project_finance_scenario(
             **common_kwargs,
-            jcm_grant_ratio=sub_r,
+            jcm_grant_ratio=scen_eff_r,
             debt_ratio=scen_debt_r,
             equity_ratio=eq_ratio,
             operating_capex_incl_idc_override=summary.total_capex_incl_idc,
+            grant_config=scen_grant,
+            depreciable_base_override=(
+                None if use_v14_depreciable_per_scenario else summary.total_capex_incl_idc
+            ),
         )
         subsidy_scenarios.append(
             SubsidySensitivityScenario(
                 label=label,
-                subsidy_ratio=sub_r,
+                subsidy_ratio=scen_eff_r,
                 debt_ratio=scen_debt_r,
                 equity_ratio=eq_ratio,
                 project_irr=scen_sum.project_irr,
@@ -852,8 +1374,21 @@ def run_project_finance_analysis(
                 min_dscr=scen_sum.min_dscr,
                 avg_dscr=scen_sum.avg_dscr,
                 equity_payback_years=scen_sum.equity_payback_years,
+                project_irr_net_of_grant=scen_sum.project_irr_net_of_grant,
+                project_npv_at_wacc_net_of_grant=scen_sum.project_npv_at_wacc_net_of_grant,
             )
         )
+
+    driver_sensitivity = compute_pf_driver_sensitivity(
+        common_kwargs=common_kwargs,
+        base_summary=summary,
+        active_grant=active_grant,
+        eff_grant_ratio=eff_grant_ratio,
+        debt_ratio=debt_ratio,
+        eq_ratio=eq_ratio,
+        debt_ratio_is_residual=(fc.debt_ratio is None),
+        capex_sensitivity_mode=capex_sensitivity_mode,
+    )
 
     return ProjectFinanceResult(
         summary=summary,
@@ -861,4 +1396,5 @@ def run_project_finance_analysis(
         debt_schedule=debt_rows,
         equity_cashflow_schedule=eq_rows,
         subsidy_sensitivity=tuple(subsidy_scenarios),
+        driver_sensitivity=driver_sensitivity,
     )

@@ -316,7 +316,12 @@ class HybridBiomassInput(HybridStrictModel):
     fixed_om_per_kw_year: float | None = None
     variable_om_per_kwh: float | None = None
     startup_cost: float | None = None
+    overhaul_schedule_mode: Literal["operating_hours", "fixed_years"] | None = None
     overhaul_interval_operating_hours: float | None = None
+    overhaul_interval_years: int | None = None
+    overhaul_first_year: int | None = None
+    overhaul_start_day: int | None = None
+    overhaul_downtime_days: float | None = None
     overhaul_cost: float | None = None
     emission_factor_kg_co2e_per_kg_fuel: float | None = None
     emission_factor_kg_co2e_per_kwh: float | None = None
@@ -356,6 +361,25 @@ class HybridComponentsInput(HybridStrictModel):
     bess: HybridBESSInput | None = None
     biomass: HybridBiomassInput | None = None
     diesel: HybridDieselInput | None = None
+
+
+class HybridGrantInput(HybridStrictModel):
+    program: Literal["jcm", "global_south", "nedo", "custom"] = "jcm"
+    program_label: str | None = Field(default=None, max_length=120)
+    target_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    eligible_share: float = Field(default=1.0, ge=0.0, le=1.0)
+    max_rate: float = Field(default=1.0, ge=0.0, le=1.0)
+    cap_amount: float = Field(default=0.0, ge=0.0)
+    timing: Literal["construction", "reimbursement"] = "construction"
+    reimbursement_years_after_cod: int = Field(default=1, ge=0, le=40)
+    advance_fraction: float = Field(default=0.0, ge=0.0, le=1.0)
+    bridge_loan_interest_rate: float = Field(default=0.0, ge=0.0)
+    accounting_mode: Literal[
+        "none",
+        "reduce_depreciable_base",
+        "deferred_income",
+        "income_at_receipt",
+    ] = "none"
 
 
 class HybridFinanceInput(HybridStrictModel):
@@ -416,6 +440,7 @@ class HybridFinanceInput(HybridStrictModel):
     capex_vat_creditable_fraction: float = Field(default=1.0, ge=0.0, le=1.0)
     working_capital_months_of_yr1_opex: float = Field(default=0.0, ge=0.0)
     jcm_grant_ratio: float = Field(default=0.0, ge=0.0, le=1.0)
+    grant: HybridGrantInput | None = None
     equity_ratio: float = Field(default=1.0, ge=0.0, le=1.0)
     debt_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
     debt_interest_rate: float = Field(default=0.0, ge=0.0)
@@ -611,6 +636,7 @@ class HybridSensitivityRequest(HybridStrictModel):
     variables: list[str] | None = None
     shifts: list[float] | None = None
     matrix: HybridSensitivityMatrixInput | None = None
+    capex_sensitivity_mode: Literal["scale_with_capex", "hold_financing_constant"] = "scale_with_capex"
 
 
 class HybridUncertaintyRequest(HybridStrictModel):

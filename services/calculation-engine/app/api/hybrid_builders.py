@@ -296,6 +296,11 @@ def _build_simulation_response(
             if (finance_result is not None and finance_result.project_finance is not None)
             else None
         ),
+        "driver_sensitivity": (
+            [asdict(d) for d in finance_result.project_finance.driver_sensitivity]
+            if (finance_result is not None and finance_result.project_finance is not None)
+            else None
+        ),
         "warnings": warnings,
         "warning_codes": warning_codes,
         "energy_audit": build_energy_audit(

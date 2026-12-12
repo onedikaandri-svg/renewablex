@@ -180,6 +180,7 @@ function getEconomicsSubTabSlice(project: HybridProjectConfig, subTab: Economics
     case "financing":
       return {
         jcm_grant_ratio: f.jcm_grant_ratio,
+        grant: f.grant ?? null,
         capital_grant_amount: f.capital_grant_amount,
         capital_grant_fraction: f.capital_grant_fraction ?? null,
         debt_ratio: f.debt_ratio,

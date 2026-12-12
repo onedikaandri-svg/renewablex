@@ -19,6 +19,7 @@ import type {
   BiomassPresetId,
   HybridPresetsResponse,
   HybridProjectConfig,
+  ScheduledOutageWindowInput,
   TopologyNode,
   TopologyNodeKind,
   TopologyValidationResult,
@@ -44,6 +45,20 @@ const SERIES_COLOR_BY_KIND: Record<TopologyNodeKind, string> = {
   load: "var(--series-load)",
   grid: "var(--series-grid)",
 };
+
+function wrapScheduledDayWindow(startDay: number, durationDays: number): ScheduledOutageWindowInput[] {
+  const safeStart = Math.max(1, Math.min(365, Math.trunc(startDay || 1)));
+  const safeDuration = Math.max(1, Math.min(364, Math.trunc(durationDays || 1)));
+  const endDay = safeStart + safeDuration - 1;
+  if (endDay <= 365) {
+    return [{ start_day: safeStart, end_day: endDay }];
+  }
+  const rem = Math.min(endDay - 365, 365);
+  return [
+    { start_day: safeStart, end_day: 365 },
+    { start_day: 1, end_day: rem },
+  ];
+}
 
 function shortTabLabel(kind: TopologyNodeKind, lang: LangCode): string {
   switch (kind) {
@@ -1810,34 +1825,210 @@ export default function ComponentInspector({
                   </div>
                 </div>
 
-                <div className="grid-2">
-                  <div className="fld">
-                    <label htmlFor="bio-oh-hours">Interval Overhaul (Jam)</label>
-                    <input
-                      id="bio-oh-hours"
-                      type="number"
-                      min={500}
-                      step={500}
-                      value={biomass.overhaul_interval_operating_hours}
+                <fieldset style={{ marginTop: "0.75rem", padding: "0.75rem", border: "1px solid var(--line)", borderRadius: "var(--radius)" }}>
+                  <legend style={{ fontWeight: 600, padding: "0 0.35rem" }}>Maintenance &amp; Overhaul</legend>
+
+                  <div className="fld" style={{ marginTop: 0 }}>
+                    <label htmlFor="bio-oh-mode">Mode Penjadwalan Overhaul</label>
+                    <select
+                      id="bio-oh-mode"
+                      value={biomass.overhaul_schedule_mode ?? "operating_hours"}
                       onChange={(e) => {
-                        const v = Number(e.target.value);
-                        if (Number.isFinite(v)) {
-                          update((p) => ({
-                            ...p,
-                            components: {
-                              ...p.components,
-                              biomass: { ...p.components.biomass, overhaul_interval_operating_hours: v },
+                        const mode = e.target.value as "operating_hours" | "fixed_years";
+                        update((p) => ({
+                          ...p,
+                          components: {
+                            ...p.components,
+                            biomass: {
+                              ...p.components.biomass,
+                              overhaul_schedule_mode: mode,
+                              overhaul_interval_years: p.components.biomass.overhaul_interval_years ?? 5,
+                              overhaul_first_year:
+                                p.components.biomass.overhaul_first_year ??
+                                p.components.biomass.overhaul_interval_years ??
+                                5,
+                              overhaul_start_day: p.components.biomass.overhaul_start_day ?? 1,
+                              overhaul_downtime_days: p.components.biomass.overhaul_downtime_days ?? 0,
                             },
-                          }));
-                        }
+                          },
+                        }));
                       }}
-                    />
+                    >
+                      <option value="operating_hours">Per Jam Operasi (operating_hours)</option>
+                      <option value="fixed_years">Per Tahun Tetap (fixed_years)</option>
+                    </select>
                   </div>
+
+                  {(biomass.overhaul_schedule_mode ?? "operating_hours") === "operating_hours" ? (
+                    <div className="grid-2">
+                      <div className="fld">
+                        <label htmlFor="bio-oh-hours">Interval Overhaul (Jam Operasi)</label>
+                        <input
+                          id="bio-oh-hours"
+                          type="number"
+                          className="tabular-nums"
+                          min={500}
+                          step={500}
+                          value={biomass.overhaul_interval_operating_hours}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) {
+                              update((p) => ({
+                                ...p,
+                                components: {
+                                  ...p.components,
+                                  biomass: { ...p.components.biomass, overhaul_interval_operating_hours: v },
+                                },
+                              }));
+                            }
+                          }}
+                        />
+                      </div>
+                      <div className="fld">
+                        <label htmlFor="bio-oh-downtime">Durasi Henti Overhaul (Hari)</label>
+                        <input
+                          id="bio-oh-downtime"
+                          type="number"
+                          className="tabular-nums"
+                          min={0}
+                          max={364}
+                          step={1}
+                          value={biomass.overhaul_downtime_days ?? 0}
+                          onChange={(e) => {
+                            const v = Number(e.target.value);
+                            if (Number.isFinite(v)) {
+                              update((p) => ({
+                                ...p,
+                                components: {
+                                  ...p.components,
+                                  biomass: {
+                                    ...p.components.biomass,
+                                    overhaul_downtime_days: Math.max(0, Math.min(364, v)),
+                                  },
+                                },
+                              }));
+                            }
+                          }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid-2">
+                        <div className="fld">
+                          <label htmlFor="bio-oh-years">Interval Overhaul (Tahun)</label>
+                          <input
+                            id="bio-oh-years"
+                            type="number"
+                            className="tabular-nums"
+                            min={1}
+                            max={40}
+                            step={1}
+                            value={biomass.overhaul_interval_years ?? 5}
+                            onChange={(e) => {
+                              const v = Math.trunc(Number(e.target.value));
+                              if (Number.isFinite(v) && v >= 1) {
+                                update((p) => ({
+                                  ...p,
+                                  components: {
+                                    ...p.components,
+                                    biomass: { ...p.components.biomass, overhaul_interval_years: v },
+                                  },
+                                }));
+                              }
+                            }}
+                          />
+                        </div>
+                        <div className="fld">
+                          <label htmlFor="bio-oh-first-yr">Tahun Overhaul Pertama</label>
+                          <input
+                            id="bio-oh-first-yr"
+                            type="number"
+                            className="tabular-nums"
+                            min={1}
+                            max={40}
+                            step={1}
+                            value={biomass.overhaul_first_year ?? biomass.overhaul_interval_years ?? 5}
+                            onChange={(e) => {
+                              const v = Math.trunc(Number(e.target.value));
+                              if (Number.isFinite(v) && v >= 1) {
+                                update((p) => ({
+                                  ...p,
+                                  components: {
+                                    ...p.components,
+                                    biomass: { ...p.components.biomass, overhaul_first_year: v },
+                                  },
+                                }));
+                              }
+                            }}
+                          />
+                        </div>
+                      </div>
+                      <div className="grid-2">
+                        <div className="fld">
+                          <label htmlFor="bio-oh-start-day">Hari Mulai Overhaul (1 sampai 365)</label>
+                          <input
+                            id="bio-oh-start-day"
+                            type="number"
+                            className="tabular-nums"
+                            min={1}
+                            max={365}
+                            step={1}
+                            value={biomass.overhaul_start_day ?? 1}
+                            onChange={(e) => {
+                              const v = Math.trunc(Number(e.target.value));
+                              if (Number.isFinite(v)) {
+                                update((p) => ({
+                                  ...p,
+                                  components: {
+                                    ...p.components,
+                                    biomass: {
+                                      ...p.components.biomass,
+                                      overhaul_start_day: Math.max(1, Math.min(365, v)),
+                                    },
+                                  },
+                                }));
+                              }
+                            }}
+                          />
+                        </div>
+                        <div className="fld">
+                          <label htmlFor="bio-oh-downtime">Durasi Henti Overhaul (Hari)</label>
+                          <input
+                            id="bio-oh-downtime"
+                            type="number"
+                            className="tabular-nums"
+                            min={0}
+                            max={364}
+                            step={1}
+                            value={biomass.overhaul_downtime_days ?? 0}
+                            onChange={(e) => {
+                              const v = Number(e.target.value);
+                              if (Number.isFinite(v)) {
+                                update((p) => ({
+                                  ...p,
+                                  components: {
+                                    ...p.components,
+                                    biomass: {
+                                      ...p.components.biomass,
+                                      overhaul_downtime_days: Math.max(0, Math.min(364, v)),
+                                    },
+                                  },
+                                }));
+                              }
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
+
                   <div className="fld">
                     <label htmlFor="bio-oh-cost">Biaya Overhaul ({project.project.currency_code})</label>
                     <input
                       id="bio-oh-cost"
                       type="number"
+                      className="tabular-nums"
                       min={0}
                       value={biomass.overhaul_cost}
                       onChange={(e) => {
@@ -1851,7 +2042,174 @@ export default function ComponentInspector({
                       }}
                     />
                   </div>
-                </div>
+
+                  <div style={{ marginTop: "0.75rem", paddingTop: "0.65rem", borderTop: "1px solid var(--line)" }}>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.5rem", marginBottom: "0.4rem" }}>
+                      <span className="lbl" style={{ fontWeight: 600 }}>Pemeliharaan Terencana Tahunan (Hari 1 sampai 365)</span>
+                      <button
+                        type="button"
+                        className="btn btn-sm ghost"
+                        onClick={() => {
+                          const existing = biomass.scheduled_outage_windows ?? [];
+                          update((p) => ({
+                            ...p,
+                            components: {
+                              ...p.components,
+                              biomass: {
+                                ...p.components.biomass,
+                                scheduled_outage_windows: [...existing, { start_day: 180, end_day: 186 }],
+                              },
+                            },
+                          }));
+                        }}
+                      >
+                        + Tambah Jadwal
+                      </button>
+                    </div>
+                    {(() => {
+                      const allWindows = biomass.scheduled_outage_windows ?? [];
+                      const hourWindows = allWindows.filter((w) => w.start_hour_of_year != null && w.start_day == null);
+                      const dayWindows = allWindows.filter((w) => w.start_day != null);
+                      const commitDayWindows = (nextDayWindows: ScheduledOutageWindowInput[]) => {
+                        update((p) => ({
+                          ...p,
+                          components: {
+                            ...p.components,
+                            biomass: {
+                              ...p.components.biomass,
+                              scheduled_outage_windows: [...hourWindows, ...nextDayWindows],
+                            },
+                          },
+                        }));
+                      };
+                      return (
+                        <>
+                          {hourWindows.length > 0 && (
+                            <p className="note tabular-nums" style={{ marginBottom: "0.4rem" }}>
+                              {hourWindows.length} jendela berbasis jam tahunan (konfigurasi lama) dipertahankan.
+                            </p>
+                          )}
+                          {dayWindows.length === 0 && (
+                            <p className="note" style={{ marginBottom: "0.4rem" }}>
+                              Belum ada jadwal maintenance terencana tahunan.
+                            </p>
+                          )}
+                          {dayWindows.map((win, idx) => {
+                            const startDay = win.start_day ?? 1;
+                            const endDay = win.end_day ?? startDay;
+                            const durationDays = Math.max(1, endDay - startDay + 1);
+                            return (
+                              <div key={`sched-win-${idx}`} className="grid-3" style={{ alignItems: "end", marginBottom: "0.45rem" }}>
+                                <div className="fld" style={{ marginTop: 0 }}>
+                                  <label htmlFor={`bio-sched-start-${idx}`}>Hari Mulai (1-365)</label>
+                                  <input
+                                    id={`bio-sched-start-${idx}`}
+                                    type="number"
+                                    className="tabular-nums"
+                                    min={1}
+                                    max={365}
+                                    value={startDay}
+                                    onChange={(e) => {
+                                      const v = Math.trunc(Number(e.target.value));
+                                      if (!Number.isFinite(v)) return;
+                                      const wrapped = wrapScheduledDayWindow(v, durationDays);
+                                      const next = [...dayWindows.slice(0, idx), ...wrapped, ...dayWindows.slice(idx + 1)];
+                                      commitDayWindows(next);
+                                    }}
+                                  />
+                                </div>
+                                <div className="fld" style={{ marginTop: 0 }}>
+                                  <label htmlFor={`bio-sched-dur-${idx}`}>Durasi (Hari)</label>
+                                  <input
+                                    id={`bio-sched-dur-${idx}`}
+                                    type="number"
+                                    className="tabular-nums"
+                                    min={1}
+                                    max={364}
+                                    value={durationDays}
+                                    onChange={(e) => {
+                                      const v = Math.trunc(Number(e.target.value));
+                                      if (!Number.isFinite(v)) return;
+                                      const wrapped = wrapScheduledDayWindow(startDay, v);
+                                      const next = [...dayWindows.slice(0, idx), ...wrapped, ...dayWindows.slice(idx + 1)];
+                                      commitDayWindows(next);
+                                    }}
+                                  />
+                                </div>
+                                <div>
+                                  <button
+                                    type="button"
+                                    className="btn btn-sm danger-ghost"
+                                    onClick={() => commitDayWindows(dayWindows.filter((_, i) => i !== idx))}
+                                  >
+                                    Hapus
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="grid-2" style={{ marginTop: "0.5rem" }}>
+                    <div className="fld">
+                      <label htmlFor="bio-unplanned-rate">Gangguan Tak Terencana (%)</label>
+                      <input
+                        id="bio-unplanned-rate"
+                        type="number"
+                        className="tabular-nums"
+                        min={0}
+                        max={100}
+                        step={0.5}
+                        value={Number((((biomass.unplanned_outage_rate ?? 0) * 100)).toFixed(2))}
+                        onChange={(e) => {
+                          const v = Number(e.target.value) / 100;
+                          if (Number.isFinite(v)) {
+                            update((p) => ({
+                              ...p,
+                              components: {
+                                ...p.components,
+                                biomass: {
+                                  ...p.components.biomass,
+                                  unplanned_outage_rate: Math.max(0, Math.min(1, v)),
+                                },
+                              },
+                            }));
+                          }
+                        }}
+                      />
+                    </div>
+                    <div className="fld">
+                      <label htmlFor="bio-mttr">MTTR / Rata-rata Perbaikan (Jam)</label>
+                      <input
+                        id="bio-mttr"
+                        type="number"
+                        className="tabular-nums"
+                        min={0}
+                        max={720}
+                        step={1}
+                        value={biomass.mean_time_to_repair_hours ?? 0}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v)) {
+                            update((p) => ({
+                              ...p,
+                              components: {
+                                ...p.components,
+                                biomass: {
+                                  ...p.components.biomass,
+                                  mean_time_to_repair_hours: Math.max(0, v),
+                                },
+                              },
+                            }));
+                          }
+                        }}
+                      />
+                    </div>
+                  </div>
+                </fieldset>
               </div>
             </details>
           </div>

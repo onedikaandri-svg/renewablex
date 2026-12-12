@@ -177,6 +177,12 @@ class BiomassSummary:
     total_co2e_kg: float
     total_thermal_output_kwh_th: float
     is_renewable: bool
+    scheduled_outage_hours: float = 0.0
+    overhaul_downtime_hours: float = 0.0
+    unplanned_outage_hours: float = 0.0
+    biomass_gross_generation_kwh: float = 0.0
+    effective_heat_rate_kj_per_kwh: float = 0.0
+    effective_lhv_mj_per_kg: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -506,11 +512,15 @@ def run_simulation(
     biomass_state: dict[str, Any] = {}
     if config.biomass is not None:
         biomass_component = BiomassComponent(config.biomass)
-        biomass_component.prepare_outage_masks(config.time_config)
+        biomass_component.prepare_outage_masks(config.time_config, year=sim_year)
         if initial_biomass_state is not None:
             biomass_component.validate()
             biomass_state = dict(initial_biomass_state)
             biomass_state["total_operating_hours"] = 0.0
+            biomass_state["scheduled_outage_hours"] = 0.0
+            biomass_state["overhaul_downtime_hours"] = 0.0
+            biomass_state["unplanned_outage_hours"] = 0.0
+            biomass_state["gross_generation_kwh"] = 0.0
             biomass_state["startup_count"] = 0
             biomass_state["overhaul_count"] = 0
             biomass_state["fuel_consumed_total_tons"] = 0.0
@@ -1179,6 +1189,14 @@ def run_simulation(
     if biomass_component is not None:
         fuel_params = biomass_component.config.effective_fuel_params
         fixed_om_cost = biomass_component.config.rated_capacity_kw * biomass_component.config.fixed_om_per_kw_year
+        total_fuel_tons_y = float(biomass_state["fuel_consumed_total_tons"])
+        eff_lhv = float(fuel_params.lhv_effective_mj_per_kg)
+        if bio_gen_kwh > 0.0 and total_fuel_tons_y > 0.0:
+            eff_hr = (total_fuel_tons_y * eff_lhv * 1_000_000.0) / bio_gen_kwh
+        elif biomass_component.config.plant_heat_rate_kj_per_kwh is not None:
+            eff_hr = float(biomass_component.config.plant_heat_rate_kj_per_kwh)
+        else:
+            eff_hr = 0.0
         biomass_summary = BiomassSummary(
             fuel_name=fuel_params.fuel_name,
             fuel_preset=biomass_component.config.fuel_preset,
@@ -1186,7 +1204,7 @@ def run_simulation(
             total_operating_hours=float(biomass_state["total_operating_hours"]),
             startup_count=int(biomass_state["startup_count"]),
             overhaul_count=int(biomass_state["overhaul_count"]),
-            total_fuel_tons=float(biomass_state["fuel_consumed_total_tons"]),
+            total_fuel_tons=total_fuel_tons_y,
             total_fuel_cost=bio_total_fuel_cost,
             total_logistics_cost=bio_total_logistics_cost,
             total_variable_om_cost=bio_total_var_om_cost,
@@ -1195,6 +1213,12 @@ def run_simulation(
             total_co2e_kg=float(biomass_state["co2e_emitted_kg"]),
             total_thermal_output_kwh_th=bio_total_thermal_kwh_th,
             is_renewable=fuel_params.is_renewable,
+            scheduled_outage_hours=float(biomass_state.get("scheduled_outage_hours", 0.0)),
+            overhaul_downtime_hours=float(biomass_state.get("overhaul_downtime_hours", 0.0)),
+            unplanned_outage_hours=float(biomass_state.get("unplanned_outage_hours", 0.0)),
+            biomass_gross_generation_kwh=float(biomass_state.get("gross_generation_kwh", 0.0)),
+            effective_heat_rate_kj_per_kwh=float(eff_hr),
+            effective_lhv_mj_per_kg=eff_lhv,
         )
         events.extend(biomass_state.get("events", []))
 

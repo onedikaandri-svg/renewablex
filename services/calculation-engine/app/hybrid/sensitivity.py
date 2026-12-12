@@ -1,6 +1,6 @@
 """Mesin analisis sensitivitas hybrid satu arah (Tornado) dan Matriks 2D (5 x 5)."""
 
-from dataclasses import replace
+from dataclasses import asdict, replace
 import math
 from typing import Any, Literal
 
@@ -24,6 +24,7 @@ from app.hybrid.lifetime import (
     validate_lifetime_config,
 )
 from app.hybrid.load import LoadProfile
+from app.hybrid.project_finance import CapexSensitivityMode
 from app.hybrid.pv_detailed import PVDetailedConfig
 from app.hybrid.simulator import SimulationConfig
 from app.hybrid.weather import WeatherDataset
@@ -121,7 +122,8 @@ def _base_value_and_unit(
     if var == "biomass_fuel_price":
         if sim_cfg.biomass is None:
             return 0.0, f"{curr}/ton", True
-        return float(sim_cfg.biomass.effective_fuel_params.fuel_price_per_ton), f"{curr}/ton", False
+        fp = sim_cfg.biomass.effective_fuel_params
+        return float(fp.fuel_price_per_ton + fp.logistics_cost_per_ton), f"{curr}/ton", False
     if var == "diesel_fuel_price":
         if sim_cfg.diesel is None:
             return 0.0, f"{curr}/L", True
@@ -159,6 +161,45 @@ def _apply_finance_shift(
     next_yearly = yearly
 
     if var == "capex_total":
+        scaled_cbd = (
+            replace(
+                fin_cfg.component_capex_breakdown,
+                module_idr_per_kwp=fin_cfg.component_capex_breakdown.module_idr_per_kwp * factor,
+                inverter_idr_per_kwp=fin_cfg.component_capex_breakdown.inverter_idr_per_kwp * factor,
+                mounting_idr_per_kwp=fin_cfg.component_capex_breakdown.mounting_idr_per_kwp * factor,
+                bos_install_idr_per_kwp=fin_cfg.component_capex_breakdown.bos_install_idr_per_kwp * factor,
+                other_fixed_idr=fin_cfg.component_capex_breakdown.other_fixed_idr * factor,
+                battery_pack_idr_per_kwh=fin_cfg.component_capex_breakdown.battery_pack_idr_per_kwh * factor,
+                pcs_idr_per_kw=fin_cfg.component_capex_breakdown.pcs_idr_per_kw * factor,
+                ems_bms_fixed_idr=fin_cfg.component_capex_breakdown.ems_bms_fixed_idr * factor,
+                install_civil_fixed_idr=fin_cfg.component_capex_breakdown.install_civil_fixed_idr * factor,
+                boiler_gasifier_idr_per_kwe=fin_cfg.component_capex_breakdown.boiler_gasifier_idr_per_kwe * factor,
+                turbine_gen_idr_per_kwe=fin_cfg.component_capex_breakdown.turbine_gen_idr_per_kwe * factor,
+                fuel_handling_fixed_idr=fin_cfg.component_capex_breakdown.fuel_handling_fixed_idr * factor,
+                civil_mechanical_fixed_idr=fin_cfg.component_capex_breakdown.civil_mechanical_fixed_idr * factor,
+                electrical_interconnection_fixed_idr=fin_cfg.component_capex_breakdown.electrical_interconnection_fixed_idr * factor,
+                genset_idr_per_kwe=fin_cfg.component_capex_breakdown.genset_idr_per_kwe * factor,
+                fuel_system_fixed_idr=fin_cfg.component_capex_breakdown.fuel_system_fixed_idr * factor,
+                install_sync_fixed_idr=fin_cfg.component_capex_breakdown.install_sync_fixed_idr * factor,
+                electrical_bos_fixed_idr=fin_cfg.component_capex_breakdown.electrical_bos_fixed_idr * factor,
+                ems_scada_fixed_idr=fin_cfg.component_capex_breakdown.ems_scada_fixed_idr * factor,
+                civil_work_fixed_idr=fin_cfg.component_capex_breakdown.civil_work_fixed_idr * factor,
+                indirect_epc_fixed_idr=fin_cfg.component_capex_breakdown.indirect_epc_fixed_idr * factor,
+            )
+            if fin_cfg.component_capex_breakdown is not None
+            else None
+        )
+        scaled_boq = (
+            tuple(
+                replace(
+                    pkg,
+                    items=tuple(replace(it, unit_price=it.unit_price * factor) for it in pkg.items),
+                )
+                for pkg in fin_cfg.boq_packages
+            )
+            if fin_cfg.boq_packages is not None
+            else None
+        )
         next_fin = replace(
             fin_cfg,
             pv_capex=(fin_cfg.pv_capex * factor) if fin_cfg.pv_capex is not None else None,
@@ -170,6 +211,10 @@ def _apply_finance_shift(
             diesel_capex=(fin_cfg.diesel_capex * factor) if fin_cfg.diesel_capex is not None else None,
             diesel_capex_per_kw=fin_cfg.diesel_capex_per_kw * factor,
             bos_and_other_capex=fin_cfg.bos_and_other_capex * factor,
+            land_and_site_capex=fin_cfg.land_and_site_capex * factor,
+            development_and_consultancy_capex=fin_cfg.development_and_consultancy_capex * factor,
+            component_capex_breakdown=scaled_cbd,
+            boq_packages=scaled_boq,
         )
     elif var == "electricity_tariff":
         grid_imp = (
@@ -192,7 +237,11 @@ def _apply_finance_shift(
         next_fin = replace(fin_cfg, discount_rate=new_rate)
     elif var == "biomass_fuel_price":
         next_yearly = tuple(
-            replace(row, biomass_fuel_cost=row.biomass_fuel_cost * factor)
+            replace(
+                row,
+                biomass_fuel_cost=row.biomass_fuel_cost * factor,
+                biomass_logistics_cost=row.biomass_logistics_cost * factor,
+            )
             for row in yearly
         )
     elif var == "diesel_fuel_price":
@@ -373,6 +422,11 @@ def _evaluate_pair_shifts(
     diesel_kw = sim_cfg.diesel.rated_capacity_kw if sim_cfg.diesel is not None else 0.0
 
     e_panel, e_trafo, e_cable, e_om = _extract_electrical_financials(lifetime_res.year_1_result)
+    if "capex_total" in shifts_map and abs(shifts_map["capex_total"]) > 1e-12:
+        cap_factor = 1.0 + shifts_map["capex_total"]
+        e_panel *= cap_factor
+        e_trafo *= cap_factor
+        e_cable *= cap_factor
 
     return run_financial_analysis_from_yearly(
         yearly=yearly,
@@ -413,6 +467,7 @@ def run_hybrid_sensitivity(
     shifts: list[float] | None = None,
     matrix: dict[str, Any] | None = None,
     force_full_simulation: bool = False,
+    capex_sensitivity_mode: CapexSensitivityMode = "scale_with_capex",
 ) -> dict[str, Any]:
     """Menjalankan analisis sensitivitas hybrid satu arah dan matriks 2D (5 x 5) opsional."""
     var_list = _validate_variables(list(variables) if variables is not None else list(DEFAULT_SENSITIVITY_VARIABLES))
@@ -429,7 +484,11 @@ def run_hybrid_sensitivity(
         base_lifetime_config,
         pv_output_cache=pv_cache,
     )
-    base_fin_res = run_financial_analysis(base_lifetime_res, base_finance_config)
+    base_fin_res = run_financial_analysis(
+        base_lifetime_res,
+        base_finance_config,
+        capex_sensitivity_mode=capex_sensitivity_mode,
+    )
     base_npv = base_fin_res.summary.npv
     base_lcoe = base_fin_res.summary.lcoe
 
@@ -469,8 +528,15 @@ def run_hybrid_sensitivity(
                 if var not in FINANCE_ONLY_VARIABLES:
                     sim_cfg, lc_cfg, lp = _apply_technical_shift(var, sh, sim_cfg, lc_cfg, lp)
                 elif var == "biomass_fuel_price" and sim_cfg.biomass is not None:
-                    base_fp = sim_cfg.biomass.effective_fuel_params.fuel_price_per_ton
-                    sim_cfg = replace(sim_cfg, biomass=replace(sim_cfg.biomass, fuel_price_per_ton=base_fp * (1.0 + sh)))
+                    fp = sim_cfg.biomass.effective_fuel_params
+                    sim_cfg = replace(
+                        sim_cfg,
+                        biomass=replace(
+                            sim_cfg.biomass,
+                            fuel_price_per_ton=fp.fuel_price_per_ton * (1.0 + sh),
+                            logistics_cost_per_ton=fp.logistics_cost_per_ton * (1.0 + sh),
+                        ),
+                    )
                 elif var == "diesel_fuel_price" and sim_cfg.diesel is not None:
                     base_dp = sim_cfg.diesel.fuel_price_per_liter
                     sim_cfg = replace(sim_cfg, diesel=replace(sim_cfg.diesel, fuel_price_per_liter=base_dp * (1.0 + sh)))
@@ -606,9 +672,16 @@ def run_hybrid_sensitivity(
             "cells": cells,
         }
 
-    return {
+    out: dict[str, Any] = {
         "currency_code": base_finance_config.currency_code,
         "base": _base_summary_dict(base_fin_res),
         "variables": variable_results,
         "matrix_result": matrix_result,
     }
+    if base_fin_res.project_finance is not None:
+        out["project_finance_sensitivity"] = {
+            "capex_sensitivity_mode": capex_sensitivity_mode,
+            "driver_sensitivity": [asdict(d) for d in base_fin_res.project_finance.driver_sensitivity],
+            "subsidy_sensitivity": [asdict(s) for s in base_fin_res.project_finance.subsidy_sensitivity],
+        }
+    return out

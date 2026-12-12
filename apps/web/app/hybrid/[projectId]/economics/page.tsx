@@ -13,6 +13,8 @@ import {
   buildFundingPresetPatch,
   computeActiveCapexBreakdown,
   computeCapexPreIdcPreview,
+  computeEffectiveGrantRatio,
+  DEFAULT_GRANT_CONFIG,
   deriveDebtRatio,
   type EconomicsTab,
   ESDM_GRID_REGIONS,
@@ -25,7 +27,15 @@ import {
   resolveOperationYears,
 } from "@/lib/economics-helpers";
 import { formatCompactCurrency, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
-import type { CapexPreviewResponse, HybridCurrencyCode, HybridProjectConfig } from "@/lib/hybrid-types";
+import type {
+  CapexPreviewResponse,
+  GrantAccountingMode,
+  GrantConfigInput,
+  GrantProgramId,
+  GrantTiming,
+  HybridCurrencyCode,
+  HybridProjectConfig,
+} from "@/lib/hybrid-types";
 import { tr, usePreferences } from "@/lib/preferences";
 import { MissingProjectState, useHybridProject } from "@/lib/use-hybrid-project";
 
@@ -90,14 +100,34 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
   const curr = resolveFinanceCurrency(project);
   const capex = computeActiveCapexBreakdown(project);
   const totalCapexPreIdc = computeCapexPreIdcPreview(project);
-  const debtRatio = deriveDebtRatio(fin);
-  const fundingError = fundingRatioError(fin);
+  const capexExclIdcForFunding = capexPreview?.total_capex_pre_idc_idr ?? totalCapexPreIdc;
+  const effectiveGrantRatio = computeEffectiveGrantRatio(fin, capexExclIdcForFunding);
+  const debtRatio = deriveDebtRatio(fin, capexExclIdcForFunding);
+  const fundingError = fundingRatioError(fin, capexExclIdcForFunding);
   const operationYears = resolveOperationYears(project);
   const effectiveCoe = fin.cost_of_equity ?? fin.discount_rate;
   const effectiveWacc = fin.wacc_override ?? fin.discount_rate;
 
   function patchFinance(patch: Partial<Finance>) {
     updateProject((p) => ({ ...p, finance: { ...p.finance, ...patch } }));
+  }
+
+  function patchGrant(patch: Partial<GrantConfigInput>) {
+    updateProject((p) => {
+      const baseGrant: GrantConfigInput = p.finance.grant ?? {
+        ...DEFAULT_GRANT_CONFIG,
+        target_ratio: p.finance.jcm_grant_ratio ?? 0,
+      };
+      const nextGrant: GrantConfigInput = { ...baseGrant, ...patch };
+      return {
+        ...p,
+        finance: {
+          ...p.finance,
+          grant: nextGrant,
+          jcm_grant_ratio: nextGrant.target_ratio,
+        },
+      };
+    });
   }
 
   function handleTabKeyDown(e: React.KeyboardEvent<HTMLButtonElement>, current: EconomicsTab) {
@@ -309,7 +339,7 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
           <span>{tr(lang, "Funding Structure", "Struktur Pendanaan", "資金構成")}</span>
           <b>
             {isProjectFinance
-              ? `JCM ${formatPercent(fin.jcm_grant_ratio, lang, 1)} / ${tr(lang, "Debt", "Utang", "債務")} ${formatPercent(debtRatio, lang, 1)} / ${tr(lang, "Equity", "Ekuitas", "資本")} ${formatPercent(fin.equity_ratio, lang, 1)}`
+              ? `Grant ${formatPercent(effectiveGrantRatio, lang, 1)} / ${tr(lang, "Debt", "Utang", "債務")} ${formatPercent(debtRatio, lang, 1)} / ${tr(lang, "Equity", "Ekuitas", "資本")} ${formatPercent(fin.equity_ratio, lang, 1)}`
               : `100% ${tr(lang, "Equity", "Ekuitas", "資本")}`}
           </b>
           {!isProjectFinance && fin.capital_grant_amount > 0 && (
@@ -697,7 +727,13 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
         />
       )}
 
-      {isProjectFinance && safeActiveTab === "financing" && (
+      {isProjectFinance && safeActiveTab === "financing" && (() => {
+        const activeGrant: GrantConfigInput = fin.grant ?? {
+          ...DEFAULT_GRANT_CONFIG,
+          target_ratio: fin.jcm_grant_ratio ?? 0,
+        };
+        const isGrantUserInput = fin.grant != null || Math.abs(fin.jcm_grant_ratio ?? 0) > 1e-9;
+        return (
         <div id="econ-panel-financing" role="tabpanel" aria-labelledby="econ-tab-financing">
           <section className="card" aria-labelledby="h-econ-financing">
             <div className="card-header"><h2 id="h-econ-financing">{tabLabels.financing}</h2></div>
@@ -711,17 +747,17 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
                     {
                       id: "equity_only" as FundingPresetId,
                       label: tr(lang, "100% Equity", "100% Ekuitas", "自己資本100%"),
-                      active: Math.abs(fin.jcm_grant_ratio) < 1e-6 && Math.abs(fin.equity_ratio - 1) < 1e-6,
+                      active: Math.abs(activeGrant.target_ratio) < 1e-6 && Math.abs(fin.equity_ratio - 1) < 1e-6,
                     },
                     {
                       id: "debt_70_equity_30" as FundingPresetId,
                       label: tr(lang, "70% Debt / 30% Equity", "70% Utang / 30% Ekuitas", "借入70% / 自己資本30%"),
-                      active: Math.abs(fin.jcm_grant_ratio) < 1e-6 && Math.abs(fin.equity_ratio - 0.3) < 1e-6,
+                      active: Math.abs(activeGrant.target_ratio) < 1e-6 && Math.abs(fin.equity_ratio - 0.3) < 1e-6,
                     },
                     {
                       id: "jcm_30_debt_50_equity_20" as FundingPresetId,
                       label: tr(lang, "30% JCM / 50% Debt / 20% Equity", "30% JCM / 50% Utang / 20% Ekuitas", "JCM 30% / 借入50% / 自己資本20%"),
-                      active: Math.abs(fin.jcm_grant_ratio - 0.3) < 1e-6 && Math.abs(fin.equity_ratio - 0.2) < 1e-6,
+                      active: Math.abs(activeGrant.target_ratio - 0.3) < 1e-6 && Math.abs(fin.equity_ratio - 0.2) < 1e-6,
                     },
                   ]
                 ).map((preset) => (
@@ -738,14 +774,14 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
               </div>
             </div>
             <div className="grid-2">
-              {pctField("econ-jcm", tr(lang, "Grant / JCM Ratio (%)", "Rasio Hibah / JCM (%)", "補助金・JCM比率（%）"), fin.jcm_grant_ratio, (v) => patchFinance({ jcm_grant_ratio: v }))}
+              {pctField("econ-jcm", tr(lang, "Target Grant Ratio (%)", "Target Rasio Hibah (%)", "補助金目標比率（%）"), activeGrant.target_ratio, (v) => patchGrant({ target_ratio: Math.max(0, Math.min(1, v)) }))}
               {pctField("econ-equity", tr(lang, "Equity Ratio (%)", "Rasio Ekuitas (%)", "資本比率（%）"), fin.equity_ratio, (v) => patchFinance({ equity_ratio: v }))}
             </div>
             <div className="grid-2">
               <div className="fld">
                 <label htmlFor="econ-debt-derived">{tr(lang, "Debt Ratio, automatic (%)", "Rasio Utang Otomatis (%)", "債務比率、自動（%）")}</label>
-                <input id="econ-debt-derived" type="text" readOnly value={formatPercent(debtRatio, lang, 2)} aria-describedby="econ-debt-note" />
-                <p className="note" id="econ-debt-note">100% dikurangi JCM dan ekuitas. {fundingError ?? tr(lang, "The mix is valid for preview.", "Campuran valid untuk pratinjau.", "構成はプレビュー可能です。")}</p>
+                <input id="econ-debt-derived" type="text" readOnly className="tabular-nums" value={formatPercent(debtRatio, lang, 2)} aria-describedby="econ-debt-note" />
+                <p className="note" id="econ-debt-note">100% dikurangi hibah efektif dan ekuitas. {fundingError ?? tr(lang, "The mix is valid for preview.", "Campuran valid untuk pratinjau.", "構成はプレビュー可能です。")}</p>
               </div>
               {nullableNumField("econ-wacc-override", "WACC Override (%, kosongkan untuk otomatis)", fin.wacc_override === null ? null : pctInputValue(fin.wacc_override), (v) => patchFinance({ wacc_override: v === null ? null : v / 100 }), "Otomatis dari backend", { step: 0.1 })}
             </div>
@@ -772,8 +808,176 @@ export default function HybridEconomicsPage({ params }: { params: Promise<{ proj
             )}
             <p className="note">{tr(lang, "WACC, IDC, debt schedule, and DSCR are calculated by the backend. This page does not recalculate them.", "WACC, IDC, jadwal utang, dan DSCR dihitung backend. Halaman ini tidak menghitung ulang angka tersebut.", "WACC、IDC、債務スケジュール、DSCRはバックエンドが計算します。")}</p>
           </section>
+
+          <section className="card" aria-labelledby="h-econ-grant" style={{ marginTop: "1rem" }}>
+            <div className="card-header" style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "0.5rem" }}>
+              <h2 id="h-econ-grant">Subsidy / Grant &amp; Bridge Loan</h2>
+              <span className="chip">
+                {isGrantUserInput
+                  ? tr(lang, "Source: User Input", "Sumber: Input Pengguna", "出典: ユーザー入力")
+                  : tr(lang, "Source: Default", "Sumber: Default", "出典: 初期値")}
+              </span>
+            </div>
+
+            <div className="grid-2">
+              <div className="fld">
+                <label htmlFor="econ-grant-program">{tr(lang, "Grant Program", "Program Hibah", "補助金プログラム")}</label>
+                <select
+                  id="econ-grant-program"
+                  value={activeGrant.program}
+                  onChange={(e) => patchGrant({ program: e.target.value as GrantProgramId })}
+                >
+                  <option value="jcm">JCM (Joint Crediting Mechanism)</option>
+                  <option value="global_south">Global South</option>
+                  <option value="nedo">NEDO</option>
+                  <option value="custom">{tr(lang, "Custom Program", "Program Custom", "カスタム")}</option>
+                </select>
+              </div>
+              {activeGrant.program === "custom" ? (
+                <div className="fld">
+                  <label htmlFor="econ-grant-label">{tr(lang, "Custom Program Name", "Nama Program Custom", "カスタムプログラム名")}</label>
+                  <input
+                    id="econ-grant-label"
+                    type="text"
+                    maxLength={120}
+                    placeholder={tr(lang, "Example: Green Climate Fund", "Contoh: Dana Iklim Hijau", "例: グリーン基金")}
+                    value={activeGrant.program_label ?? ""}
+                    onChange={(e) => patchGrant({ program_label: e.target.value || null })}
+                  />
+                </div>
+              ) : (
+                <div className="fld">
+                  <label htmlFor="econ-grant-effective-readonly">
+                    {tr(lang, "Effective Grant Ratio (Preview)", "Rasio Hibah Efektif (Pratinjau)", "実効補助金比率（プレビュー）")}
+                  </label>
+                  <input
+                    id="econ-grant-effective-readonly"
+                    type="text"
+                    readOnly
+                    className="tabular-nums"
+                    value={formatPercent(effectiveGrantRatio, lang, 2)}
+                  />
+                </div>
+              )}
+            </div>
+
+            {activeGrant.program === "custom" && (
+              <div className="grid-2">
+                <div className="fld">
+                  <label htmlFor="econ-grant-effective-readonly">
+                    {tr(lang, "Effective Grant Ratio (Preview)", "Rasio Hibah Efektif (Pratinjau)", "実効補助金比率（プレビュー）")}
+                  </label>
+                  <input
+                    id="econ-grant-effective-readonly"
+                    type="text"
+                    readOnly
+                    className="tabular-nums"
+                    value={formatPercent(effectiveGrantRatio, lang, 2)}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="grid-2">
+              {pctField(
+                "econ-grant-eligible",
+                tr(lang, "Eligible CAPEX Share (%)", "Porsi CAPEX Eligible (%)", "対象CAPEX割合（%）"),
+                activeGrant.eligible_share,
+                (v) => patchGrant({ eligible_share: Math.max(0, Math.min(1, v)) }),
+              )}
+              {pctField(
+                "econ-grant-max-rate",
+                tr(lang, "Max Grant Rate on Eligible (%)", "Batas Maks Subsidi Eligible (%)", "対象コスト上限補助率（%）"),
+                activeGrant.max_rate,
+                (v) => patchGrant({ max_rate: Math.max(0, Math.min(1, v)) }),
+              )}
+            </div>
+
+            <div className="grid-2">
+              {numField(
+                "econ-grant-cap",
+                `${tr(lang, "Absolute Grant Cap (0 = no cap)", "Batas Nominal Maks Hibah (0 = tanpa batas)", "補助金上限額（0=上限なし）")} (${curr})`,
+                activeGrant.cap_amount,
+                (v) => patchGrant({ cap_amount: Math.max(0, v) }),
+                { min: 0 },
+              )}
+              <div className="fld">
+                <label htmlFor="econ-grant-accounting">
+                  {tr(lang, "Accounting & Tax Treatment", "Perlakuan Akuntansi & Pajak Hibah", "補助金の会計・税務処理")}
+                </label>
+                <select
+                  id="econ-grant-accounting"
+                  value={activeGrant.accounting_mode}
+                  onChange={(e) => patchGrant({ accounting_mode: e.target.value as GrantAccountingMode })}
+                >
+                  <option value="none">{tr(lang, "None (Full CAPEX Depreciated)", "Tidak Ada (Depresiasi Penuh)", "調整なし（全額償却）")}</option>
+                  <option value="reduce_depreciable_base">{tr(lang, "Reduce Depreciable Base", "Kurangi Dasar Depresiasi Aset", "償却基礎額から控除")}</option>
+                  <option value="deferred_income">{tr(lang, "Deferred Income (Amortized)", "Pendapatan Ditangguhkan (Amortisasi)", "繰延収益（耐用年数按分）")}</option>
+                  <option value="income_at_receipt">{tr(lang, "Income at Receipt Year", "Pendapatan Penuh Saat Cair", "受領年度に一括収益計上")}</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="fld" style={{ marginBottom: "0.75rem" }}>
+              <span className="lbl" style={{ display: "block", marginBottom: "0.35rem" }}>
+                {tr(lang, "Disbursement Timing", "Waktu Pencairan Hibah", "補助金交付時期")}
+              </span>
+              <div className="seg-group w-fit" role="group" aria-label={tr(lang, "Disbursement timing", "Waktu pencairan hibah", "補助金交付時期")} style={{ display: "flex", flexWrap: "wrap", gap: "0.4rem" }}>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${activeGrant.timing === "construction" ? "primary" : "ghost"}`}
+                  aria-pressed={activeGrant.timing === "construction"}
+                  onClick={() => patchGrant({ timing: "construction" as GrantTiming })}
+                >
+                  {tr(lang, "During Construction", "Saat Konstruksi", "建設期間中")}
+                </button>
+                <button
+                  type="button"
+                  className={`btn btn-sm ${activeGrant.timing === "reimbursement" ? "primary" : "ghost"}`}
+                  aria-pressed={activeGrant.timing === "reimbursement"}
+                  onClick={() => patchGrant({ timing: "reimbursement" as GrantTiming })}
+                >
+                  {tr(lang, "Reimbursement + Bridge Loan", "Reimbursement + Bridge Loan", "事後精算 + つなぎ融資")}
+                </button>
+              </div>
+            </div>
+
+            {activeGrant.timing === "reimbursement" && (
+              <div className="grid-3">
+                {numField(
+                  "econ-grant-reimb-years",
+                  tr(lang, "Years After COD (0 = final construction yr)", "Tahun Pasca-COD (0 = akhir konstruksi)", "COD後年数（0=建設最終年）"),
+                  activeGrant.reimbursement_years_after_cod,
+                  (v) => patchGrant({ reimbursement_years_after_cod: Math.max(0, Math.min(40, Math.trunc(v))) }),
+                  { min: 0, max: 40, step: 1 },
+                )}
+                {pctField(
+                  "econ-grant-advance",
+                  tr(lang, "Upfront Advance Share (%)", "Uang Muka Saat Konstruksi (%)", "建設中前払割合（%）"),
+                  activeGrant.advance_fraction,
+                  (v) => patchGrant({ advance_fraction: Math.max(0, Math.min(1, v)) }),
+                )}
+                {pctField(
+                  "econ-grant-bridge-rate",
+                  tr(lang, "Bridge Loan Interest (%/yr)", "Bunga Bridge Loan (%/thn)", "つなぎ融資金利（%/年）"),
+                  activeGrant.bridge_loan_interest_rate,
+                  (v) => patchGrant({ bridge_loan_interest_rate: Math.max(0, v) }),
+                )}
+              </div>
+            )}
+
+            <p className="note tabular-nums" style={{ marginTop: "0.5rem" }}>
+              {tr(
+                lang,
+                `Effective Grant Ratio: ${formatPercent(effectiveGrantRatio, lang, 2)} (residual Debt ${formatPercent(debtRatio, lang, 2)}, Equity ${formatPercent(fin.equity_ratio, lang, 2)}). Official IDC, bridge loan schedule, and net-of-grant IRR are computed by the backend.`,
+                `Rasio Hibah Efektif: ${formatPercent(effectiveGrantRatio, lang, 2)} (sisa Utang ${formatPercent(debtRatio, lang, 2)}, Ekuitas ${formatPercent(fin.equity_ratio, lang, 2)}). Angka resmi IDC, jadwal bridge loan, dan IRR net-of-grant dihitung di backend.`,
+                `実効補助金比率: ${formatPercent(effectiveGrantRatio, lang, 2)}（債務 ${formatPercent(debtRatio, lang, 2)}、自己資本 ${formatPercent(fin.equity_ratio, lang, 2)}）。正式なIDC・つなぎ融資スケジュール・IRRはバックエンドで計算されます。`,
+              )}
+            </p>
+          </section>
         </div>
-      )}
+        );
+      })()}
 
       {safeActiveTab === "tariffs" && (
         <div id="econ-panel-tariffs" role="tabpanel" aria-labelledby="econ-tab-tariffs">

@@ -18,6 +18,7 @@ LHVBasis = Literal["as_received", "dry"]
 SupplyPeriod = Literal["unlimited", "daily", "monthly", "annual"]
 BiogenicAccounting = Literal["zero_net", "gross"]
 BiomassStatus = Literal["off", "starting", "running", "stopping", "outage"]
+OverhaulScheduleMode = Literal["operating_hours", "fixed_years"]
 
 # Katalog preset sampel jenis bahan bakar biomassa [REAL DATA] sesuai dokumen kontrak Tahap 3A.
 BIOMASS_FUEL_PRESETS: dict[str, dict[str, Any]] = {
@@ -201,7 +202,12 @@ class BiomassConfig:
     fixed_om_per_kw_year: float = 0.0
     variable_om_per_kwh: float = 0.0
     startup_cost: float = 0.0
+    overhaul_schedule_mode: OverhaulScheduleMode = "operating_hours"
     overhaul_interval_operating_hours: float | None = None
+    overhaul_interval_years: int | None = None
+    overhaul_first_year: int | None = None
+    overhaul_start_day: int = 1
+    overhaul_downtime_days: float = 0.0
     overhaul_cost: float = 0.0
 
     emission_factor_kg_co2e_per_kg_fuel: float = 0.0
@@ -400,14 +406,57 @@ def _is_non_negative_finite(val: float) -> bool:
     return math.isfinite(val) and val >= 0.0
 
 
+def wrap_day_window(start_day: int, duration_days: float) -> tuple[ScheduledOutageWindow, ...]:
+    """Memecah jendela pemeliharaan berbasis hari (1..365) yang melewati hari ke-365 menjadi dua jendela."""
+    if isinstance(start_day, bool) or not isinstance(start_day, int) or not (1 <= start_day <= 365):
+        raise EngineError("invalid_biomass_config", "start_day harus bilangan bulat di rentang 1..365.")
+    if not math.isfinite(duration_days) or duration_days < 0.0 or duration_days >= 365.0:
+        raise EngineError("invalid_biomass_config", "duration_days harus berada di rentang [0, 365).")
+    if duration_days == 0.0:
+        return ()
+    total_days = int(math.ceil(duration_days))
+    end_day = start_day + total_days - 1
+    if end_day <= 365:
+        return (ScheduledOutageWindow(start_day=start_day, end_day=end_day),)
+    rem_days = min(end_day - 365, 365)
+    return (
+        ScheduledOutageWindow(start_day=start_day, end_day=365),
+        ScheduledOutageWindow(start_day=1, end_day=rem_days),
+    )
+
+
+def is_fixed_overhaul_year(config: BiomassConfig, year: int) -> bool:
+    """Menentukan apakah tahun proyek ke-`year` merupakan tahun jatuh tempo overhaul mode fixed_years."""
+    if config.overhaul_schedule_mode != "fixed_years" or config.overhaul_interval_years is None:
+        return False
+    first_year = config.overhaul_first_year if config.overhaul_first_year is not None else config.overhaul_interval_years
+    return year >= first_year and (year - first_year) % config.overhaul_interval_years == 0
+
+
+def fixed_overhaul_hours_for_year(config: BiomassConfig, year: int) -> float:
+    """Menghitung total jam henti overhaul mode fixed_years pada tahun ke-`year` (termasuk carryover tahun sebelumnya)."""
+    if config.overhaul_schedule_mode != "fixed_years" or config.overhaul_downtime_days <= 0.0:
+        return 0.0
+    start_hr = (config.overhaul_start_day - 1) * 24.0
+    dur_hr = float(config.overhaul_downtime_days) * 24.0
+    end_hr = start_hr + dur_hr
+    hours = 0.0
+    if is_fixed_overhaul_year(config, year):
+        hours += max(min(end_hr, 8760.0) - start_hr, 0.0)
+    if year > 1 and end_hr > 8760.0 and is_fixed_overhaul_year(config, year - 1):
+        hours += min(end_hr - 8760.0, 8760.0)
+    return min(hours, 8760.0)
+
+
 class BiomassComponent(EnergyComponent):
     """Komponen pembangkit biomassa dengan kendala teknis, pasokan, ketersediaan, dan emisi."""
 
     def __init__(self, config: BiomassConfig):
         self.config = config
         self._recorded_events: list[LifecycleEvent] = []
-        self._cached_time_key: tuple[int, str] | None = None
+        self._cached_time_key: tuple[int, str, int] | None = None
         self._cached_outage_masks: tuple[np.ndarray, np.ndarray] | None = None
+        self._cached_detailed_masks: tuple[np.ndarray, np.ndarray, np.ndarray] | None = None
         self._cached_fuel_params: ResolvedFuelParams | None = None
         self._cached_min_load_kw: float | None = None
         self._cached_curve_xs: tuple[float, ...] | None = None
@@ -544,10 +593,49 @@ class BiomassComponent(EnergyComponent):
                         "start_hour_of_year dan end_hour_of_year harus memenuhi 0 <= start < end <= 8760.",
                     )
 
+        if c.overhaul_schedule_mode not in ("operating_hours", "fixed_years"):
+            raise EngineError(
+                "invalid_biomass_config",
+                f"overhaul_schedule_mode tidak dikenal: {c.overhaul_schedule_mode}.",
+            )
+        if not math.isfinite(c.overhaul_downtime_days) or not (0.0 <= c.overhaul_downtime_days < 365.0):
+            raise EngineError(
+                "invalid_biomass_config",
+                "overhaul_downtime_days harus berada di rentang [0, 365).",
+            )
         if c.overhaul_interval_operating_hours is not None and (
             not math.isfinite(c.overhaul_interval_operating_hours) or c.overhaul_interval_operating_hours <= 0.0
         ):
             raise EngineError("invalid_biomass_config", "overhaul_interval_operating_hours harus lebih besar dari 0.")
+        if c.overhaul_schedule_mode == "fixed_years":
+            if (
+                c.overhaul_interval_years is None
+                or isinstance(c.overhaul_interval_years, bool)
+                or not isinstance(c.overhaul_interval_years, int)
+                or c.overhaul_interval_years < 1
+            ):
+                raise EngineError(
+                    "invalid_biomass_config",
+                    "overhaul_interval_years wajib berupa bilangan bulat >= 1 pada mode fixed_years.",
+                )
+            if c.overhaul_first_year is not None and (
+                isinstance(c.overhaul_first_year, bool)
+                or not isinstance(c.overhaul_first_year, int)
+                or c.overhaul_first_year < 1
+            ):
+                raise EngineError(
+                    "invalid_biomass_config",
+                    "overhaul_first_year harus berupa bilangan bulat >= 1.",
+                )
+            if (
+                isinstance(c.overhaul_start_day, bool)
+                or not isinstance(c.overhaul_start_day, int)
+                or not (1 <= c.overhaul_start_day <= 365)
+            ):
+                raise EngineError(
+                    "invalid_biomass_config",
+                    "overhaul_start_day harus berupa bilangan bulat di rentang 1..365.",
+                )
 
         if c.chp_enabled:
             has_htp = c.heat_to_power_ratio is not None
@@ -693,26 +781,45 @@ class BiomassComponent(EnergyComponent):
                 hi = mid
         return lo
 
-    def prepare_outage_masks(self, time_config: TimeConfig) -> tuple[np.ndarray, np.ndarray]:
-        """Membangun mask gangguan terjadwal dan tak terjadwal secara deterministik."""
-        key = (time_config.steps_per_year, time_config.timezone)
-        if self._cached_time_key == key and self._cached_outage_masks is not None:
-            return self._cached_outage_masks
+    def prepare_detailed_outage_masks(
+        self,
+        time_config: TimeConfig,
+        year: int = 1,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Membangun mask gangguan terjadwal, overhaul fixed_years, dan gangguan tak terjadwal secara deterministik."""
+        key = (time_config.steps_per_year, time_config.timezone, int(year))
+        if self._cached_time_key == key and self._cached_detailed_masks is not None:
+            return self._cached_detailed_masks
 
         self.validate()
         n = time_config.steps_per_year
         dt = time_config.step_hours
         day_idx = time_config.day_indices()
+        step_starts = np.arange(n, dtype=np.float64) * dt
+        step_ends = step_starts + dt
 
-        scheduled = np.zeros(n, dtype=bool)
+        scheduled_maint = np.zeros(n, dtype=bool)
         if self.config.scheduled_outage_windows:
-            step_starts = np.arange(n, dtype=np.float64) * dt
-            step_ends = step_starts + dt
             for w in self.config.scheduled_outage_windows:
                 if w.start_day is not None and w.end_day is not None:
-                    scheduled |= (day_idx >= (w.start_day - 1)) & (day_idx <= (w.end_day - 1))
+                    scheduled_maint |= (day_idx >= (w.start_day - 1)) & (day_idx <= (w.end_day - 1))
                 elif w.start_hour_of_year is not None and w.end_hour_of_year is not None:
-                    scheduled |= (step_ends > w.start_hour_of_year) & (step_starts < w.end_hour_of_year)
+                    scheduled_maint |= (step_ends > w.start_hour_of_year) & (step_starts < w.end_hour_of_year)
+
+        fixed_overhaul = np.zeros(n, dtype=bool)
+        if self.config.overhaul_schedule_mode == "fixed_years" and self.config.overhaul_downtime_days > 0.0:
+            start_hr = (self.config.overhaul_start_day - 1) * 24.0
+            end_hr = start_hr + float(self.config.overhaul_downtime_days) * 24.0
+            if is_fixed_overhaul_year(self.config, int(year)):
+                yr_end = min(end_hr, 8760.0)
+                if yr_end > start_hr:
+                    fixed_overhaul |= (step_ends > start_hr) & (step_starts < yr_end)
+            if int(year) > 1 and end_hr > 8760.0 and is_fixed_overhaul_year(self.config, int(year) - 1):
+                carry_end = min(end_hr - 8760.0, 8760.0)
+                if carry_end > 0.0:
+                    fixed_overhaul |= (step_ends > 0.0) & (step_starts < carry_end)
+
+        planned_total = scheduled_maint | fixed_overhaul
 
         unplanned = np.zeros(n, dtype=bool)
         for_rate = self.config.unplanned_outage_rate
@@ -723,7 +830,7 @@ class BiomassComponent(EnergyComponent):
             rng = np.random.default_rng(self.config.outage_seed)
             in_outage = False
             for t in range(n):
-                if scheduled[t]:
+                if planned_total[t]:
                     in_outage = False
                     continue
                 u = float(rng.random())
@@ -736,8 +843,15 @@ class BiomassComponent(EnergyComponent):
                 unplanned[t] = in_outage
 
         self._cached_time_key = key
-        self._cached_outage_masks = (scheduled, unplanned)
-        return scheduled, unplanned
+        self._cached_detailed_masks = (scheduled_maint, fixed_overhaul, unplanned)
+        self._cached_outage_masks = (planned_total, unplanned)
+        return scheduled_maint, fixed_overhaul, unplanned
+
+    def prepare_outage_masks(self, time_config: TimeConfig, year: int = 1) -> tuple[np.ndarray, np.ndarray]:
+        """Membangun mask gangguan terjadwal (termasuk overhaul fixed_years) dan tak terjadwal."""
+        self.prepare_detailed_outage_masks(time_config, year=year)
+        assert self._cached_outage_masks is not None
+        return self._cached_outage_masks
 
     def _period_key(self, step_idx: int, weather: WeatherDataset, year: int) -> int:
         period = self.config.supply_period
@@ -761,6 +875,12 @@ class BiomassComponent(EnergyComponent):
             "hours_stopped_continuous": float(self.config.min_down_time_hours),
             "total_operating_hours": 0.0,
             "hours_since_overhaul": 0.0,
+            "overhaul_downtime_remaining_hours": 0.0,
+            "fixed_overhaul_recorded_year": None,
+            "scheduled_outage_hours": 0.0,
+            "overhaul_downtime_hours": 0.0,
+            "unplanned_outage_hours": 0.0,
+            "gross_generation_kwh": 0.0,
             "startup_count": 0,
             "overhaul_count": 0,
             "fuel_consumed_period_tons": 0.0,
@@ -790,8 +910,16 @@ class BiomassComponent(EnergyComponent):
         c = self.config
         dt = weather.time_config.step_hours
         current_year = int(state.get("current_year", 1))
-        scheduled, unplanned = self.prepare_outage_masks(weather.time_config)
-        is_outage = bool(scheduled[step_idx] or unplanned[step_idx])
+        scheduled_maint, fixed_overhaul, unplanned = self.prepare_detailed_outage_masks(
+            weather.time_config,
+            year=current_year,
+        )
+        rem_oh_hours = float(state.get("overhaul_downtime_remaining_hours", 0.0))
+        is_sched_maint = bool(scheduled_maint[step_idx])
+        is_fixed_oh = bool(fixed_overhaul[step_idx])
+        is_op_oh = rem_oh_hours > 1e-12
+        is_unplanned = bool(unplanned[step_idx])
+        is_outage = bool(is_sched_maint or is_fixed_oh or is_op_oh or is_unplanned)
 
         period_key = self._period_key(step_idx, weather, current_year)
         prev_period_key = state.get("current_period_key")
@@ -870,6 +998,10 @@ class BiomassComponent(EnergyComponent):
             "fuel_remaining_tons": fuel_remaining,
             "max_by_fuel_kw": float(max_by_fuel),
             "is_outage": is_outage,
+            "is_sched_maint": is_sched_maint,
+            "is_fixed_oh": is_fixed_oh,
+            "is_op_oh": is_op_oh,
+            "is_unplanned": is_unplanned,
             "period_key": period_key,
             "fuel_period_used": fuel_period_used,
         }
@@ -932,6 +1064,12 @@ class BiomassComponent(EnergyComponent):
         hours_stop = float(state["hours_stopped_continuous"])
         total_op_hrs = float(state["total_operating_hours"])
         hrs_since_oh = float(state["hours_since_overhaul"])
+        rem_oh_hours = float(state.get("overhaul_downtime_remaining_hours", 0.0))
+        fixed_oh_recorded_yr = state.get("fixed_overhaul_recorded_year")
+        sched_outage_hrs = float(state.get("scheduled_outage_hours", 0.0))
+        oh_downtime_hrs = float(state.get("overhaul_downtime_hours", 0.0))
+        unplanned_outage_hrs = float(state.get("unplanned_outage_hours", 0.0))
+        gross_gen_kwh = float(state.get("gross_generation_kwh", 0.0))
         startup_count = int(state["startup_count"])
         overhaul_count = int(state["overhaul_count"])
         fuel_period_used = float(limits["fuel_period_used"])
@@ -961,6 +1099,14 @@ class BiomassComponent(EnergyComponent):
             if prev_status in ("running", "starting"):
                 forced_stop = True
                 note = "forced_stop: gangguan terjadwal atau tak terjadwal"
+            if limits.get("is_fixed_oh") or limits.get("is_op_oh"):
+                oh_downtime_hrs += dt
+                if limits.get("is_op_oh"):
+                    rem_oh_hours = max(rem_oh_hours - dt, 0.0)
+            elif limits.get("is_sched_maint"):
+                sched_outage_hrs += dt
+            elif limits.get("is_unplanned"):
+                unplanned_outage_hrs += dt
             new_status = "outage"
             new_hours_in_state = (hours_in_state + dt) if prev_status == "outage" else dt
             new_hours_run = 0.0
@@ -1093,10 +1239,36 @@ class BiomassComponent(EnergyComponent):
                 new_hours_run = hours_run + dt
                 new_hours_stop = 0.0
 
+        if (
+            c.overhaul_schedule_mode == "fixed_years"
+            and is_fixed_overhaul_year(c, current_year)
+            and fixed_oh_recorded_yr != current_year
+            and ((c.overhaul_downtime_days <= 0.0 and step_idx == 0) or bool(limits.get("is_fixed_oh")))
+        ):
+            overhaul_count += 1
+            ev = LifecycleEvent(
+                year=current_year,
+                event_type="biomass_overhaul",
+                description=(
+                    f"Overhaul Biomass terjadwal (fixed_years) ke-{overhaul_count} pada langkah {step_idx} "
+                    f"tahun ke-{current_year}."
+                ),
+                cost_amount=float(c.overhaul_cost),
+            )
+            events.append(ev)
+            self._recorded_events.append(ev)
+            fixed_oh_recorded_yr = current_year
+
         if output_kw > 0.0:
+            gross_kw = output_kw / (1.0 - float(c.auxiliary_consumption_fraction))
+            gross_gen_kwh += gross_kw * dt
             total_op_hrs += dt
             hrs_since_oh += dt
-            if c.overhaul_interval_operating_hours is not None and hrs_since_oh + 1e-12 >= c.overhaul_interval_operating_hours:
+            if (
+                c.overhaul_schedule_mode == "operating_hours"
+                and c.overhaul_interval_operating_hours is not None
+                and hrs_since_oh + 1e-12 >= c.overhaul_interval_operating_hours
+            ):
                 overhaul_count += 1
                 ev = LifecycleEvent(
                     year=current_year,
@@ -1110,6 +1282,8 @@ class BiomassComponent(EnergyComponent):
                 events.append(ev)
                 self._recorded_events.append(ev)
                 hrs_since_oh = 0.0
+                if c.overhaul_downtime_days > 0.0:
+                    rem_oh_hours += float(c.overhaul_downtime_days) * 24.0
 
         fuel_period_used += step_fuel_tons
         fuel_total_used += step_fuel_tons
@@ -1130,6 +1304,12 @@ class BiomassComponent(EnergyComponent):
             "hours_stopped_continuous": float(new_hours_stop),
             "total_operating_hours": float(total_op_hrs),
             "hours_since_overhaul": float(hrs_since_oh),
+            "overhaul_downtime_remaining_hours": float(rem_oh_hours),
+            "fixed_overhaul_recorded_year": fixed_oh_recorded_yr,
+            "scheduled_outage_hours": float(sched_outage_hrs),
+            "overhaul_downtime_hours": float(oh_downtime_hrs),
+            "unplanned_outage_hours": float(unplanned_outage_hrs),
+            "gross_generation_kwh": float(gross_gen_kwh),
             "startup_count": startup_count,
             "overhaul_count": overhaul_count,
             "fuel_consumed_period_tons": float(fuel_period_used),

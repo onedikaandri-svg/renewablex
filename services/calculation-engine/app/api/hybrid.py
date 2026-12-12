@@ -285,6 +285,7 @@ def sensitivity_hybrid(req: HybridSensitivityRequest) -> dict[str, Any]:
             variables=req.variables,
             shifts=req.shifts,
             matrix=req.matrix.model_dump() if req.matrix is not None else None,
+            capex_sensitivity_mode=req.capex_sensitivity_mode,
         )
     except EngineError as exc:
         _raise_engine_error(exc)
