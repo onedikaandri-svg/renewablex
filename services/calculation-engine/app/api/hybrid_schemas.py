@@ -636,6 +636,7 @@ class HybridSensitivityRequest(HybridStrictModel):
     variables: list[str] | None = None
     shifts: list[float] | None = None
     matrix: HybridSensitivityMatrixInput | None = None
+    capex_sensitivity_mode: Literal["scale_with_capex", "hold_financing_constant"] = "scale_with_capex"
 
 
 class HybridUncertaintyRequest(HybridStrictModel):

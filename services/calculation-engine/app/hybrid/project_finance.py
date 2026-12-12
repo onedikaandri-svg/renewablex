@@ -1,6 +1,6 @@
 """Mesin analisis Project Finance lengkap (konstruksi, IDC, Debt Schedule, DSCR, Income Statement, dan Equity IRR)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Any, Literal
 
@@ -18,6 +18,7 @@ GrantAccountingMode = Literal[
     "deferred_income",
     "income_at_receipt",
 ]
+CapexSensitivityMode = Literal["scale_with_capex", "hold_financing_constant"]
 
 
 @dataclass(frozen=True)
@@ -275,6 +276,24 @@ class SubsidySensitivityScenario:
 
 
 @dataclass(frozen=True)
+class DriverSensitivityPoint:
+    """Satu titik hasil analisis sensitivitas driver Project Finance (Tarif, Bahan Bakar, CAPEX)."""
+
+    variable: str
+    shift: float
+    input_value: float
+    project_irr: float | None
+    project_npv_at_wacc: float
+    project_irr_net_of_grant: float | None
+    project_npv_at_wacc_net_of_grant: float
+    equity_irr: float | None
+    equity_npv_at_coe: float
+    min_dscr: float | None
+    avg_dscr: float | None
+    lcoe_project_finance: float
+
+
+@dataclass(frozen=True)
 class ProjectFinanceResult:
     """Keluaran lengkap Project Finance untuk respons API dan ekspor."""
 
@@ -283,6 +302,7 @@ class ProjectFinanceResult:
     debt_schedule: tuple[DebtScheduleRow, ...]
     equity_cashflow_schedule: tuple[EquityCashFlowRow, ...]
     subsidy_sensitivity: tuple[SubsidySensitivityScenario, ...]
+    driver_sensitivity: tuple[DriverSensitivityPoint, ...] = ()
 
 
 def _effective_tax_rate(
@@ -359,6 +379,8 @@ def _simulate_project_finance_scenario(
     operating_capex_incl_idc_override: float | None = None,
     grant_config: GrantConfig | None = None,
     depreciable_base_override: float | None = None,
+    grant_amount_override: float | None = None,
+    working_capital_amount_override: float | None = None,
 ) -> tuple[
     ProjectFinanceSummary,
     tuple[IncomeStatementRow, ...],
@@ -382,7 +404,11 @@ def _simulate_project_finance_scenario(
             accounting_mode="none",
         )
     )
-    grant_amount, grant_effective_ratio = compute_grant_amount(total_capex_excl_idc, active_grant)
+    if grant_amount_override is not None:
+        grant_amount = max(float(grant_amount_override), 0.0)
+        grant_effective_ratio = (grant_amount / total_capex_excl_idc) if total_capex_excl_idc > 0.0 else 0.0
+    else:
+        grant_amount, grant_effective_ratio = compute_grant_amount(total_capex_excl_idc, active_grant)
     jcm_grant_amount = grant_amount
     debt_amount = total_capex_excl_idc * debt_ratio
     equity_capex_amount = total_capex_excl_idc * equity_ratio
@@ -731,8 +757,10 @@ def _simulate_project_finance_scenario(
 
         if op_y == 1:
             working_capital_amount = (
-                (fuel_exp + fixed_om_exp + var_om_exp + insurance_exp) / 12.0
-            ) * working_capital_months_of_yr1_opex
+                float(working_capital_amount_override)
+                if working_capital_amount_override is not None
+                else ((fuel_exp + fixed_om_exp + var_om_exp + insurance_exp) / 12.0) * working_capital_months_of_yr1_opex
+            )
             wc_outflow = working_capital_amount
         else:
             wc_outflow = 0.0
@@ -957,6 +985,166 @@ def _simulate_project_finance_scenario(
     return summary, tuple(income_rows), tuple(debt_rows), tuple(eq_rows)
 
 
+def compute_pf_driver_sensitivity(
+    *,
+    common_kwargs: dict[str, Any],
+    base_summary: ProjectFinanceSummary,
+    active_grant: GrantConfig,
+    eff_grant_ratio: float,
+    debt_ratio: float,
+    eq_ratio: float,
+    debt_ratio_is_residual: bool,
+    capex_sensitivity_mode: CapexSensitivityMode = "scale_with_capex",
+    shifts: tuple[float, ...] = (-0.10, -0.05, 0.0, 0.05, 0.10),
+) -> tuple[DriverSensitivityPoint, ...]:
+    """Menghitung sensitivitas 1-arah Project Finance untuk tarif, bahan bakar, dan CAPEX."""
+    yearly_list = list(common_kwargs["yearly"])
+    points: list[DriverSensitivityPoint] = []
+
+    def _append_point(variable: str, sh: float, input_val: float, scen_sum: ProjectFinanceSummary) -> None:
+        points.append(
+            DriverSensitivityPoint(
+                variable=variable,
+                shift=sh,
+                input_value=input_val,
+                project_irr=scen_sum.project_irr,
+                project_npv_at_wacc=scen_sum.project_npv_at_wacc,
+                project_irr_net_of_grant=scen_sum.project_irr_net_of_grant,
+                project_npv_at_wacc_net_of_grant=scen_sum.project_npv_at_wacc_net_of_grant,
+                equity_irr=scen_sum.equity_irr,
+                equity_npv_at_coe=scen_sum.equity_npv_at_coe,
+                min_dscr=scen_sum.min_dscr,
+                avg_dscr=scen_sum.avg_dscr,
+                lcoe_project_finance=scen_sum.lcoe_project_finance,
+            )
+        )
+
+    # 1. Tarif listrik PPA
+    base_tariff = float(common_kwargs["electricity_tariff_per_kwh"])
+    for sh in shifts:
+        factor = 1.0 + sh
+        scen_kwargs = {**common_kwargs, "electricity_tariff_per_kwh": base_tariff * factor}
+        scen_sum, _, _, _ = _simulate_project_finance_scenario(
+            **scen_kwargs,
+            jcm_grant_ratio=eff_grant_ratio,
+            debt_ratio=debt_ratio,
+            equity_ratio=eq_ratio,
+            grant_config=active_grant,
+        )
+        _append_point("electricity_tariff", sh, base_tariff * factor, scen_sum)
+
+    # 2. Harga bahan bakar biomass (fuel + logistics) bila aktif
+    bio_rows = [r for r in yearly_list if (r.biomass_fuel_cost + r.biomass_logistics_cost) > 0.0]
+    if bio_rows:
+        r0 = bio_rows[0]
+        base_bio_fuel_price = (
+            (r0.biomass_fuel_cost + r0.biomass_logistics_cost) / r0.biomass_fuel_tons
+            if r0.biomass_fuel_tons > 0.0
+            else (r0.biomass_fuel_cost + r0.biomass_logistics_cost)
+        )
+        for sh in shifts:
+            factor = 1.0 + sh
+            shifted_yearly = tuple(
+                replace(
+                    row,
+                    biomass_fuel_cost=row.biomass_fuel_cost * factor,
+                    biomass_logistics_cost=row.biomass_logistics_cost * factor,
+                )
+                for row in yearly_list
+            )
+            scen_kwargs = {**common_kwargs, "yearly": shifted_yearly}
+            scen_sum, _, _, _ = _simulate_project_finance_scenario(
+                **scen_kwargs,
+                jcm_grant_ratio=eff_grant_ratio,
+                debt_ratio=debt_ratio,
+                equity_ratio=eq_ratio,
+                grant_config=active_grant,
+                working_capital_amount_override=base_summary.working_capital_amount,
+            )
+            _append_point("biomass_fuel_price", sh, base_bio_fuel_price * factor, scen_sum)
+
+    # 3. Harga bahan bakar diesel bila aktif
+    diesel_rows = [r for r in yearly_list if r.diesel_fuel_cost > 0.0]
+    if diesel_rows:
+        d0 = diesel_rows[0]
+        liters = getattr(d0, "diesel_fuel_liters", 0.0)
+        base_diesel_price = (d0.diesel_fuel_cost / liters) if liters > 0.0 else d0.diesel_fuel_cost
+        for sh in shifts:
+            factor = 1.0 + sh
+            shifted_yearly = tuple(
+                replace(row, diesel_fuel_cost=row.diesel_fuel_cost * factor)
+                for row in yearly_list
+            )
+            scen_kwargs = {**common_kwargs, "yearly": shifted_yearly}
+            scen_sum, _, _, _ = _simulate_project_finance_scenario(
+                **scen_kwargs,
+                jcm_grant_ratio=eff_grant_ratio,
+                debt_ratio=debt_ratio,
+                equity_ratio=eq_ratio,
+                grant_config=active_grant,
+                working_capital_amount_override=base_summary.working_capital_amount,
+            )
+            _append_point("diesel_fuel_price", sh, base_diesel_price * factor, scen_sum)
+
+    # 4. Total CAPEX pre-IDC
+    base_capex = float(common_kwargs["total_capex_excl_idc"])
+    capex_keys = (
+        "pv_capex",
+        "bess_capex",
+        "biomass_capex",
+        "diesel_capex",
+        "electrical_capex",
+        "land_and_site_capex",
+        "development_and_consultancy_capex",
+        "bos_and_other_capex",
+        "contingency_amount",
+        "non_recoverable_capex_vat",
+        "total_capex_excl_idc",
+    )
+    for sh in shifts:
+        factor = 1.0 + sh
+        scaled_capex = base_capex * factor
+        scen_kwargs = dict(common_kwargs)
+        for k in capex_keys:
+            scen_kwargs[k] = float(common_kwargs[k]) * factor
+
+        if capex_sensitivity_mode == "hold_financing_constant" and scaled_capex > 0.0:
+            scen_grant_amt = base_summary.grant_amount
+            scen_debt_amt = base_summary.debt_amount
+            scen_eq_amt = scaled_capex - scen_debt_amt - scen_grant_amt
+            scen_eff_grant = scen_grant_amt / scaled_capex
+            scen_debt_r = scen_debt_amt / scaled_capex
+            scen_eq_r = scen_eq_amt / scaled_capex
+            scen_sum, _, _, _ = _simulate_project_finance_scenario(
+                **scen_kwargs,
+                jcm_grant_ratio=scen_eff_grant,
+                debt_ratio=scen_debt_r,
+                equity_ratio=scen_eq_r,
+                grant_config=active_grant,
+                grant_amount_override=scen_grant_amt,
+                operating_capex_incl_idc_override=base_summary.total_capex_incl_idc,
+                depreciable_base_override=base_summary.depreciable_base,
+                working_capital_amount_override=base_summary.working_capital_amount,
+            )
+        else:
+            if scaled_capex > 0.0:
+                _, scen_eff_grant = compute_grant_amount(scaled_capex, active_grant)
+            else:
+                scen_eff_grant = eff_grant_ratio
+            scen_debt_r = max(1.0 - scen_eff_grant - eq_ratio, 0.0) if debt_ratio_is_residual else debt_ratio
+            scen_sum, _, _, _ = _simulate_project_finance_scenario(
+                **scen_kwargs,
+                jcm_grant_ratio=scen_eff_grant,
+                debt_ratio=scen_debt_r,
+                equity_ratio=eq_ratio,
+                grant_config=active_grant,
+                working_capital_amount_override=base_summary.working_capital_amount,
+            )
+        _append_point("capex_total", sh, scaled_capex, scen_sum)
+
+    return tuple(points)
+
+
 def run_project_finance_analysis(
     *,
     yearly: tuple[YearlyTechnicalResult, ...] | list[YearlyTechnicalResult],
@@ -973,6 +1161,7 @@ def run_project_finance_analysis(
     land_and_site_capex_override: float | None = None,
     development_and_consultancy_capex_override: float | None = None,
     bos_and_other_capex_override: float | None = None,
+    capex_sensitivity_mode: CapexSensitivityMode = "scale_with_capex",
 ) -> ProjectFinanceResult:
     """Menjalankan analisis Project Finance lengkap beserta 5 skenario sensitivitas subsidi."""
     fc = finance_config
@@ -1188,10 +1377,22 @@ def run_project_finance_analysis(
             )
         )
 
+    driver_sensitivity = compute_pf_driver_sensitivity(
+        common_kwargs=common_kwargs,
+        base_summary=summary,
+        active_grant=active_grant,
+        eff_grant_ratio=eff_grant_ratio,
+        debt_ratio=debt_ratio,
+        eq_ratio=eq_ratio,
+        debt_ratio_is_residual=(fc.debt_ratio is None),
+        capex_sensitivity_mode=capex_sensitivity_mode,
+    )
+
     return ProjectFinanceResult(
         summary=summary,
         income_statement_schedule=income_rows,
         debt_schedule=debt_rows,
         equity_cashflow_schedule=eq_rows,
         subsidy_sensitivity=tuple(subsidy_scenarios),
+        driver_sensitivity=driver_sensitivity,
     )

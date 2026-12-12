@@ -22,6 +22,7 @@ from app.hybrid.lifetime import (
     validate_lifetime_config,
 )
 from app.hybrid.project_finance import (
+    CapexSensitivityMode,
     GrantConfig,
     ProjectFinanceResult,
     run_project_finance_analysis,
@@ -730,6 +731,7 @@ class FinanceResult:
             out["debt_schedule"] = [asdict(r) for r in self.project_finance.debt_schedule]
             out["equity_cashflow_schedule"] = [asdict(r) for r in self.project_finance.equity_cashflow_schedule]
             out["subsidy_sensitivity"] = [asdict(s) for s in self.project_finance.subsidy_sensitivity]
+            out["driver_sensitivity"] = [asdict(d) for d in self.project_finance.driver_sensitivity]
         return out
 
 
@@ -807,6 +809,7 @@ def run_financial_analysis_from_yearly(
     monthly_hybrid_energy_costs: tuple[float, ...] | None = None,
     rm_monthly: float = 0.0,
     bess_power_kw: float = 0.0,
+    capex_sensitivity_mode: CapexSensitivityMode = "scale_with_capex",
 ) -> FinanceResult:
     """Menjalankan analisis arus kas, NPC, LCOE, IRR, payback, dan emisi dari hasil tahunan."""
     validate_finance_config(finance_config)
@@ -1263,6 +1266,7 @@ def run_financial_analysis_from_yearly(
             land_and_site_capex_override=non_epc_override,
             development_and_consultancy_capex_override=(0.0 if non_epc_override is not None else None),
             bos_and_other_capex_override=(0.0 if non_epc_override is not None else None),
+            capex_sensitivity_mode=capex_sensitivity_mode,
         )
 
     return FinanceResult(
@@ -1294,6 +1298,7 @@ def _extract_electrical_financials(sim_result: Any) -> tuple[float, float, float
 def run_financial_analysis(
     lifetime_result: LifetimeSimulationResult,
     finance_config: FinanceConfig,
+    capex_sensitivity_mode: CapexSensitivityMode = "scale_with_capex",
 ) -> FinanceResult:
     """Menjalankan analisis keuangan dan emisi langsung dari hasil simulasi multi-tahun."""
     sim_cfg = lifetime_result.year_1_result.config
@@ -1337,6 +1342,7 @@ def run_financial_analysis(
         monthly_hybrid_energy_costs=monthly_hyb_energy,
         rm_monthly=rm_monthly,
         bess_power_kw=bess_kw,
+        capex_sensitivity_mode=capex_sensitivity_mode,
     )
 
 
