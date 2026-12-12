@@ -8,6 +8,7 @@ from typing import Any, Literal
 import numpy as np
 
 from app.errors import EngineError
+from app.hybrid.biomass import fixed_overhaul_hours_for_year, is_fixed_overhaul_year
 from app.hybrid.components import LifecycleEvent, PVWattsConfig
 from app.hybrid.load import LoadProfile
 from app.hybrid.pv_detailed import PVDetailedConfig
@@ -110,6 +111,12 @@ class YearlyTechnicalResult:
     diesel_co2e_kg: float = 0.0
     diesel_overhaul_count: int = 0
     bess_soh_pct: float = 100.0
+    scheduled_outage_hours: float = 0.0
+    overhaul_downtime_hours: float = 0.0
+    unplanned_outage_hours: float = 0.0
+    biomass_gross_generation_kwh: float = 0.0
+    effective_heat_rate_kj_per_kwh: float = 0.0
+    effective_lhv_mj_per_kg: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -172,6 +179,13 @@ class LifetimeSimulationResult:
                     "bess_replacement_count": r.bess_replacement_count,
                     "biomass_fuel_tons": r.biomass_fuel_tons,
                     "biomass_overhaul_count": r.biomass_overhaul_count,
+                    "scheduled_outage_hours": r.scheduled_outage_hours,
+                    "overhaul_downtime_hours": r.overhaul_downtime_hours,
+                    "unplanned_outage_hours": r.unplanned_outage_hours,
+                    "biomass_operating_hours": r.biomass_operating_hours,
+                    "biomass_gross_generation_kwh": r.biomass_gross_generation_kwh,
+                    "effective_heat_rate_kj_per_kwh": r.effective_heat_rate_kj_per_kwh,
+                    "effective_lhv_mj_per_kg": r.effective_lhv_mj_per_kg,
                     "diesel_fuel_liters": r.diesel_fuel_liters,
                     "diesel_overhaul_count": r.diesel_overhaul_count,
                 }
@@ -266,6 +280,12 @@ def _extract_yearly_row(
     bio_co2 = 0.0
     bio_oh = 0
     bio_th = 0.0
+    bio_sched_out = 0.0
+    bio_oh_down = 0.0
+    bio_unplanned_out = 0.0
+    bio_gross_kwh = 0.0
+    bio_eff_hr = 0.0
+    bio_eff_lhv = 0.0
     if sim_res.biomass_summary is not None:
         bs = sim_res.biomass_summary
         bio_gen = bs.total_generation_kwh
@@ -279,6 +299,12 @@ def _extract_yearly_row(
         bio_co2 = bs.total_co2e_kg
         bio_oh = bs.overhaul_count
         bio_th = bs.total_thermal_output_kwh_th
+        bio_sched_out = bs.scheduled_outage_hours
+        bio_oh_down = bs.overhaul_downtime_hours
+        bio_unplanned_out = bs.unplanned_outage_hours
+        bio_gross_kwh = bs.biomass_gross_generation_kwh
+        bio_eff_hr = bs.effective_heat_rate_kj_per_kwh
+        bio_eff_lhv = bs.effective_lhv_mj_per_kg
 
     diesel_gen = 0.0
     diesel_hrs = 0.0
@@ -340,6 +366,12 @@ def _extract_yearly_row(
         diesel_startup_cost=diesel_start_cost,
         diesel_co2e_kg=diesel_co2,
         diesel_overhaul_count=diesel_oh,
+        scheduled_outage_hours=bio_sched_out,
+        overhaul_downtime_hours=bio_oh_down,
+        unplanned_outage_hours=bio_unplanned_out,
+        biomass_gross_generation_kwh=bio_gross_kwh,
+        effective_heat_rate_kj_per_kwh=bio_eff_hr,
+        effective_lhv_mj_per_kg=bio_eff_lhv,
     )
     return row, new_efc_total
 
@@ -396,20 +428,39 @@ def run_scaled_lifetime_from_year_1(
             )
 
         bio_oh = 0
-        if (
-            config.biomass is not None
-            and lifetime_config.scaled_biomass_overhaul_interval_years is not None
-            and year % lifetime_config.scaled_biomass_overhaul_interval_years == 0
-        ):
-            bio_oh = 1
-            extra_events.append(
-                LifecycleEvent(
-                    year=year,
-                    event_type="biomass_overhaul",
-                    description=f"Overhaul Biomass terjadwal (scaled_year_1) pada tahun ke-{year}.",
-                    cost_amount=float(config.biomass.overhaul_cost),
+        bio_oh_down_hrs = 0.0
+        bio_scale = 1.0
+        if config.biomass is not None:
+            if config.biomass.overhaul_schedule_mode == "fixed_years":
+                if is_fixed_overhaul_year(config.biomass, year):
+                    bio_oh = 1
+                    extra_events.append(
+                        LifecycleEvent(
+                            year=year,
+                            event_type="biomass_overhaul",
+                            description=f"Overhaul Biomass terjadwal (fixed_years) pada tahun ke-{year}.",
+                            cost_amount=float(config.biomass.overhaul_cost),
+                        )
+                    )
+                bio_oh_down_hrs = fixed_overhaul_hours_for_year(config.biomass, year)
+                base_avail_hrs = max(8760.0 - row1.overhaul_downtime_hours, 1e-9)
+                bio_scale = max(8760.0 - bio_oh_down_hrs, 0.0) / base_avail_hrs
+            elif (
+                lifetime_config.scaled_biomass_overhaul_interval_years is not None
+                and year % lifetime_config.scaled_biomass_overhaul_interval_years == 0
+            ):
+                bio_oh = 1
+                extra_events.append(
+                    LifecycleEvent(
+                        year=year,
+                        event_type="biomass_overhaul",
+                        description=f"Overhaul Biomass terjadwal (scaled_year_1) pada tahun ke-{year}.",
+                        cost_amount=float(config.biomass.overhaul_cost),
+                    )
                 )
-            )
+
+        bio_gen_y = row1.biomass_generation_kwh * bio_scale
+        bio_drop = row1.biomass_generation_kwh - bio_gen_y
 
         diesel_oh = 0
         if (
@@ -428,13 +479,13 @@ def run_scaled_lifetime_from_year_1(
             )
 
         if row1.grid_import_kwh > 0.0:
-            grid_imp = row1.grid_import_kwh + pv_drop
+            grid_imp = row1.grid_import_kwh + pv_drop + bio_drop
             served = row1.served_load_kwh
             unmet = row1.unmet_load_kwh
         else:
             grid_imp = 0.0
             served = min(
-                pv_served + row1.biomass_generation_kwh + row1.diesel_generation_kwh,
+                pv_served + bio_gen_y + row1.diesel_generation_kwh,
                 row1.total_load_kwh,
             )
             unmet = max(row1.total_load_kwh - served, 0.0)
@@ -442,7 +493,7 @@ def run_scaled_lifetime_from_year_1(
         curtail = row1.curtailment_kwh * deg_factor
         grid_exp = row1.grid_export_kwh * deg_factor
         non_ren_bio = (
-            row1.biomass_generation_kwh
+            bio_gen_y
             if (config.biomass is not None and not config.biomass.effective_is_renewable)
             else 0.0
         )
@@ -462,6 +513,16 @@ def run_scaled_lifetime_from_year_1(
             year=year,
             pv_degradation_factor=deg_factor,
             pv_generation_kwh=pv_kwh,
+            biomass_generation_kwh=bio_gen_y,
+            biomass_operating_hours=row1.biomass_operating_hours * bio_scale,
+            biomass_fuel_tons=row1.biomass_fuel_tons * bio_scale,
+            biomass_fuel_cost=row1.biomass_fuel_cost * bio_scale,
+            biomass_logistics_cost=row1.biomass_logistics_cost * bio_scale,
+            biomass_variable_om_cost=row1.biomass_variable_om_cost * bio_scale,
+            biomass_co2e_kg=row1.biomass_co2e_kg * bio_scale,
+            biomass_thermal_output_kwh_th=row1.biomass_thermal_output_kwh_th * bio_scale,
+            biomass_gross_generation_kwh=row1.biomass_gross_generation_kwh * bio_scale,
+            overhaul_downtime_hours=bio_oh_down_hrs,
             served_load_kwh=served,
             unmet_load_kwh=unmet,
             curtailment_kwh=curtail,
@@ -536,11 +597,6 @@ def run_degraded_lifetime_from_year_1(
     diesel_y1_kw = bal.effective_diesel_generation_kw
 
     allow_grid_import = config.dispatch is not None and config.dispatch.allow_grid_import
-    non_ren_bio = (
-        row1.biomass_generation_kwh
-        if (config.biomass is not None and not config.biomass.effective_is_renewable)
-        else 0.0
-    )
 
     prev_bess_soh_pct = 100.0
     pv_deg_frac = pv_degradation_pct_per_year / 100.0
@@ -548,6 +604,32 @@ def run_degraded_lifetime_from_year_1(
     for year in range(2, lifetime_config.project_lifetime_years + 1):
         pv_factor = (1.0 - pv_deg_frac) ** (year - 1)
         extra_events = _inverter_event_for_year(lifetime_config, year, config.pv.capacity_kwp)
+
+        bio_oh = 0
+        bio_oh_down_hrs = 0.0
+        bio_scale = 1.0
+        if config.biomass is not None and config.biomass.overhaul_schedule_mode == "fixed_years":
+            if is_fixed_overhaul_year(config.biomass, year):
+                bio_oh = 1
+                extra_events.append(
+                    LifecycleEvent(
+                        year=year,
+                        event_type="biomass_overhaul",
+                        description=f"Overhaul Biomass terjadwal (fixed_years) pada tahun ke-{year}.",
+                        cost_amount=float(config.biomass.overhaul_cost),
+                    )
+                )
+            bio_oh_down_hrs = fixed_overhaul_hours_for_year(config.biomass, year)
+            base_avail_hrs = max(8760.0 - row1.overhaul_downtime_hours, 1e-9)
+            bio_scale = max(8760.0 - bio_oh_down_hrs, 0.0) / base_avail_hrs
+
+        bio_gen_y = row1.biomass_generation_kwh * bio_scale
+        bio_drop_kwh = row1.biomass_generation_kwh - bio_gen_y
+        non_ren_bio = (
+            bio_gen_y
+            if (config.biomass is not None and not config.biomass.effective_is_renewable)
+            else 0.0
+        )
 
         bess_repl = 0
         if bess_replacement_year is not None and year == bess_replacement_year:
@@ -607,6 +689,13 @@ def run_degraded_lifetime_from_year_1(
         grid_imp_kwh = float(np.sum(grid_imp_y_kw) * h)
         served_kwh = float(np.sum(served_y_kw) * h)
         unmet_kwh = float(np.sum(unmet_y_kw) * h)
+        if bio_drop_kwh > 0.0:
+            if allow_grid_import:
+                grid_imp_kwh += bio_drop_kwh
+            else:
+                served_adj = min(served_kwh, bio_drop_kwh)
+                served_kwh -= served_adj
+                unmet_kwh += served_adj
         grid_exp_kwh = row1.grid_export_kwh * pv_factor
 
         non_ren_diesel = (
@@ -623,6 +712,17 @@ def run_degraded_lifetime_from_year_1(
             year=year,
             pv_degradation_factor=pv_factor,
             pv_generation_kwh=pv_kwh,
+            biomass_generation_kwh=bio_gen_y,
+            biomass_operating_hours=row1.biomass_operating_hours * bio_scale,
+            biomass_fuel_tons=row1.biomass_fuel_tons * bio_scale,
+            biomass_fuel_cost=row1.biomass_fuel_cost * bio_scale,
+            biomass_logistics_cost=row1.biomass_logistics_cost * bio_scale,
+            biomass_variable_om_cost=row1.biomass_variable_om_cost * bio_scale,
+            biomass_co2e_kg=row1.biomass_co2e_kg * bio_scale,
+            biomass_thermal_output_kwh_th=row1.biomass_thermal_output_kwh_th * bio_scale,
+            biomass_gross_generation_kwh=row1.biomass_gross_generation_kwh * bio_scale,
+            overhaul_downtime_hours=bio_oh_down_hrs,
+            biomass_overhaul_count=bio_oh,
             served_load_kwh=served_kwh,
             unmet_load_kwh=unmet_kwh,
             curtailment_kwh=curtail_kwh,

@@ -1346,6 +1346,15 @@ def resolve_lifetime_config(
 ) -> LifetimeConfig:
     """Mem-parsing konfigurasi simulasi multi-tahun dari JSON konfigurasi CLI."""
     fin = finance_raw or {}
+    bio_raw = sim_raw.get("biomass")
+    scaled_bio_oh = sim_raw.get("scaled_biomass_overhaul_interval_years")
+    if (
+        scaled_bio_oh is None
+        and isinstance(bio_raw, dict)
+        and bio_raw.get("overhaul_schedule_mode") == "fixed_years"
+        and bio_raw.get("overhaul_interval_years") is not None
+    ):
+        scaled_bio_oh = bio_raw["overhaul_interval_years"]
     cfg = LifetimeConfig(
         project_lifetime_years=int(sim_raw.get("project_lifetime_years", 25)),
         multi_year_mode=str(sim_raw.get("multi_year_mode", "full_hourly")),  # type: ignore[arg-type]
@@ -1365,8 +1374,8 @@ def resolve_lifetime_config(
         ),
         scaled_biomass_overhaul_interval_years=(
             None
-            if sim_raw.get("scaled_biomass_overhaul_interval_years") is None
-            else int(sim_raw["scaled_biomass_overhaul_interval_years"])
+            if scaled_bio_oh is None
+            else int(scaled_bio_oh)
         ),
         scaled_diesel_overhaul_interval_years=(
             None

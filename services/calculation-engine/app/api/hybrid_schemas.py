@@ -316,7 +316,12 @@ class HybridBiomassInput(HybridStrictModel):
     fixed_om_per_kw_year: float | None = None
     variable_om_per_kwh: float | None = None
     startup_cost: float | None = None
+    overhaul_schedule_mode: Literal["operating_hours", "fixed_years"] | None = None
     overhaul_interval_operating_hours: float | None = None
+    overhaul_interval_years: int | None = None
+    overhaul_first_year: int | None = None
+    overhaul_start_day: int | None = None
+    overhaul_downtime_days: float | None = None
     overhaul_cost: float | None = None
     emission_factor_kg_co2e_per_kg_fuel: float | None = None
     emission_factor_kg_co2e_per_kwh: float | None = None
